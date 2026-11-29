@@ -179,7 +179,7 @@ def test_classifier_reads_coordinator_step_outputs():
 
 
 def test_coordinator_success_with_tee_failure_reaches_completed_status():
-    """Real coordinator outputs must feed the real classifier without a false failure."""
+    """Real coordinator outputs must feed the real classifier across the status matrix without a false failure."""
     content = OPENCODE_WORKFLOW.read_text()
     coord_start = content.index("          set +e", content.index("id: coordinator"))
     coord_end = content.index("\n\n      - name: Fatal guard", coord_start)
@@ -193,19 +193,26 @@ def test_coordinator_success_with_tee_failure_reaches_completed_status():
         "MODEL=model\n"
         "PROMPT=prompt\n"
     )
-    result, outputs = _run_fragment(setup + content[coord_start:coord_end], 0, 9)
-    assert result.returncode == 0, result.stderr
-    lines = outputs.splitlines()
-    assert "coordinator_status=0" in lines
-    assert "coordinator_tee_status=9" in lines
-    status = next(line.split("=", 1)[1] for line in lines if line.startswith("coordinator_status="))
-    tee_status = next(line.split("=", 1)[1] for line in lines if line.startswith("coordinator_tee_status="))
-    classified = subprocess.run(
-        ["bash", "-Eeuo", "pipefail", "-c", content[classifier_start:classifier_end] + '\nprintf "%s\\n" "$STATUS"\n'],
-        cwd=ROOT,
-        env=dict(os.environ, COORDINATOR_STATUS=status, COORDINATOR_TEE_STATUS=tee_status, FATAL_REASON=""),
-        capture_output=True,
-        text=True,
-    )
-    assert classified.returncode == 0, classified.stderr
-    assert classified.stdout.strip() == "✅ completed (tee log capture failed: exit 9)"
+    cases = [
+        (0, 0, "✅ completed"),
+        (0, 9, "✅ completed (tee log capture failed: exit 9)"),
+        (124, 0, "⏱️ coordinator timed out (exit 124)"),
+        (7, 0, "⚠️ failed (coordinator exit 7)"),
+    ]
+    for command_status, tee_status, expected in cases:
+        result, outputs = _run_fragment(setup + content[coord_start:coord_end], command_status, tee_status)
+        assert result.returncode == command_status, result.stderr
+        lines = outputs.splitlines()
+        assert f"coordinator_status={command_status}" in lines
+        assert f"coordinator_tee_status={tee_status}" in lines
+        status = next(line.split("=", 1)[1] for line in lines if line.startswith("coordinator_status="))
+        tee_status = next(line.split("=", 1)[1] for line in lines if line.startswith("coordinator_tee_status="))
+        classified = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", content[classifier_start:classifier_end] + '\nprintf "%s\\n" "$STATUS"\n'],
+            cwd=ROOT,
+            env=dict(os.environ, COORDINATOR_STATUS=status, COORDINATOR_TEE_STATUS=tee_status, FATAL_REASON=""),
+            capture_output=True,
+            text=True,
+        )
+        assert classified.returncode == 0, classified.stderr
+        assert classified.stdout.strip() == expected

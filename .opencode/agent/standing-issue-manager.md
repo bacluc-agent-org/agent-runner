@@ -29,10 +29,7 @@ defaulting to 5 when the variable is empty or invalid. Deduplicate before every
 dispatch against the issue's `agent-running` label and an existing in-progress
 run for the issue. For each issue, look up its open pull request in the
 repository where the work belongs: the repo named in the issue body or
-implementation prompt, defaulting to this repository when none is named. Never
-query the issue repository for implementation pull requests. The `opencode.yml`
-workflow is dispatched from this repository (`bacluc-agent-org/agent-runner`),
-not from the issue repository. Run
+implementation prompt, defaulting to this repository when none is named. Run
 `gh pr list -R <repo> --state open --limit 100 --json number,url,headRefName,title,body`
 and match either branches like `issue-<number>` or `fix/issue-<number>-...` in
 `headRefName`, or a standalone `#<number>`, `<issue-repo>#<number>`, or

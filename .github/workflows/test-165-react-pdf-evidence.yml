@@ -1,0 +1,234 @@
+name: test-165-react-pdf-evidence
+
+# Throwaway evidence workflow for the standing weekly Renovate-major test
+# (bacluc-agent/agent-todo#165). Demonstrates that the react-pdf / pdfkit 0.21.0
+# major bump in ecamp/ecamp3#10814 fails `npm ci` (obsolete png-js patch) and that
+# the 2-file patch fix on bacluc-agent/ecamp3:fix-165-react-pdf-patches makes it
+# install and pass lint / unit tests / build / PNG-smoke.
+# NEVER merge to main. workflow_dispatch only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    name: repro install failure + verify patch fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMMIT: 92d08bf4e68df9759a45ecc6ef48d13790010a87
+      FORK_BRANCH: fix-165-react-pdf-patches
+    steps:
+      # --- step 1: checkout ecamp/ecamp3 devel ---
+      - name: "1. Checkout ecamp/ecamp3 devel"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ecamp/ecamp3
+          ref: devel
+          path: ecamp3
+          fetch-depth: 0
+
+      # --- step 2: checkout renovate head, setup node, npm ci (expect png-js reject) ---
+      - name: "2a. Checkout react-pdf major head 92d08bf4"
+        working-directory: ecamp3
+        run: |
+          git fetch --no-tags origin "$COMMIT"
+          git checkout --force "$COMMIT"
+          echo "HEAD=$(git rev-parse HEAD)"
+          echo "nvmrc=$(cat .nvmrc)"
+
+      - name: "2b. Setup Node from ecamp3 .nvmrc"
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ecamp3/.nvmrc
+
+      - name: "2c. npm ci at renovate head (expected to FAIL on png-js patch)"
+        working-directory: ecamp3/frontend
+        continue-on-error: true
+        run: |
+          echo "node=$(node --version) npm=$(npm --version)" | tee "$RUNNER_TEMP/repro-npmci.log"
+          npm ci 2>&1 | tee -a "$RUNNER_TEMP/repro-npmci.log"
+
+      - name: "2d. Assert png-js patch reject was reproduced (exit 1 if NOT seen)"
+        run: |
+          echo "--- png-js / patch-package evidence ---"
+          grep -nE "Failed to apply patch for package png-js|Patch was made for version|Installed version: 3.0.0|npm error code 1" "$RUNNER_TEMP/repro-npmci.log" || true
+          if grep -q "Failed to apply patch for package png-js" "$RUNNER_TEMP/repro-npmci.log"; then
+            echo "CONFIRMED: png-js patch-package rejection reproduced by npm ci"
+          else
+            echo "FAIL: expected png-js patch reject not present in npm ci output"
+            tail -60 "$RUNNER_TEMP/repro-npmci.log"
+            exit 1
+          fi
+
+      # --- step 3: checkout the pushed fix branch, npm ci (expect success) ---
+      - name: "3a. Checkout fix branch from bacluc-agent/ecamp3"
+        working-directory: ecamp3
+        run: |
+          git fetch --no-tags https://github.com/bacluc-agent/ecamp3.git "$FORK_BRANCH"
+          git checkout -B fix FETCH_HEAD
+          echo "HEAD=$(git rev-parse HEAD)"
+          echo "patch dir:"; ls -1 frontend/patches
+
+      - name: "3b. npm ci on fix branch (must succeed, layout@5.2.1 applied)"
+        working-directory: ecamp3/frontend
+        run: |
+          npm ci 2>&1 | tee "$RUNNER_TEMP/fix-npmci.log"
+          echo "--- patch-package result ---"
+          grep -nE "@react-pdf/layout@5\.2\.1|Applying patches|png-js" "$RUNNER_TEMP/fix-npmci.log" || true
+          grep -q "@react-pdf/layout@5.2.1" "$RUNNER_TEMP/fix-npmci.log" \
+            && echo "layout@5.2.1 patch applied cleanly"
+          ! grep -q "Failed to apply patch for package png-js" "$RUNNER_TEMP/fix-npmci.log" \
+            || { echo "png-js still failing after fix"; exit 1; }
+
+      # --- step 4: lint ---
+      - name: "4. npm run lint:check"
+        working-directory: ecamp3/frontend
+        run: npm run lint:check 2>&1 | tee "$RUNNER_TEMP/lint.log"
+
+      # --- step 5: unit tests ---
+      - name: "5. npm run test:unit"
+        working-directory: ecamp3/frontend
+        run: npm run test:unit 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      # --- step 6: build ---
+      - name: "6. npm run build"
+        working-directory: ecamp3/frontend
+        run: npm run build 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      # --- step 7: png smoke self-check ---
+      - name: "7. PNG/pdfkit smoke self-check"
+        working-directory: ecamp3/frontend
+        run: |
+          cat > "$RUNNER_TEMP/png-smoke.cjs" <<'SMOKE_EOF'
+          // PNG/pdfkit smoke self-check (behavior guard for the deleted png-js+2.0.0.patch).
+          const fs = require('fs')
+          const path = require('path')
+          const zlib = require('zlib')
+          const assert = require('assert')
+
+          const nm = path.resolve('node_modules')
+          const readPkg = (p) => JSON.parse(fs.readFileSync(path.join(nm, p, 'package.json'), 'utf8'))
+          const read = (p) => fs.readFileSync(path.join(nm, p), 'utf8')
+          const count = (s, re) => (s.match(re) || []).length
+
+          // (a) installed png-js is 3.0.0 and natively exposes decodePixelsSync + unzlibSync
+          const pngjsVer = readPkg('png-js').version
+          assert.strictEqual(pngjsVer, '3.0.0', `png-js version is ${pngjsVer}, expected 3.0.0`)
+          const browserSrc = read('png-js/lib/png-js.browser.js')
+          assert.ok(browserSrc.includes('unzlibSync'), 'png-js.browser.js does not use unzlibSync')
+          assert.ok(/decodePixelsSync\s*[(=:]/.test(browserSrc), 'png-js.browser.js does not expose decodePixelsSync')
+          assert.ok(!browserSrc.includes('cb(null, unzlibSync(data))'), 'old png-js patch still applied')
+          console.log(`(a) png-js ${pngjsVer}: unzlibSync + decodePixelsSync present natively, obsolete patch not applied -> OK`)
+
+          // (c) async decodePixels( call sites == 0 in the entries the frontend/node resolve
+          const entries = ['pdfkit/js/pdfkit.js', 'pdfkit/js/pdfkit.browser.mjs', 'pdfkit/js/pdfkit.node.mjs']
+          for (const e of entries) {
+            const src = read(e)
+            const async = count(src, /decodePixels\(/g)
+            const sync = count(src, /decodePixelsSync\(/g)
+            assert.strictEqual(async, 0, `${e} has ${async} async decodePixels( call sites`)
+            assert.ok(sync > 0, `${e} has no decodePixelsSync( call sites`)
+            console.log(`(c) ${e}: async decodePixels(=${async}, decodePixelsSync(=${sync}) -> OK`)
+          }
+          const std = read('pdfkit/js/pdfkit.standalone.js')
+          const stdAsyncHelper = count(std, /async decodePixels\(\)/g)
+          const stdImgSync = count(std, /this\.image\.decodePixelsSync\(\)/g)
+          console.log(`(c) standalone (unused by frontend): png-js async helper=${stdAsyncHelper}, pdfkit image sync calls=${stdImgSync}`)
+          assert.ok(stdImgSync > 0, 'expected standalone pdfkit image path to use decodePixelsSync too')
+
+          // (b) render a real PNG-bearing PDF: pdfkit Document -> .image(32x32 PNG) -> %PDF, >1KB
+          const CRC_TABLE = (() => {
+            const t = new Uint32Array(256)
+            for (let n = 0; n < 256; n++) {
+              let c = n
+              for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+              t[n] = c >>> 0
+            }
+            return t
+          })()
+          function crc32(buf) {
+            let c = 0xffffffff
+            for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+            return (c ^ 0xffffffff) >>> 0
+          }
+          function chunk(type, data) {
+            const len = Buffer.alloc(4)
+            len.writeUInt32BE(data.length)
+            const t = Buffer.from(type, 'ascii')
+            const crc = Buffer.alloc(4)
+            crc.writeUInt32BE(crc32(Buffer.concat([t, data])))
+            return Buffer.concat([len, t, data, crc])
+          }
+          function makePng(w, h) {
+            const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+            const ihdr = Buffer.alloc(13)
+            ihdr.writeUInt32BE(w, 0)
+            ihdr.writeUInt32BE(h, 4)
+            ihdr[8] = 8
+            ihdr[9] = 6
+            const raw = Buffer.alloc(h * (1 + w * 4))
+            let o = 0
+            for (let y = 0; y < h; y++) {
+              raw[o++] = 0
+              for (let x = 0; x < w; x++) {
+                raw[o++] = (x * 8) & 0xff
+                raw[o++] = (y * 8) & 0xff
+                raw[o++] = 128
+                raw[o++] = 255
+              }
+            }
+            const idat = zlib.deflateSync(raw, { level: 9 })
+            return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))])
+          }
+          const png = makePng(32, 32)
+          assert.ok(png.length > 0)
+
+          const PDFDocument = require(path.join(nm, 'pdfkit/js/pdfkit.js'))
+          const doc = new PDFDocument({ size: [100, 100], margin: 0 })
+          const parts = []
+          doc.on('data', (c) => parts.push(c))
+          doc.on('end', () => {
+            const pdf = Buffer.concat(parts)
+            const head = pdf.subarray(0, 5).toString('latin1')
+            assert.strictEqual(head, '%PDF-', `output does not start with %PDF-: ${JSON.stringify(head)}`)
+            assert.ok(pdf.length > 1024, `PDF too small: ${pdf.length} bytes`)
+            const body = pdf.toString('latin1')
+            assert.ok(/\/Subtype\s*\/Image/.test(body) || body.includes('/Image'), 'no image XObject found in PDF')
+            console.log(`(b) pdfkit Document.image(png) -> ${pdf.length} bytes, starts %PDF-, image XObject embedded -> OK`)
+            console.log('PNG SMOKE: ALL CHECKS PASSED')
+          })
+          doc.image(png, { name: 'smoke.png', width: 32, height: 32, x: 4, y: 4 })
+          doc.end()
+          SMOKE_EOF
+          node "$RUNNER_TEMP/png-smoke.cjs" 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+      # --- step 8: summary ---
+      - name: "8. Summary"
+        if: always()
+        run: |
+          {
+            echo "## ecamp/ecamp3#10814 pdfkit 0.21.0 install fix — evidence"
+            echo ""
+            echo "- Renovate head: \`$COMMIT\`"
+            echo "- Fix branch: \`bacluc-agent/ecamp3:$FORK_BRANCH\`"
+            echo "- Node: $(node --version) / npm $(npm --version)"
+            echo ""
+            echo "### REPRO (renovate head npm ci)"
+            grep -E "Patch was made for version|Installed version|Failed to apply patch for package png-js|npm error code 1" "$RUNNER_TEMP/repro-npmci.log" | sed 's/^/    /' || echo "    (log unavailable)"
+            echo ""
+            echo "### FIX (patch-package on fix branch)"
+            grep -E "@react-pdf/layout@5.2.1" "$RUNNER_TEMP/fix-npmci.log" | sed 's/^/    /' || true
+            echo ""
+            echo "### Unit tests"
+            grep -E "Test Files|Tests " "$RUNNER_TEMP/test.log" | sed 's/^/    /' || echo "    (log unavailable)"
+            echo ""
+            echo "### Build"
+            grep -E "modules transformed|built in" "$RUNNER_TEMP/build.log" | sed 's/^/    /' || echo "    (log unavailable)"
+            echo ""
+            echo "### PNG smoke"
+            tail -n 8 "$RUNNER_TEMP/smoke.log" 2>/dev/null | sed 's/^/    /' || echo "    (log unavailable)"
+          } >> "$GITHUB_STEP_SUMMARY"

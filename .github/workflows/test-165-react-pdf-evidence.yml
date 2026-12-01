@@ -5,10 +5,18 @@ name: test-165-react-pdf-evidence
 # major bump in ecamp/ecamp3#10814 fails `npm ci` (obsolete png-js patch) and that
 # the 2-file patch fix on bacluc-agent/ecamp3:fix-165-react-pdf-patches makes it
 # install and pass lint / unit tests / build / PNG-smoke.
-# NEVER merge to main. workflow_dispatch only.
+# NEVER merge to main.
 
 on:
+  # GitHub can only dispatch a workflow that already exists on the default
+  # branch, so a brand-new branch-only file cannot be triggered via
+  # workflow_dispatch before it has ever run. This push trigger is scoped to
+  # the single throwaway branch and nothing else (never main), which registers
+  # the workflow so it runs and can then also be re-run via workflow_dispatch.
   workflow_dispatch:
+  push:
+    branches:
+      - test-165-react-pdf-evidence
 
 permissions:
   contents: read

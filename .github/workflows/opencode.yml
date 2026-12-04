@@ -4,8 +4,6 @@ on:
   push:
     paths:
       - ".github/workflows/opencode.yml"
-      - ".github/workflows/hourly-issue.yml"
-      - ".github/workflows/review-fixes.yml"
       - ".github/actions/**"
       - ".opencode/**"
       - "scripts/**"

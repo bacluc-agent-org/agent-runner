@@ -960,6 +960,24 @@ class TestModelsEndpointFor:
         )
 
 
+PIPE_STDOUT_LIMIT = 65_536
+
+
+def fake_debug_config(config, kwargs):
+    """Emulate `opencode debug config`: full output when stdout is a file,
+    truncated at the 64KiB pipe limit when stdout is a captured pipe."""
+    output = json.dumps(config)
+    if "stdout" in kwargs:
+        kwargs["stdout"].write(output)
+        kwargs["stdout"].flush()
+        return types.SimpleNamespace(stdout="")
+    return types.SimpleNamespace(
+        stdout=output.encode("utf-8")[:PIPE_STDOUT_LIMIT].decode(
+            "utf-8", errors="ignore"
+        )
+    )
+
+
 class TestLoadProviderBaseUrls:
     def test_returns_base_urls(self, monkeypatch):
         config = {
@@ -969,22 +987,54 @@ class TestLoadProviderBaseUrls:
                 "no-base-url": {"options": {}},
             }
         }
+        temp_files = []
+
         def fake_run(*args, **kwargs):
-            kwargs["stdout"].write(json.dumps(config))
-            return types.SimpleNamespace(stdout="")
+            if "stdout" in kwargs:
+                temp_files.append(kwargs["stdout"])
+            return fake_debug_config(config, kwargs)
 
         monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
         assert model_availability.load_provider_base_urls() == {
             "opencode-go-openai": "https://opencode.ai/zen/go/v1",
             "opencode-go-anthropic": "https://opencode.ai/zen/go/v1/messages",
         }
+        assert temp_files[0].closed
+        assert not Path(temp_files[0].name).exists()
+
+    def test_reads_output_larger_than_pipe_limit(self, monkeypatch):
+        config = {
+            "provider": {
+                "opencode-go-openai": {"options": {"baseURL": "https://opencode.ai/zen/go/v1"}},
+            },
+            "padding": "x" * PIPE_STDOUT_LIMIT,
+        }
+        payload = json.dumps(config)
+        assert len(payload.encode("utf-8")) > PIPE_STDOUT_LIMIT
+        with pytest.raises(json.JSONDecodeError):
+            json.loads(payload.encode("utf-8")[:PIPE_STDOUT_LIMIT].decode("utf-8"))
+
+        def fake_run(args, **kwargs):
+            assert args == ["opencode", "debug", "config"]
+            return fake_debug_config(config, kwargs)
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        assert model_availability.load_provider_base_urls() == {
+            "opencode-go-openai": "https://opencode.ai/zen/go/v1",
+        }
 
     def test_returns_empty_on_failure(self, monkeypatch):
-        def fail(*args, **kwargs):
+        temp_files = []
+
+        def fail(args, **kwargs):
+            if args == ["opencode", "debug", "config"] and "stdout" in kwargs:
+                temp_files.append(kwargs["stdout"])
             raise RuntimeError("opencode failed")
 
         monkeypatch.setattr(model_availability.subprocess, "run", fail)
         assert model_availability.load_provider_base_urls() == {}
+        assert temp_files[0].closed
+        assert not Path(temp_files[0].name).exists()
 
 
 class TestProbeModelLogging:

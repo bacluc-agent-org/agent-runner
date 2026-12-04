@@ -1,14 +1,6 @@
 name: OpenCode agent
 
 on:
-  push:
-    paths:
-      - ".github/workflows/opencode.yml"
-      - ".github/actions/**"
-      - ".opencode/**"
-      - "scripts/**"
-      - "AGENTS.md"
-      - "README.md"
   workflow_dispatch:
     inputs:
       prompt:

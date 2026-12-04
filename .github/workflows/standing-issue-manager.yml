@@ -27,7 +27,7 @@ jobs:
         .opencode/agent/standing-issue-manager.md. The project owner is
         bacluc-agent-org, the project number is
         ${{ vars.STANDING_PROJECT_NUMBER || '1' }}, the issue repository is
-        ${{ vars.ISSUE_REPOSITORY || github.repository }}, and the maximum
+        ${{ vars.ISSUE_REPOSITORY || 'bacluc-agent/agent-todo' }}, and the maximum
         number of new agent dispatches for this run is
         ${{ vars.MAX_AGENT_DISPATCHES || '5' }}.
     secrets: inherit

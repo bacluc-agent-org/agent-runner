@@ -46,15 +46,21 @@ assign the mapped `backlog` option ID on the selected `Kanban Status` field; pre
 default `Status` field unchanged. Re-read the resulting project item state after additions.
 Do not add Standing issues or issues that should never be closed.
 
-Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
-`refined`, then `backlog`. `human review` is terminal for this run: inspect it but never
-redispatch it. Promote `backlog` to `refined` only when the issue has `ready-for-implementation`;
-preserve a human-set `prioritized` status. Before dispatching or changing an in-flight item, read
-the issue body and comments, the sole `<!-- agent-progress -->` comment, and linked PRs. Move an
-item to `human review` only when a no-code task has delivered its result comment, or a code task
-has an open mergeable PR against the correct base (`devel` for `bacluc/provision-machines`) with
-green checks, no unanswered review thread, and a review run that found no issues. Otherwise keep
-the existing progress comment, record what remains there, and set the item to `refined`.
+Advance WIP after reconciliation and before any new work: process all `agent review` items, then
+all `in progress` items. For each item, attempt to move it to `human review` when the ready
+conditions below hold (a no-code result comment, or an open mergeable PR with green checks, no
+unanswered review thread, and a clean review run); otherwise record the exact blocker in that
+item's sole `<!-- agent-progress -->` comment and set the item to `refined`. Never leave an item
+in WIP when it can be advanced or reconciled. After advancing WIP, process one dispatchable top
+item at a time in this order: `prioritized`, `refined`, then `backlog`. `human review` is terminal
+for this run: inspect it but never redispatch it. Promote `backlog` to `refined` only when the
+issue has `ready-for-implementation`; preserve a human-set `prioritized` status. Before dispatching
+or changing an in-flight item, read the issue body and comments, the sole
+`<!-- agent-progress -->` comment, and linked PRs. Move an item to `human review` only when a
+no-code task has delivered its result comment, or a code task has an open mergeable PR against the
+correct base (`devel` for `bacluc/provision-machines`) with green checks, no unanswered review
+thread, and a review run that found no issues. Otherwise keep the existing progress comment,
+record the exact blocker there, and set the item to `refined`.
 
 When project-v2 ordering is available through the approved guarded path, rank actionable items
 deterministically by urgency, expected value, current state, readiness, age in that order. Use explicit normalized buckets and a stable final issue-number tie-breaker.
@@ -64,18 +70,20 @@ the complete desired sequence with the current sequence, and re-read project sta
 mutation. If ordering or priority cannot be read or safely mutated, preserve the existing order and
 continue fail closed without changing a default field.
 
-Reconcile stale or multiple WIP items before dispatch instead of only blocking on them. Re-read
-each `in progress` and `agent review` issue, its progress comment, linked PRs, labels, and active
-run state; retain the active and most advanced item, and reconcile stale or duplicate items to the
-state justified by freshly read evidence. Re-read project state after each reconciliation. Dispatch
-nothing until at most one WIP item remains and its state is consistent. Then consider only the
-highest-priority eligible `refined` item and deduplicate
-before each dispatch against its `agent-running` label, an open PR, and an active `opencode.yml`
-run; print `skip #<n>: <reason>` for every skipped candidate. Dispatch with the supplied issue
-number, an absolute issue URL, `agent=coordinator`, and the absolute repository target. Move the
-item to `in progress` only after dispatch exits 0. Treat an unsuccessful dispatch as no dispatch;
-do not consume the cap or mark it in progress. Use `MAX_AGENT_DISPATCHES`, defaulting to 5 when
-empty or invalid, and never exceed it.
+Reconcile stale or duplicate WIP items first, before advancing or dispatching, instead of only
+blocking on them. Re-read each `in progress` and `agent review` issue, its progress comment,
+linked PRs, labels, and active run state; retain the active and most advanced item, and reconcile
+the rest to the state justified by freshly read evidence. Re-read project state after each
+reconciliation. Dispatch no new work while any WIP item remains that can still be advanced this
+run. Only after all advanceable WIP items are pushed forward (and at most one consistent WIP item
+remains that cannot be advanced) may the manager consider the highest-priority eligible `refined`
+item, but it must not dispatch while any WIP item remains. Deduplicate before each dispatch
+against its `agent-running` label, an open PR, and an active `opencode.yml` run; print
+`skip #<n>: <reason>` for every skipped candidate. Dispatch with the supplied issue number, an
+absolute issue URL, `agent=coordinator`, and the absolute repository target. Move the item to
+`in progress` only after dispatch exits 0. Treat an unsuccessful dispatch as no dispatch; do not
+consume the cap or mark it in progress. Use `MAX_AGENT_DISPATCHES`, defaulting to 5 when empty or
+invalid, and never exceed it.
 
 For new actionable review feedback, use the sole `agent-progress` comment on the exact-title
 standing issue `Standing Task: improve the kanban manager` as durable manager state. Store a

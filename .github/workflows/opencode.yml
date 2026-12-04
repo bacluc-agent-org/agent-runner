@@ -506,6 +506,9 @@ jobs:
           MODEL: ${{ steps.select-model.outputs.model }}
         run: |
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
+          if [[ -n "${BACLUC_AGENT_GITHUB_TOKEN:-}" ]]; then
+            export GH_TOKEN="$BACLUC_AGENT_GITHUB_TOKEN"
+          fi
           python3 "$RUNNER_TEMP/agent-runner/scripts/update_progress_comment.py" \
             --issue "$ISSUE_NUMBER" \
             --repo "$ISSUE_REPOSITORY" \
@@ -625,6 +628,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
+          if [[ -n "${BACLUC_AGENT_GITHUB_TOKEN:-}" ]]; then
+            export GH_TOKEN="$BACLUC_AGENT_GITHUB_TOKEN"
+          fi
           BRANCH_NAME="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
@@ -766,10 +772,9 @@ jobs:
           new_comment_needed="false"
           progress_baseline=""
           if [[ -n "${COMMENT_ID:-}" ]]; then
-            actor=$(gh api user --jq .login)
             bot_comment_updated=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.updated_at // .created_at' 2>/dev/null || echo '')
             progress_baseline="$bot_comment_updated"
-            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .createdAt // \"none\"" 2>/dev/null || echo 'none')
+            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .createdAt // "none"' 2>/dev/null || echo 'none')
             if [[ -n "$last_human_comment" && "$last_human_comment" != "none" && -n "$bot_comment_updated" ]]; then
               if [[ "$last_human_comment" > "$progress_baseline" ]]; then
                 new_comment_needed="true"
@@ -795,20 +800,34 @@ jobs:
 
 
           if [[ -n "${COMMENT_ID:-}" ]]; then
-            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .createdAt // \"none\"" 2>/dev/null || echo 'none')
+            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .createdAt // "none"' 2>/dev/null || echo 'none')
             new_comment_needed="false"
             if [[ -n "$progress_baseline" && "$last_human_comment" > "$progress_baseline" ]]; then
               new_comment_needed="true"
             fi
           fi
 
-          if [[ "$new_comment_needed" == "true" ]]; then
-            # A human answered after our last update: reply with the quoted comment plus one
-            # acknowledgement line. The run report belongs in the progress comment, never here.
-            last_human_body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .body // empty" 2>/dev/null || echo '')
-            reply_body="Thanks for the feedback — picking it up."
-            if [[ -n "$last_human_body" && "$last_human_body" != "null" ]]; then
-              reply_body="${reply_body}"$'\n\n'"$(printf '%s\n' "$last_human_body" | sed 's/^/> /')"
+          if [[ -n "${COMMENT_ID:-}" ]]; then
+            latest_human_id=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .id // empty' 2>/dev/null || echo '')
+            if [[ -n "$latest_human_id" ]]; then
+              reply_id=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login == \"bacluc-agent\" and (.body | contains(\"<!-- agent-feedback-reply:${latest_human_id} -->\")))] | max_by(.createdAt) | .id // empty" 2>/dev/null || echo '')
+              if [[ "$new_comment_needed" == "true" || -n "$reply_id" ]]; then
+                latest_human_body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .body // empty' 2>/dev/null || echo '')
+                reply_body="<!-- agent-feedback-reply:${latest_human_id} -->"$'\n'"Thanks for the feedback — picking it up."
+                if [[ -n "$latest_human_body" && "$latest_human_body" != "null" ]]; then
+                  reply_body="${reply_body}"$'\n\n'"$(printf '%s\n' "$latest_human_body" | sed 's/^/> /')"
+                fi
+                reply_file=$(mktemp)
+                printf '%s\n' "$reply_body" > "$reply_file"
+                if [[ -z "$reply_id" ]]; then
+                  reply_id=$(gh api -X POST "repos/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER/comments" -F "body=@$reply_file" --jq '.id' 2>/dev/null || true)
+                  if [[ -z "$reply_id" ]]; then
+                    printf '%s\n' 'warning: could not create the feedback reply' >&2
+                  fi
+                else
+                  gh api -X PATCH "repos/$ISSUE_REPOSITORY/issues/comments/$reply_id" -F "body=@$reply_file" >/dev/null 2>&1 || printf '%s\n' 'warning: could not update the feedback reply' >&2
+                fi
+                rm -f "$reply_file"
+              fi
             fi
-            gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --body "$reply_body"
           fi

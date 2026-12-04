@@ -349,9 +349,10 @@ def test_human_feedback_is_checked_before_finishing_progress():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     result = workflow.split('- name: Post run-result comment', 1)[1]
     assert result.index('last_human_comment=$(gh issue view') < result.index('--mode finish')
-    assert result.index('--mode finish') < result.index('gh issue comment "$ISSUE_NUMBER"')
-    assert 'actor=$(gh api user --jq .login)' in result
-    assert result.count('.author.login != \\\"$actor\\\"') == 3
+    assert result.index('--mode finish') < result.index('gh api -X POST')
+    assert result.count('.author.login != "bacluc-agent"') == 4
+    assert 'reply_id=$(gh api -X POST' in result
+    assert 'gh api -X PATCH "repos/$ISSUE_REPOSITORY/issues/comments/$reply_id"' in result
 
 
 def test_human_feedback_is_requeried_against_pre_update_baseline():

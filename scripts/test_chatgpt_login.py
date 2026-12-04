@@ -255,7 +255,79 @@ def test_fill_first_visible_without_delay_uses_plain_fill():
     assert page.locator_instance.typed == []
 
 
+def test_credential_steps_dump_untrusted_logs_only_on_failure_and_without_credentials():
+    workflow = (
+        Path(__file__).parents[1] / ".github/workflows/refresh-chatgpt-auth.yml"
+    ).read_text(encoding="utf-8")
+    primitives = workflow[
+        workflow.index("- name: Agent-usable primitives fallback") : workflow.index(
+            "- name: Fail unless a path set the secret"
+        )
+    ]
+    lines = [line.strip() for line in primitives.splitlines() if line.strip()]
+    dump = [i for i, line in enumerate(lines) if "tail -n 40" in line]
+    assert len(dump) == 1
+    assert lines[dump[0] - 1 : dump[0] + 2] == [
+        "if (( start_status != 0 )); then",
+        'grep -v \'"openai"\' "$start_log" | tail -n 40 >&2 || true',
+        "fi",
+    ]
+
+    assert 'cat "$RUNNER_TEMP/auth.json" >&2' not in workflow
+    browser = workflow[
+        workflow.index("- name: Browser login (fallback)") : workflow.index(
+            "- name: Agent-usable primitives fallback"
+        )
+    ]
+    browser_lines = [line.strip() for line in browser.splitlines() if line.strip()]
+    browser_dump = [i for i, line in enumerate(browser_lines) if "$RUNNER_TEMP/auth.json" in line and ">&2" in line]
+    assert len(browser_dump) == 1
+    assert browser_lines[browser_dump[0]] == (
+        "grep -vE '\"openai\"|rt\\.1\\.' \"$RUNNER_TEMP/auth.json\" >&2 || true"
+    )
+
+
+def test_primitives_loop_sleeps_and_continues_when_blocked():
+    workflow = (
+        Path(__file__).parents[1] / ".github/workflows/refresh-chatgpt-auth.yml"
+    ).read_text(encoding="utf-8")
+    primitives = workflow[
+        workflow.index("- name: Agent-usable primitives fallback") : workflow.index(
+            "- name: Fail unless a path set the secret"
+        )
+    ]
+    lines = [line.strip() for line in primitives.splitlines() if line.strip()]
+    blocking = [i for i, line in enumerate(lines) if line == "printf 'primitives: blocked: %s\\n' \"$blocking\""]
+    assert len(blocking) == 1
+    i = blocking[0]
+    assert lines[i + 1 : i + 3] == ["sleep 10", "continue"]
+
+
 _OPENAI_ERROR_BODY = "<html><body><h1>Oops, an error occurred!</h1></body></html>"
+
+
+def test_refresh_workflow_uses_generic_oauth_tokens_without_opencode_validation():
+    workflow = (
+        Path(__file__).parents[1] / ".github/workflows/refresh-chatgpt-auth.yml"
+    ).read_text(encoding="utf-8")
+    assert "OPENAI_REFRESH_TOKEN: ${{ secrets.CHATGPT_REFRESH_TOKEN }}" in workflow
+    assert "access_token:$access" in workflow
+    assert "CHATGPT_ACCESS_TOKEN" in workflow
+    assert "CHATGPT_REFRESH_TOKEN" in workflow
+    assert "Validate refreshed token with opencode" not in workflow
+
+
+def test_force_fallback_input_gates_the_refresh_step():
+    workflow = (
+        Path(__file__).parents[1] / ".github/workflows/refresh-chatgpt-auth.yml"
+    ).read_text(encoding="utf-8")
+    assert "force_fallback:" in workflow
+    refresh = workflow[
+        workflow.index("- name: Try token refresh (no browser)") : workflow.index(
+            "- name: Browser login (fallback)"
+        )
+    ]
+    assert "if: ${{ !inputs.force_fallback }}" in refresh
 
 
 def test_has_blocking_screen_detects_openai_error_page():

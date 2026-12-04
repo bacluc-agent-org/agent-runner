@@ -326,8 +326,7 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     workflow = (root / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     policy = (root / 'scripts/progress-reporting.txt').read_text(encoding='utf-8')
     assert '$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")' in workflow
-    assert "repository: ${{ github.repository }}" in workflow
-    assert "ref: ${{ github.sha }}" in workflow
+    assert "ref: ${{ github.repository == 'bacluc-agent-org/agent-runner' && github.sha || '' }}" in workflow
     assert 'newest issue comment authored by the authenticated user' in policy
     assert 'Never create another marked or unmarked progress or status comment' in policy
     assert 'including per run, per step, per milestone, or by a subagent' in policy
@@ -335,24 +334,13 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     assert 'Pass these rules verbatim into every subagent prompt' in policy
 
 
-def test_staging_runner_validates_and_executes_only_allowed_agents():
-    workflow = (upc.TEMPLATE.parent.parent / ".github/workflows/opencode.yml").read_text(
-        encoding="utf-8"
-    )
-    assert "coordinator|kanban-manager|standing-issue-manager" in workflow
-    assert 'printf \'::error::Unsupported OpenCode agent: %s\\n\' "$REQUESTED_AGENT"' in workflow
-    assert 'opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT"' in workflow
-    assert "--agent coordinator --model" not in workflow
-
-
 def test_human_feedback_is_checked_before_finishing_progress():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     result = workflow.split('- name: Post run-result comment', 1)[1]
     assert result.index('last_human_comment=$(gh issue view') < result.index('--mode finish')
-    assert result.index('--mode finish') < result.index('gh api -X POST')
-    assert result.count('.author.login != "bacluc-agent"') == 4
-    assert 'reply_id=$(gh api -X POST' in result
-    assert 'gh api -X PATCH "repos/$ISSUE_REPOSITORY/issues/comments/$reply_id"' in result
+    assert result.index('--mode finish') < result.index('gh issue comment "$ISSUE_NUMBER"')
+    assert 'actor=$(gh api user --jq .login)' in result
+    assert result.count('.author.login != \\\"$actor\\\"') == 3
 
 
 def test_human_feedback_is_requeried_against_pre_update_baseline():

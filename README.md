@@ -26,38 +26,57 @@ The workflows were moved here from `agent-todo` in
 
 ## How an idea becomes an implementation
 
-The staging trial runs only the project managers and the quality gate.
+Everything runs on a schedule in GitHub Actions. No human has to start
+anything.
 
 1. **An idea becomes an issue.** Anyone writes an idea as an issue in
    `agent-todo`. It does not need a special format.
-2. **A manager runs** (hourly or manually). The configured project manager
-   dispatches the validated `kanban-manager` or `standing-issue-manager` agent.
-3. **The issue is implemented** by the requested v2 agent. It keeps a single
-   structured progress comment on the issue and pushes work to its own branch.
-4. **A pull request is opened, when code changed.** The agent opens the pull
-   request itself. Its description links the GitHub Actions runs that prove the
-   change works.
-5. **A human merges.** A person reviews the pull request and merges it. Every
+2. **The issue is refined** (hourly, at minute 7). The _issue-refiner_ agent
+   rewrites the issue body into two clear sections — `## Goal` and
+   `## How to implement` — and labels it `ready-for-implementation`.
+3. **An issue is selected** (hourly, at minute 24). The _issue-selector_
+   agent picks one ready issue, claims it with `agent-running` for the run, and
+   writes the implementation prompt for the next step. The claim is removed
+   when the run ends.
+4. **The issue is implemented** (right after selection). The _coordinator_
+   agent checks which AI models are currently available (using a cache so it
+   stays fast), picks a model, and implements the issue. It keeps a single
+   structured progress comment on the issue. When the work changes code, the
+   coordinator pushes the work to its own branch; the workflow pushes
+   `agent-run/<issue-number>-<run-id>` only as a fallback for uncommitted work.
+5. **A pull request is opened, when code changed.** The coordinator agent opens
+   the pull request itself. Its description links the GitHub Actions runs that
+   prove the change works.
+6. **Review comments are applied** (every 4 hours, at minute 32). The
+   _review-fixes_ workflow finds open pull requests with review comments and
+   sends the agent back to apply them.
+7. **A human merges.** A person reviews the pull request and merges it. Every
    push and pull request is checked by the CI workflow first.
 
 ```text
 idea (issue in agent-todo)
-  → manager (hourly or manual)
-  → implement (validated v2 agent)
+  → refine (hourly :07)
+  → select (hourly :24)
+  → implement (coordinator agent)
   → pull request (opened by the agent, when code changed)
+  → review comments → fixes (every 4 h)
   → merge (human)
 ```
 
 ## The parts
 
-### Workflows (the staging trial)
+### Workflows (the schedule)
 
-| Workflow                     | When it runs                 | What it does                                                                                                                                          |
-| ---------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`                     | every push and pull request  | Quality gate: runs the completion check (formatting, workflow lint, tests). Nothing merges if this fails.                                             |
-| `opencode.yml`               | called by a manager workflow | The v2 runner: validates and executes the requested manager agent, checks model availability, and keeps one structured progress comment on the issue. |
-| `kanban-manager.yml`         | hourly and manual            | Dispatches the validated `kanban-manager` agent when configured.                                                                                      |
-| `standing-issue-manager.yml` | hourly and manual            | Dispatches the validated `standing-issue-manager` agent when configured.                                                                              |
+| Workflow                       | When it runs                                | What it does                                                                                                                                                                                            |
+| ------------------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`                       | every push to `main` and every pull request | Quality gate: runs the completion check (formatting, workflow lint, tests). Nothing merges if this fails.                                                                                               |
+| `refine-issues.yml`            | hourly at minute 7                          | Rewrites vague issues into `## Goal` + `## How to implement` and labels them `ready-for-implementation`.                                                                                                |
+| `hourly-issue.yml`             | hourly at minute 24                         | Picks one ready issue, claims it with `agent-running` for the run, and starts the implementation.                                                                                                       |
+| `opencode.yml`                 | called by the other workflows               | The core runner: checks model availability, selects a model, runs the coordinator agent, pushes the work, keeps one structured progress comment on the issue, and only short replies to human comments. |
+| `review-fixes.yml`             | every 4 hours at minute 32                  | Finds open pull requests with review comments and re-dispatches the agent to apply them.                                                                                                                |
+| `refresh-chatgpt-auth.yml`     | 1st and 15th of each month                  | Keeps the OpenAI login working by refreshing the OAuth token (browser login as fallback).                                                                                                               |
+| `invite-owner.yml`             | daily at minute 23 after 04:00 UTC          | Invites the `FORK_INVITE_USER` GitHub user with `push` permission to every `bacluc-agent` repository that does not already have them as collaborator.                                                   |
+| `renew-interaction-limits.yml` | 1st of each month                           | Renews the repository interaction limit so collaborators can keep working.                                                                                                                              |
 
 ### Actions (reusable building blocks)
 
@@ -145,9 +164,10 @@ Set these in Settings → Secrets and variables → Actions → Variables:
 
 | Variable                         | Description                                                                                                                                | Default                             |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
-| `ISSUE_REPOSITORY`               | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `bacluc-agent/agent-todo`           |
+| `ISSUE_REPOSITORY`               | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `github.repository`                 |
 | `MODEL_AVAILABILITY_CACHE_ISSUE` | Issue number used as the model-availability cache                                                                                          | auto-detected                       |
 | `FORK_INVITE_USER`               | GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; empty disables) | unset (skill no-op)                 |
+| `REVIEW_FIXES_OWNER`             | GitHub account (organization or user) whose authored pull requests the _review-fixes_ workflow searches for review comments                | `github.repository_owner`           |
 | `KANBAN_PROJECT_NUMBER`          | Organization project number for the implementation Kanban manager                                                                          | unset (Kanban manager skips work)   |
 | `STANDING_PROJECT_NUMBER`        | Organization project number for the standing-issues manager                                                                                | unset (standing manager skips work) |
 | `MAX_AGENT_DISPATCHES`           | Maximum new coordinator dispatches per project-manager run                                                                                 | `5`                                 |

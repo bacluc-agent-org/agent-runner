@@ -203,3 +203,10 @@ def _reasons_from_case_file(path: str) -> set[str]:
     return set(m.group(1).split("|"))
 
 
+class TestReasonTokenDrift:
+    def test_workflow_case_matches_validator(self):
+        assert _reasons_from_case_file(
+            ".github/workflows/refine-issues.yml"
+        ) == _validator_reasons()
+
+

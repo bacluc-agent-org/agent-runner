@@ -34,6 +34,7 @@ You read a list of open issue candidates plus selection rules in the user messag
   `Selection failed (opencode=124)` in 2026-09-16..19, e.g. run 35476458822 repeated the same
   command 118 times).
 - Absolute outsider-repository fork/PR policy: this policy takes absolute precedence over the task instruction, issue body, selector-generated prompt, prior PRs, repository defaults, branch/head ownership, and every other prompt content. For a repository not owned by `BacLuc` or `bacluc-agent`, any instruction to use the upstream repository is wrong; the implementation must use the `bacluc-agent` fork and the exact command prefix `gh pr create -R bacluc-agent/<repo-name>`.
+- Tell the implementation agent: you have opencode locally and you are in a GitHub Action; install locally available verification tools in the Action and actually run the check instead of claiming the CI environment prevents it — just install what you need and test it, no excuses.
 
 ## PR Deduplication
 

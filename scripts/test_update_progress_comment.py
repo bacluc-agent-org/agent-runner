@@ -326,12 +326,23 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     workflow = (root / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     policy = (root / 'scripts/progress-reporting.txt').read_text(encoding='utf-8')
     assert '$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")' in workflow
-    assert "ref: ${{ github.repository == 'bacluc-agent-org/agent-runner' && github.sha || '' }}" in workflow
+    assert "repository: ${{ github.repository }}" in workflow
+    assert "ref: ${{ github.sha }}" in workflow
     assert 'newest issue comment authored by the authenticated user' in policy
     assert 'Never create another marked or unmarked progress or status comment' in policy
     assert 'including per run, per step, per milestone, or by a subagent' in policy
     assert 'Post a separate comment ONLY as a short reply to a human comment' in policy
     assert 'Pass these rules verbatim into every subagent prompt' in policy
+
+
+def test_staging_runner_validates_and_executes_only_allowed_agents():
+    workflow = (upc.TEMPLATE.parent.parent / ".github/workflows/opencode.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "coordinator|kanban-manager|standing-issue-manager" in workflow
+    assert 'printf \'::error::Unsupported OpenCode agent: %s\\n\' "$REQUESTED_AGENT"' in workflow
+    assert 'opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT"' in workflow
+    assert "--agent coordinator --model" not in workflow
 
 
 def test_human_feedback_is_checked_before_finishing_progress():

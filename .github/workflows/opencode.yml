@@ -147,17 +147,31 @@ jobs:
           DISCOVERY_TIMEOUT_MINUTES: ${{ inputs.discovery_timeout_minutes }}
           AGENT: ${{ inputs.agent || 'coordinator' }}
 
+      - name: Validate requested agent
+        shell: bash
+        env:
+          REQUESTED_AGENT: ${{ inputs.agent || 'coordinator' }}
+        run: |
+          set -Eeuo pipefail
+          case "$REQUESTED_AGENT" in
+            coordinator|kanban-manager|standing-issue-manager) ;;
+            *)
+              printf '::error::Unsupported OpenCode agent: %s\n' "$REQUESTED_AGENT"
+              exit 1
+              ;;
+          esac
+
       - name: Check out target repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
 
-      - name: Check out agent-runner diagnostics
+      - name: Check out staging runner diagnostics
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: bacluc-agent-org/agent-runner
-          ref: ${{ github.repository == 'bacluc-agent-org/agent-runner' && github.sha || '' }}
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
           path: ${{ env.DIAGNOSTICS_CHECKOUT }}
           fetch-depth: 1
           persist-credentials: false
@@ -236,8 +250,7 @@ jobs:
           printf '\n\n\n\n\n\n'
 
           fallback_model=''
-          # Exclude known-weak free models per scripts/model-deny-list.txt (shared with
-          # hourly-issue.yml and refine-issues.yml); they pass the trivial OK probe but
+          # Exclude known-weak free models per scripts/model-deny-list.txt; they pass the trivial OK probe but
           # fail as coordinator/selector in 10+ runs (e.g. 34029380869, 34042660858).
           deny_file="$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt"
           deny_re="$(awk '!/^[[:space:]]*(#|$)/' "$deny_file" 2>/dev/null | paste -sd'|' - || true)"
@@ -509,7 +522,7 @@ jobs:
             --mode ensure \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Run coordinator
+      - name: Run requested agent
         id: coordinator
         shell: bash
         env:
@@ -518,7 +531,7 @@ jobs:
           COORDINATOR_TIMEOUT: ${{ inputs.timeout_minutes || 120 }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-          OPENCODE_FATAL_STAGE: coordinator
+          OPENCODE_FATAL_STAGE: ${{ inputs.agent || 'coordinator' }}
           AGENT: ${{ inputs.agent || 'coordinator' }}
         run: |
           set -Eeuo pipefail
@@ -534,10 +547,10 @@ jobs:
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
-          printf 'Final coordinator command: opencode run %s --agent coordinator --model %q --title %q\n' "${coordinator_standalone_args[*]}" "$MODEL" "$coordinator_session_title"
-          printf 'Coordinator prompt:\n%s\n' "$PROMPT"
+          printf 'Final agent command: opencode run %s --agent %q --model %q --title %q\n' "${coordinator_standalone_args[*]}" "$AGENT" "$MODEL" "$coordinator_session_title"
+          printf 'Agent prompt:\n%s\n' "$PROMPT"
           set +e
-          timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
+          timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT" --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
           coordinator_statuses=("${PIPESTATUS[@]}")
           printf '::%s::\n' "$stop_token"
           coordinator_status=${coordinator_statuses[0]}

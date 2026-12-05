@@ -108,8 +108,9 @@ exit result for dispatches, and the specific blocking reason for each skip or bl
 `added <absolute PR URL> with Kanban Status=<option>`, and
 `reconciled <absolute item URL> from <old> to <new> because <evidence URL>`. Enumerate every decision,
 every item kept back with its exact blocker, and every dispatch result in the Management summary and
-Design decisions; repeat every canonical skip line verbatim in both sections and in the final report,
-preserving its absolute URLs, exact blocker condition, and evidence text; write "none" for any category
+Design decisions; copy every canonical skip line literally into the Management summary, Design decisions,
+and final report, without cross-references or paraphrase, preserving its absolute URLs, exact blocker
+condition, and evidence text; write "none" for any category
 with no action. Ban vague summaries such as "feedback was checked", "all items were already present",
 "decisions were made explicit", "some", "various", "as needed", "already covered", and "other items"
 unless the named items follow.

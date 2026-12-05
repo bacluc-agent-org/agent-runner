@@ -38,8 +38,9 @@ where `<project>` is the project number from the task prompt and the owner is
 items and never use title or issue number as a priority key. Preserve the
 returned order. Use the issue repository from the task prompt for issue reads
 and the dispatch prompt. If an item's `.content.repository` is not that
-repository, print `skip #<n>: repository <repository>` and continue; never
-dispatch it.
+repository, it is ineligible for this run: print `skip #<n>: repository
+<repository>`, rotate it to the end using the guarded position mutation below,
+and continue; never dispatch it.
 
 Before reading the queue, explicitly acquire the project's node id with a
 project-v2 GraphQL query. Pass the organization login and project number as
@@ -132,10 +133,12 @@ cap. For each fixed numeric index from 0 through `snapshot_length - 1`,
 process only `original_queue[index]`, exactly once:
 
 1. If its repository is not the issue repository from the task prompt, print
-   the repository skip and continue to the next index without reading the
-   issue. Otherwise read the issue and comments and apply Eligibility.
+   `skip #<n>: repository <repository>`, rotate it to the end using the same
+   guarded position mutation, and continue to the next index without reading
+   the issue. Otherwise read the issue and comments and apply Eligibility.
 2. If ineligible, rotate it and continue to the next index without changing
-   `original_queue`.
+   `original_queue`; repository-mismatched items are already handled as
+   ineligible by step 1.
 3. If eligible and `dispatches` is already at the cap, print exactly
    `skip #<n>: dispatch cap <cap>` and continue to the next index without
    rotating it.

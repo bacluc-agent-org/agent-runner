@@ -174,17 +174,32 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          diagnostics_fifo="$RUNNER_TEMP/runner-diagnostics.fifo"
+          rm -f "$diagnostics_fifo"
+          mkfifo "$diagnostics_fifo"
+          tee -a "$RUNNER_TEMP/runner-diagnostics.stdout" < "$diagnostics_fifo" &
+          tee_pid=$!
+          printf '%s\n' "$tee_pid" > "$RUNNER_TEMP/runner-diagnostics.tee.pid"
           # shellcheck disable=SC2016
-          nohup setsid bash -c 'printf "%s\\n" "$BASHPID" > "$5"
-            python3 "$1" --output "$2" < /dev/null 2>&1 &
+          setsid bash -c 'python3 "$1" --output "$2" < /dev/null 2>&1 &
             python_pid=$!
-            printf "%s\\n" "$python_pid" > "$4"
+            printf "%s\\n" "$python_pid" > "$3"
             wait "$python_pid"' _ \
             "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" \
             "$RUNNER_TEMP/runner-diagnostics.jsonl" \
-            "$RUNNER_TEMP/runner-diagnostics.stdout" \
-            "$RUNNER_TEMP/runner-diagnostics.python.pid" \
-            "$RUNNER_TEMP/runner-diagnostics.pid" | exec tee -a "$RUNNER_TEMP/runner-diagnostics.stdout" &
+            "$RUNNER_TEMP/runner-diagnostics.python.pid" > "$diagnostics_fifo" 2>&1 &
+          diagnostics_pid=$!
+          printf '%s\n' "$diagnostics_pid" > "$RUNNER_TEMP/runner-diagnostics.pid"
+          for _ in {1..50}; do
+            [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]] && break
+            kill -0 "$diagnostics_pid" 2>/dev/null || break
+            sleep 0.1
+          done
+          if [[ ! -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
+            kill -TERM -- "-$diagnostics_pid" 2>/dev/null || kill -TERM "$diagnostics_pid" 2>/dev/null || true
+            kill -TERM "$tee_pid" 2>/dev/null || true
+            exit 1
+          fi
 
       - name: Configure repository git identity
         run: |
@@ -625,6 +640,15 @@ jobs:
         shell: bash
         run: |
           set -u
+          tee_pid=''
+          if [[ -s "$RUNNER_TEMP/runner-diagnostics.tee.pid" ]]; then
+            tee_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.tee.pid")
+          fi
+          pid=''
+          if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
+            pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
+          fi
+          python_pid=''
           if [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
             python_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.python.pid")
             kill -TERM "$python_pid" 2>/dev/null || true
@@ -633,8 +657,7 @@ jobs:
               sleep 1
             done
           fi
-          if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
-            pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
+          if [[ -n "$pid" ]]; then
             kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
             for _ in {1..10}; do
               kill -0 -- "-$pid" 2>/dev/null || break
@@ -642,7 +665,20 @@ jobs:
             done
             kill -KILL -- "-$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
+            if kill -0 -- "-$pid" 2>/dev/null; then
+              echo "Runner diagnostics process group $pid did not exit." >&2
+              exit 1
+            fi
           fi
+          if [[ -n "$tee_pid" ]]; then
+            for _ in {1..10}; do
+              kill -0 "$tee_pid" 2>/dev/null || break
+              sleep 1
+            done
+            kill -KILL "$tee_pid" 2>/dev/null || true
+            wait "$tee_pid" 2>/dev/null || true
+          fi
+          rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"
           {
             echo '## Runner diagnostics (latest snapshot)'
             tail -n 1 "$RUNNER_TEMP/runner-diagnostics.jsonl" 2>/dev/null || echo 'No diagnostics snapshot was recorded.'

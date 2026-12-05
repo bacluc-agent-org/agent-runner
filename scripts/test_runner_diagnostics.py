@@ -107,15 +107,20 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         contents = workflow.read_text()
         start = contents.split("- name: Start runner diagnostics", 1)[1].split("- name: Configure repository git identity", 1)[0]
         stop = contents.split("- name: Stop runner diagnostics", 1)[1].split("- name: Upload runner diagnostics", 1)[0]
-        self.assertIn("nohup setsid bash -c", start)
+        self.assertIn("mkfifo", start)
+        self.assertIn("setsid bash -c", start)
+        self.assertIn("printf '%s\\n' \"$tee_pid\"", start)
         self.assertIn('printf "%s\\\\n" "$python_pid"', start)
         self.assertIn('runner-diagnostics.python.pid', start)
         self.assertIn('tee -a "$RUNNER_TEMP/runner-diagnostics.stdout"', start)
         self.assertIn('"$RUNNER_TEMP/runner-diagnostics.jsonl"', start)
         self.assertIn('"$RUNNER_TEMP/runner-diagnostics.stdout"', start)
-        self.assertNotIn("> /dev/stdout", start)
+        self.assertIn('diagnostics_fifo', start)
+        self.assertIn('[[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]', start)
         self.assertIn('kill -TERM -- "-$pid"', stop)
         self.assertIn('kill -KILL -- "-$pid"', stop)
+        self.assertIn('runner-diagnostics.tee.pid', stop)
+        self.assertIn('wait "$tee_pid"', stop)
         self.assertLess(stop.index('kill -TERM "$python_pid"'), stop.index('kill -TERM -- "-$pid"'))
 
 

@@ -130,7 +130,7 @@ runs:
     - name: Pre-install shared OpenCode plugin dependencies
       if: steps.shared-plugin-cache.outputs.cache-hit != 'true'
       shell: bash
-      run: bash "$GITHUB_ACTION_PATH/../../../scripts/wait_for_opencode.sh"
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/bootstrap_opencode_plugins.sh" "${{ steps.config.outputs.source-sha }}" "$GITHUB_ACTION_PATH/../../../scripts/wait_for_opencode.sh"
 
     - name: Refresh OpenAI OAuth and start AISIX
       shell: bash

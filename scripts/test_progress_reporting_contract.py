@@ -99,3 +99,11 @@ def test_opencode_workflow_audits_output_and_fails_closed():
     assert workflow.count('--verdict "$RUNNER_TEMP/coordinator-verdict.txt"') == 2
     assert "OK_VERDICT" in checker
     assert "failing closed" in checker
+
+    step = workflow[workflow.index("      - name: Run coordinator") : workflow.index("      - name: Fatal guard")]
+    assert step.count("failure_mode=completion-gate-error") == 2
+    audit_calls = [i for i in range(len(step)) if step.startswith("\n            audit_output\n", i)]
+    checker_calls = [i for i in range(len(step)) if step.startswith('python3 "$COORDINATOR_PROGRESS_CHECKER"', i)]
+    assert len(audit_calls) == 2
+    assert len(checker_calls) == 2
+    assert audit_calls[0] < checker_calls[0] < audit_calls[1] < checker_calls[1]

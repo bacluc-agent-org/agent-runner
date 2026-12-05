@@ -1,5 +1,6 @@
 import re
 import os
+import shlex
 import subprocess
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -201,3 +202,57 @@ def test_coordinator_fences_and_stale_output_clear_are_ordered():
     clear = step.index('rm -f "$RUNNER_TEMP/coordinator.out"', tail)
     resume = step.index('run_coordinator "$COORDINATOR_RESUME_TIMEOUT" "$resume_prompt"')
     assert tail < clear < resume
+
+
+def _run_audit_output(tmp_path, audit_exit, verdict_text):
+    content = OPENCODE_WORKFLOW.read_text()
+    start = content.index("audit_output() {")
+    function = content[start : content.index("\n          }", start) + len("\n          }")]
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir(parents=True)
+    opencode = bindir / "opencode"
+    opencode.write_text(
+        "#!/usr/bin/env bash\n"
+        f"printf '%s' {shlex.quote(verdict_text)}\n"
+        f"exit {audit_exit}\n"
+    )
+    opencode.chmod(0o755)
+    openssl = bindir / "openssl"
+    openssl.write_text("#!/usr/bin/env bash\nprintf 'fence-token\\n'\n")
+    openssl.chmod(0o755)
+
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    github_output = tmp_path / "github-output"
+    github_output.write_text("")
+    harness = tmp_path / "harness.sh"
+    harness.write_text(
+        "set -Eeuo pipefail\n"
+        f"RUNNER_TEMP={shlex.quote(str(runner_temp))}\n"
+        f"GITHUB_OUTPUT={shlex.quote(str(github_output))}\n"
+        "AUDIT_TIMEOUT=1\n"
+        "MODEL=fake\n"
+        "task_prompt=task\n"
+        f"{function}\n"
+        "audit_output\n"
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = f"{bindir}:{env['PATH']}"
+    result = subprocess.run(["bash", str(harness)], capture_output=True, text=True, env=env)
+    return result, github_output.read_text()
+
+
+def test_audit_output_fails_closed_on_error_or_empty_verdict(tmp_path):
+    result, github_output = _run_audit_output(tmp_path / "ok", 0, "VERDICT: OK\n")
+    assert result.returncode == 0, result.stderr
+    assert "failure_mode" not in github_output
+
+    result, github_output = _run_audit_output(tmp_path / "error", 7, "VERDICT: OK\n")
+    assert result.returncode == 1
+    assert "failure_mode=completion-gate-error" in github_output
+
+    result, github_output = _run_audit_output(tmp_path / "empty", 0, "")
+    assert result.returncode == 1
+    assert "failure_mode=completion-gate-error" in github_output

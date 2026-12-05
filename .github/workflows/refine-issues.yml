@@ -5,6 +5,8 @@ on:
     - cron: "7 */4 * * *"
   workflow_dispatch:
   push:
+    branches-ignore:
+      - "renovate/**"
     paths:
       - ".github/workflows/refine-issues.yml"
       - ".github/actions/**"

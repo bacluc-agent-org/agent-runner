@@ -41,8 +41,8 @@ create comments.
 Discover active runs independently of comments. List workflow-dispatch runs
 from the fixed runner repository with
 `gh api --paginate "repos/bacluc-agent-org/agent-runner/actions/workflows/opencode.yml/runs?event=workflow_dispatch&per_page=100"`,
-then, for every run whose API `status` is `queued`, `in_progress`, or
-`waiting`, inspect `gh run view <run-id> -R bacluc-agent-org/agent-runner --json databaseId,status,workflowName,event,displayTitle,headBranch`
+then, for every run whose API `status` is `queued`, `in_progress`, `waiting`,
+`requested`, or `pending`, inspect `gh run view <run-id> -R bacluc-agent-org/agent-runner --json databaseId,status,workflowName,event,displayTitle,headBranch`
 and its emitted metadata with `gh run view <run-id> -R bacluc-agent-org/agent-runner --log`.
 Accept a run as associated only when the untrusted output contains exactly one
 validated `Target issue: #<n>` value and the coordinator prompt contains the

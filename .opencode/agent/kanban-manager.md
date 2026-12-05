@@ -72,8 +72,19 @@ other mutation, and use only canonical HTTPS URLs without fragments or trailing 
 identity comparisons.
 Do not add Standing issues or issues that should never be closed.
 
-Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
-`refined`, then `backlog`. `human review` is terminal for this run: inspect it but never
+When scripting reconciliation, reduce `gh --format json` label entries to their `name` strings
+before any set, membership, or dedup operation (the CLI returns labels as objects, so `set()` of
+raw entries raises `TypeError: unhashable type: 'dict'`), parse each JSON document on its own,
+failing closed on a parse error instead of concatenating outputs, and deduplicate by canonical
+URL/number string keys, never by object identity.
+
+Advance WIP after reconciliation and before any new work: process all `agent review` items first,
+then all `in progress` items. For each item, attempt to move it to `human review` when the ready
+conditions below hold; otherwise record the exact blocking condition in that item's sole
+`<!-- agent-progress -->` comment and set the item to `refined`, except the single retained active
+WIP item. Never leave an item in `agent review` or `in progress` when it can be advanced or
+reconciled. After advancing WIP, process one dispatchable top item at a time in this order:
+`prioritized`, `refined`, then `backlog`. `human review` is terminal for this run: inspect it but never
 redispatch it. Promote `backlog` to `refined` only when the issue has `ready-for-implementation`;
 preserve a human-set `prioritized` status. Before dispatching or changing an in-flight item, read
 the issue body and comments, the sole `<!-- agent-progress -->` comment, and linked PRs. Move an
@@ -93,16 +104,24 @@ an already correct sequence, and re-read project state after any ordering mutati
 priority cannot be read or safely mutated, preserve the existing order and fail closed without
 changing a default field.
 
-Reconcile stale or multiple WIP items before dispatch instead of only blocking on them. Re-read
+Reconcile stale or duplicate WIP items first, before advancing or dispatching, instead of only
+blocking on them. Re-read
 each `in progress` and `agent review` issue, its progress comment, linked PRs, labels, and active
 run state. Retain exactly one WIP item by deterministic precedence: an active run first, then a live
 `agent-running` label, then the most advanced valid state (`agent review` before `in progress`),
 then the newest valid progress comment, then the lowest stable issue number. Reconcile stale or
 duplicate items to the state justified by freshly read evidence, and re-read project state after
-each reconciliation. Dispatch nothing while any `in progress` or `agent review` item remains; only
-when both are empty, consider the highest-priority eligible `refined` item and deduplicate before
-each dispatch against its `agent-running` label, an open PR, and an active `opencode.yml` run; print
-`skip #<n>: <reason>` for every skipped candidate. Dispatch the chosen `refined` item with
+each reconciliation. Advance every WIP item that can be advanced before any new work: dispatch no
+new work while any WIP item remains that can still be advanced this run, and dispatch nothing while
+any `in progress` or `agent review` item remains; only when both are empty, consider the
+highest-priority eligible `refined` item and deduplicate before each dispatch against its
+`agent-running` label, an open PR, and an active `opencode.yml` run; print one line per skipped
+candidate in the exact format
+`skip #<n>: <absolute issue or PR URL>: <exact blocking condition> (evidence: <absolute URL>)`,
+naming the precise blocker (the open PR URL, the failing check name plus its run/job URL, the
+unanswered review-thread URL, the missing review run, or the `agent-running` label/active run URL)
+and never a bare reason such as "already covered" or "no eligible item". Dispatch the chosen
+`refined` item with
 `gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main -f issue_number=<n> -f agent=coordinator -f prompt="<prompt with the absolute issue URL>"`.
 Move the item to `in progress` only after dispatch exits 0. Treat an unsuccessful dispatch as no
 dispatch; do not consume the cap or mark it in progress. Recheck the candidate's labels, open PRs,
@@ -134,3 +153,16 @@ approved ordering path was available, at most one item is `in progress` or `agen
 human-review item or active WIP item was dispatched or counted, and every successful dispatch is
 represented by an `in progress` item. If any assertion cannot be established, report the failure
 and do not perform further mutations. Do not close issues automatically.
+
+Reporting concreteness: every action in the final output and in the sole `<!-- agent-progress -->`
+comment must name the action type (reconciliation, status transition, dispatch, or blocking/skip),
+identify the affected issue or project item by absolute URL or `#number`, and give the evidence or
+reason — before/after `Kanban Status` for reconciliations and transitions, target agent plus
+dispatch exit result for dispatches, and the specific blocking reason for each skip or block. Use
+the forms `dispatched <absolute issue URL>`, `moved <absolute issue URL> to Kanban Status=in
+progress`, `added <absolute PR URL> with Kanban Status=<option>`, and `reconciled <absolute item
+URL> from <old> to <new> because <evidence URL>`. Enumerate every decision, every item kept back
+with its exact blocker, and every dispatch result in the Management summary and Design decisions;
+write "none" for any category with no action. Ban vague summaries such as "feedback was checked",
+"all items were already present", "decisions were made explicit", "some", "various", "as needed",
+"already covered", and "other items" unless the named items follow.

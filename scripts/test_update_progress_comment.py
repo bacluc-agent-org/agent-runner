@@ -216,6 +216,23 @@ class TestFinish:
         assert "Last run (UTC): 2026-12-05" in body
         assert "Last run (UTC): not yet run" not in body
 
+    def test_updates_last_run_only_inside_durable_context(self, fake_gh, monkeypatch):
+        lines = upc.TEMPLATE.read_text(encoding="utf-8").split("\n")
+        details = lines.index("<details><summary>Context for subsequent runs</summary>")
+        lines.insert(details, "Last run (UTC): outside")
+        existing = _comment(333, "\n".join(lines))
+        gh = fake_gh([existing])
+        monkeypatch.setattr(upc, "utc_date", lambda: "2026-12-05")
+
+        assert upc.main(_argv("--result", "✅ completed", "--mode", "finish")) == 0
+
+        body = gh.written[0]
+        assert "Last run (UTC): outside" in body
+        assert "Last run (UTC): 2026-12-05" in body
+        assert body.index("Last run (UTC): outside") < body.index(
+            "<details><summary>Context for subsequent runs</summary>"
+        )
+
     def test_migrates_old_comment_without_last_run_date(self, fake_gh, monkeypatch):
         template = upc.TEMPLATE.read_text(encoding="utf-8")
         old_body = template.replace("Last run (UTC): not yet run\n", "")

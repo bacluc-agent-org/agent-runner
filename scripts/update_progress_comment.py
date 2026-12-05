@@ -13,6 +13,7 @@ from pathlib import Path
 MARKER = "<!-- agent-progress -->"
 TEMPLATE = Path(__file__).with_name("progress-comment-template.md")
 BODY_LIMIT = 65536
+DURABLE_CONTEXT_SUMMARY = "<details><summary>Context for subsequent runs</summary>"
 
 
 def run_gh(*args: str) -> str:
@@ -42,11 +43,14 @@ def utc_date() -> str:
 
 def set_last_run(lines: list[str]) -> None:
     value = f"Last run (UTC): {utc_date()}"
-    for index, line in enumerate(lines):
+    start = lines.index(DURABLE_CONTEXT_SUMMARY) + 1
+    end = lines.index("</details>", start)
+    for index in range(start, end):
+        line = lines[index]
         if line.startswith("Last run (UTC):"):
             lines[index] = value
             return
-    lines.insert(lines.index("</details>"), value)
+    lines.insert(end, value)
 
 
 def _is_data_row(line: str) -> bool:

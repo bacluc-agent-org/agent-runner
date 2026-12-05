@@ -1,10 +1,13 @@
 import json
+import io
+import signal
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from runner_diagnostics import snapshot
+from runner_diagnostics import main, snapshot
 
 
 class RunnerDiagnosticsTests(unittest.TestCase):
@@ -25,6 +28,85 @@ class RunnerDiagnosticsTests(unittest.TestCase):
             self.assertEqual(result["memory_bytes"], {"MemTotal": 102400, "MemAvailable": 40960})
             self.assertEqual(result["top_rss"][0]["name"], "python")
             self.assertNotIn("cmdline", json.dumps(result))
+
+    def test_main_flushes_start_marker_and_samples_to_stdout_and_artifact(self):
+        class FakeEvent:
+            def __init__(self):
+                self.waits = iter((False, True))
+
+            def set(self):
+                return None
+
+            def wait(self, _interval):
+                return next(self.waits)
+
+        samples = iter(
+            (
+                ({"timestamp": "2026-01-01T00:00:00Z"}, (1, {})),
+                ({"timestamp": "2026-01-01T00:00:01Z"}, (2, {})),
+                ({"timestamp": "2026-01-01T00:00:02Z"}, (3, {})),
+            )
+        )
+        class TrackingStdout(io.StringIO):
+            def __init__(self):
+                super().__init__()
+                self.flushes = 0
+
+            def flush(self):
+                self.flushes += 1
+                super().flush()
+
+        stdout = TrackingStdout()
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            sys, "argv", ["runner_diagnostics.py", "--interval", "0", "--output", str(Path(directory) / "diagnostics.jsonl")]
+        ), patch("runner_diagnostics.threading.Event", FakeEvent), patch("runner_diagnostics.signal.signal"), patch(
+            "runner_diagnostics.snapshot", side_effect=lambda **_kwargs: next(samples)
+        ), patch("sys.stdout", stdout):
+            main()
+
+            lines = stdout.getvalue().splitlines()
+            artifact = (Path(directory) / "diagnostics.jsonl").read_text().splitlines()
+        self.assertRegex(lines[0], r"^runner diagnostics started at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual([json.loads(line) for line in lines[1:]], [json.loads(line) for line in artifact])
+        self.assertEqual(len(artifact), 3)
+        self.assertEqual(stdout.flushes, 4)
+
+    def test_sigterm_requests_final_snapshot(self):
+        class FakeEvent:
+            def __init__(self):
+                self.stopped = False
+
+            def set(self):
+                self.stopped = True
+
+            def wait(self, _interval):
+                signal_handlers[signal.SIGTERM](signal.SIGTERM, None)
+                return self.stopped
+
+        signal_handlers = {}
+        samples = iter(((self._sample("00"), (1, {})), (self._sample("01"), (2, {}))))
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            sys, "argv", ["runner_diagnostics.py", "--interval", "0", "--output", str(Path(directory) / "diagnostics.jsonl")]
+        ), patch("runner_diagnostics.threading.Event", FakeEvent), patch(
+            "runner_diagnostics.signal.signal", side_effect=lambda number, handler: signal_handlers.__setitem__(number, handler)
+        ), patch("runner_diagnostics.snapshot", side_effect=lambda **_kwargs: next(samples)), patch(
+            "sys.stdout", new_callable=io.StringIO
+        ):
+            main()
+            artifact = (Path(directory) / "diagnostics.jsonl").read_text().splitlines()
+        self.assertEqual(len(artifact), 2)
+
+    @staticmethod
+    def _sample(seconds):
+        return {"timestamp": f"2026-01-01T00:00:{seconds}Z"}
+
+
+class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
+    def test_workflow_streams_background_diagnostics_to_action_stdout(self):
+        workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
+        command = next(line.strip() for line in workflow.read_text().splitlines() if "runner_diagnostics.py" in line)
+        self.assertIn("> /dev/stdout 2>&1 < /dev/null &", command)
+        self.assertNotIn("runner-diagnostics.stdout", command)
 
 
 if __name__ == "__main__":

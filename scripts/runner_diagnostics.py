@@ -79,6 +79,8 @@ def main():
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("a", encoding="utf-8") as stream:
+        print(f"runner diagnostics started at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}", flush=True)
+
         def write_snapshot():
             nonlocal previous
             result, previous = snapshot(previous=previous, elapsed=args.interval)

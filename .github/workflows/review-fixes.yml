@@ -119,6 +119,7 @@ jobs:
             unique_prs=("${selected[@]}")
           fi
 
+          # count=0 keeps the process-prs matrix job skipped.
           if [[ ${#unique_prs[@]} -eq 0 || -z "${unique_prs[0]}" ]]; then
             printf '%s\n' 'No open PRs with review comments found.'
             {

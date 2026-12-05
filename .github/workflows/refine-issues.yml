@@ -118,6 +118,12 @@ jobs:
               openrouter/*)
                 [[ -n "$OPENROUTER_API_KEY" ]] || continue
                 ;;
+              openai/*)
+                if [[ ! -s "$HOME/.local/share/opencode/auth.json" ]] \
+                  || ! jq -e '.openai.type == "oauth" and .openai.access != "" and .openai.refresh != "" and (.openai.expires | type == "number")' "$HOME/.local/share/opencode/auth.json" >/dev/null; then
+                  continue
+                fi
+                ;;
               *) continue ;;
             esac
             selection_model="$candidate"
@@ -125,7 +131,19 @@ jobs:
             break
           done
           if [[ -z "$selection_model" ]]; then
-            selection_model="$(grep -Ev -f scripts/model-deny-list.txt "$available_models_file" | head -n1 || true)"
+            selection_model=''
+            while IFS= read -r candidate; do
+              case "$candidate" in
+                openai/*)
+                  if [[ ! -s "$HOME/.local/share/opencode/auth.json" ]] \
+                    || ! jq -e '.openai.type == "oauth" and .openai.access != "" and .openai.refresh != "" and (.openai.expires | type == "number")' "$HOME/.local/share/opencode/auth.json" >/dev/null; then
+                    continue
+                  fi
+                  ;;
+              esac
+              selection_model="$candidate"
+              break
+            done < <(grep -Ev -f scripts/model-deny-list.txt "$available_models_file" || true)
             selection_source='last resort (deny-list filtered)'
             if [[ -z "$selection_model" ]]; then
               printf '%s\n' 'No refinement model is available; not dispatching.' >&2

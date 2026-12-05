@@ -174,7 +174,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          python3 "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" --output "$RUNNER_TEMP/runner-diagnostics.jsonl" &
+          nohup python3 "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" --output "$RUNNER_TEMP/runner-diagnostics.jsonl" > "$RUNNER_TEMP/runner-diagnostics.stdout" 2>&1 < /dev/null &
           echo $! > "$RUNNER_TEMP/runner-diagnostics.pid"
 
       - name: Configure repository git identity

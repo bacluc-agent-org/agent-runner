@@ -20,10 +20,12 @@ def _processes(proc_root):
         if not entry.name.isdigit():
             continue
         try:
-            fields = (entry / "stat").read_text().split()
+            stat = (entry / "stat").read_text()
+            closing = stat.rfind(")")
+            fields = stat[closing + 2 :].split()
             name = (entry / "comm").read_text().strip()
-            rss = int(fields[23]) * os.sysconf("SC_PAGE_SIZE")
-            processes[int(entry.name)] = (name, int(fields[13]) + int(fields[14]), rss)
+            rss = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+            processes[int(entry.name)] = (name, int(fields[11]) + int(fields[12]), rss)
         except (OSError, IndexError, ValueError):
             continue
     return processes

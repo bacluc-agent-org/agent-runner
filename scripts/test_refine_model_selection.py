@@ -66,6 +66,15 @@ def test_deny_list_filters_openai_before_selection_and_fallback():
     assert run_selection([denied, "other/provider/model"], auth=VALID_AUTH) == "other/provider/model"
 
 
+def test_openai_fallback_requires_numeric_expiry():
+    model = "openai/gpt-5.6-luna"
+    fallback = "other/provider/model"
+    missing_expiry = {"openai": {"type": "oauth", "access": "access", "refresh": "refresh"}}
+    non_numeric_expiry = {"openai": {**missing_expiry["openai"], "expires": "1"}}
+    assert run_selection([model, fallback], auth=missing_expiry) == fallback
+    assert run_selection([model, fallback], auth=non_numeric_expiry) == fallback
+
+
 def test_openrouter_requires_api_key():
     model = "openrouter/example-free"
     assert run_selection([model], OPENROUTER_API_KEY="key", include_fallback=False) == model

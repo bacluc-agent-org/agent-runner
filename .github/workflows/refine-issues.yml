@@ -136,7 +136,7 @@ jobs:
               case "$candidate" in
                 openai/*)
                   if [[ ! -s "$HOME/.local/share/opencode/auth.json" ]] \
-                    || ! jq -e '.openai.type == "oauth" and .openai.access != "" and .openai.refresh != ""' "$HOME/.local/share/opencode/auth.json" >/dev/null; then
+                    || ! jq -e '.openai.type == "oauth" and .openai.access != "" and .openai.refresh != "" and (.openai.expires | type == "number")' "$HOME/.local/share/opencode/auth.json" >/dev/null; then
                     continue
                   fi
                   ;;

@@ -1,10 +1,12 @@
 import json
+import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from runner_diagnostics import snapshot
+from runner_diagnostics import main, snapshot
 
 
 class RunnerDiagnosticsTests(unittest.TestCase):
@@ -25,6 +27,37 @@ class RunnerDiagnosticsTests(unittest.TestCase):
             self.assertEqual(result["memory_bytes"], {"MemTotal": 102400, "MemAvailable": 40960})
             self.assertEqual(result["top_rss"][0]["name"], "python")
             self.assertNotIn("cmdline", json.dumps(result))
+
+    def test_main_flushes_start_marker_and_samples_to_stdout_and_artifact(self):
+        class FakeEvent:
+            def __init__(self):
+                self.waits = iter((False, True))
+
+            def set(self):
+                return None
+
+            def wait(self, _interval):
+                return next(self.waits)
+
+        samples = iter(
+            (
+                ({"timestamp": "2026-01-01T00:00:00Z"}, (1, {})),
+                ({"timestamp": "2026-01-01T00:00:01Z"}, (2, {})),
+                ({"timestamp": "2026-01-01T00:00:02Z"}, (3, {})),
+            )
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            sys, "argv", ["runner_diagnostics.py", "--interval", "0", "--output", str(Path(directory) / "diagnostics.jsonl")]
+        ), patch("runner_diagnostics.threading.Event", FakeEvent), patch("runner_diagnostics.signal.signal"), patch(
+            "runner_diagnostics.snapshot", side_effect=lambda **_kwargs: next(samples)
+        ), patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            main()
+
+            lines = stdout.getvalue().splitlines()
+            artifact = (Path(directory) / "diagnostics.jsonl").read_text().splitlines()
+        self.assertRegex(lines[0], r"^runner diagnostics started at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual([json.loads(line) for line in lines[1:]], [json.loads(line) for line in artifact])
+        self.assertEqual(len(artifact), 3)
 
 
 if __name__ == "__main__":

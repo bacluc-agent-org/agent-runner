@@ -69,6 +69,11 @@ on:
         required: false
         type: number
         default: 5
+      no_output_timeout_minutes:
+        description: Coordinator idle output timeout in minutes
+        required: false
+        type: number
+        default: 15
       agent:
         description: OpenCode agent to run
         required: false
@@ -94,6 +99,11 @@ on:
         required: false
         type: number
         default: 120
+      no_output_timeout_minutes:
+        description: Coordinator idle output timeout in minutes
+        required: false
+        type: number
+        default: 15
       agent:
         description: OpenCode agent to run
         required: false
@@ -497,6 +507,7 @@ jobs:
         env:
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_TIMEOUT: ${{ inputs.timeout_minutes || 120 }}
+          NO_OUTPUT_TIMEOUT_MINUTES: ${{ inputs.no_output_timeout_minutes || 15 }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OPENCODE_FATAL_STAGE: coordinator
@@ -542,18 +553,26 @@ jobs:
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
+            fatal_provider=$(jq -r '.provider // empty' "$RUNNER_TEMP/opencode-fatal.json")
+            [[ -n "$fatal_provider" ]] || fatal_provider="${fatal_model%/*}"
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
-            printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
+            if [[ "$reason" == "zero_progress" ]]; then
+              printf '::error::coordinator zero-progress from model %s: %s\n' "$fatal_model" "${fatal_message:-unknown}"
+              failure_mode=timeout
+            else
+              printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
+              failure_mode=error
+            fi
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"
-              echo "fatal-provider=${fatal_model%/*}"
-              echo "failure_mode=error"
+              echo "fatal-provider=${fatal_provider}"
+              echo "failure_mode=${failure_mode}"
             } >> "$GITHUB_OUTPUT"
           fi
 
       - name: Update cache on coordinator failure
-        if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
+        if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != '' && steps.fatal-guard.outputs.fatal-reason != 'zero_progress'
         shell: bash
         env:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
@@ -709,6 +728,8 @@ jobs:
             fi
           elif [[ "${COORDINATOR_STATUS:-}" == "124" ]]; then
             STATUS="⏱️ coordinator timed out (exit 124)"
+          elif [[ "${FATAL_REASON:-}" == "zero_progress" ]]; then
+            STATUS="⏱️ coordinator stalled (zero progress)"
           elif [[ -n "${FATAL_REASON:-}" ]]; then
             STATUS="❌ fatal error: $FATAL_REASON"
           else

@@ -146,6 +146,7 @@ def test_run_result_classifier_reports_timeout_and_non_fatal_tee_failure():
         ("124", "0", "", "⏱️ coordinator timed out (exit 124)"),
         ("124", "9", "auth", "⏱️ coordinator timed out (exit 124)"),
         ("7", "0", "auth", "❌ fatal error: auth"),
+        ("1", "0", "zero_progress", "⏱️ coordinator stalled (zero progress)"),
         ("7", "0", "", "⚠️ failed (coordinator exit 7)"),
     ]
     for coordinator_status, tee_status, fatal_reason, expected in cases:

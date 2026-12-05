@@ -2,6 +2,8 @@ name: OpenCode agent
 
 on:
   push:
+    branches-ignore:
+      - "renovate/**"
     paths:
       - ".github/workflows/opencode.yml"
       - ".github/actions/**"

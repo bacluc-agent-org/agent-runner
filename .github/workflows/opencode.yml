@@ -677,6 +677,10 @@ jobs:
             done
             kill -KILL "$tee_pid" 2>/dev/null || true
             wait "$tee_pid" 2>/dev/null || true
+            if kill -0 "$tee_pid" 2>/dev/null; then
+              echo "Runner diagnostics tee $tee_pid did not exit." >&2
+              exit 1
+            fi
           fi
           rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"
           {

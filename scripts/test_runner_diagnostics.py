@@ -121,6 +121,8 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         self.assertIn('kill -KILL -- "-$pid"', stop)
         self.assertIn('runner-diagnostics.tee.pid', stop)
         self.assertIn('wait "$tee_pid"', stop)
+        self.assertIn('if kill -0 "$tee_pid" 2>/dev/null; then', stop)
+        self.assertIn('Runner diagnostics tee $tee_pid did not exit.', stop)
         self.assertLess(stop.index('kill -TERM "$python_pid"'), stop.index('kill -TERM -- "-$pid"'))
 
 

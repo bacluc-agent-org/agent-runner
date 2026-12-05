@@ -49,19 +49,24 @@ typed variables, and stop with an explicit error if the id is missing:
 
 If `project_id` is empty, print `project id acquisition failed` and stop.
 
-Read the queue once, retaining each project's item id, issue number,
-repository, and canonical issue URL. Inspect every row exactly once, in the
-order returned. Do not stop inspecting when the dispatch cap is reached.
+Read the queue once into an immutable `original_queue`, retaining each
+project item's id, issue number, repository, and canonical issue URL, and
+capture its length as `snapshot_length`. Scan with a fixed numeric index from
+0 through `snapshot_length - 1`, inclusive, exactly once: the row is always
+`original_queue[index]`. Never append, requeue, remove, or revisit a row in
+this scan. Do not stop inspecting when the dispatch cap is reached.
 
 After an ineligible item is inspected, rotate that item to the end of the
-current queue, print `skip #<n>: <reason>`, and continue. After a dispatch
-exits 0, rotate that item to the end, print `dispatched #<n>` and its canonical
-issue URL, then continue. If dispatch exits nonzero, print `dispatch failed
-#<n>`, leave the project order unchanged for that item, and stop the whole run.
-An eligible item at the cap is not dispatched or rotated; print
-`skip #<n>: dispatch cap <cap>` and continue inspecting the remaining rows.
-This terminates after all rows have been inspected, including an
-all-ineligible queue.
+project and update any separate in-memory order used to calculate rotation
+positions, print `skip #<n>: <reason>`, and continue to the next fixed index.
+After a dispatch exits 0, rotate that item similarly, print `dispatched #<n>`
+and its canonical issue URL, then continue to the next fixed index. Rotation
+must never modify `original_queue` or cause a row to be scanned again. If
+dispatch exits nonzero, print `dispatch failed #<n>`, leave the project order
+unchanged for that item, and stop the whole run. Once the cap is reached, every
+remaining original row receives exactly one `skip #<n>: dispatch cap <cap>`;
+do not rotate those rows, and terminate after index `snapshot_length - 1`.
+This also terminates after an all-ineligible queue.
 
 Rotate only with this guarded GraphQL operation. Use the acquired project id,
 the item's project item id, and the current queue's last item id as
@@ -123,17 +128,23 @@ An open pull request does not make an item ineligible; reuse it per
 
 Treat the dispatch limit as a non-negative integer. If it is absent, empty,
 non-numeric, or negative, use 5. Keep `dispatches=0` and never exceed the
-cap. For each ordered row:
+cap. For each fixed numeric index from 0 through `snapshot_length - 1`,
+process only `original_queue[index]`, exactly once:
 
 1. If its repository is not the issue repository from the task prompt, print
-   the repository skip and continue without reading the issue. Otherwise read
-   the issue and comments and apply Eligibility.
-2. If ineligible, rotate it and continue.
-3. If eligible, build the prompt from the inspection result.
-4. If `dispatches` is at the cap, print the cap skip and continue. Otherwise
-   dispatch, rotate only after exit 0, and increment `dispatches`.
+   the repository skip and continue to the next index without reading the
+   issue. Otherwise read the issue and comments and apply Eligibility.
+2. If ineligible, rotate it and continue to the next index without changing
+   `original_queue`.
+3. If eligible and `dispatches` is already at the cap, print exactly
+   `skip #<n>: dispatch cap <cap>` and continue to the next index without
+   rotating it.
+4. Otherwise build the prompt from the inspection result, dispatch, rotate
+   only after exit 0, and increment `dispatches`.
 
-Never revisit a row. Never close an issue or edit issue comments.
+Never append or requeue rows, revisit an index, close an issue, or edit issue
+comments. After the cap is reached, apply step 3 once to every remaining
+original index and terminate at `snapshot_length - 1`.
 
 ## Canonical references and dispatch
 

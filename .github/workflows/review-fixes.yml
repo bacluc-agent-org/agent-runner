@@ -140,7 +140,8 @@ jobs:
               fi
             done < <(
               printf '%s' "$body" |
-                grep -oE 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+([^A-Za-z0-9_-]|$)' || true
+                grep -oE '(^|[^A-Za-z0-9_./:-])https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+([^A-Za-z0-9_-]|$)' |
+                sed -E 's/^[^A-Za-z0-9]//' || true
             )
             if [[ -z "$issue_number" ]]; then
               while IFS= read -r issue_ref; do
@@ -152,7 +153,8 @@ jobs:
                 fi
               done < <(
                 printf '%s' "$body" |
-                  grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+([^A-Za-z0-9_-]|$)' || true
+                  grep -oE '(^|[^A-Za-z0-9_./-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+([^A-Za-z0-9_-]|$)' |
+                  sed -E 's/^[^A-Za-z0-9]//' || true
               )
             fi
             pr_info=$(jq --arg prompt "$prompt" --arg issue_number "$issue_number" '. + {prompt: $prompt, issue_number: $issue_number} | del(.body)' <<<"$pr_info")

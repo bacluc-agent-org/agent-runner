@@ -2,7 +2,6 @@
 """Keep the single agent progress comment on an issue up to date — stdlib only, no new dependencies."""
 
 import argparse
-from datetime import datetime, timezone
 import json
 import os
 import subprocess
@@ -13,7 +12,6 @@ from pathlib import Path
 MARKER = "<!-- agent-progress -->"
 TEMPLATE = Path(__file__).with_name("progress-comment-template.md")
 BODY_LIMIT = 65536
-DURABLE_CONTEXT_SUMMARY = "<details><summary>Context for subsequent runs</summary>"
 
 
 def run_gh(*args: str) -> str:
@@ -35,26 +33,6 @@ def _row(run_url: str, model: str, summary: str, result: str, failure_reason: st
         _cell(failure_reason),
     ]
     return "| " + " | ".join(cells) + " |"
-
-
-def utc_date() -> str:
-    return datetime.now(timezone.utc).date().isoformat()
-
-
-def set_last_run(lines: list[str]) -> None:
-    value = f"Last run (UTC): {utc_date()}"
-    start = lines.index(DURABLE_CONTEXT_SUMMARY) + 1
-    end = lines.index("</details>", start)
-    for index in range(start, end):
-        line = lines[index]
-        if line.startswith("Last run (UTC):"):
-            lines[index] = value
-            return
-    lines.insert(end, value)
-
-
-def _is_data_row(line: str) -> bool:
-    return line.startswith("| ") and not line.startswith("| Run") and not set(line) <= set("| -")
 
 
 def upsert_row(lines: list[str], row: str) -> None:
@@ -206,7 +184,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())
-            set_last_run(lines)
         comment = send_comment(
             args.repo, args.issue, "\n".join(lines), str(comment["id"]) if comment else None
         )

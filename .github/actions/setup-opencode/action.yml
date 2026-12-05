@@ -116,6 +116,21 @@ runs:
         mkdir -p "$HOME/.config"
         rm -rf "$HOME/.config/opencode"
         cp -a "$config_dir" "$HOME/.config/opencode"
+        printf 'source-sha=%s\n' "${branch_sha:-${tag_sha:-}}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache shared OpenCode plugin dependencies
+      id: shared-plugin-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.cache/opencode/npm
+        key: opencode-shared-plugins-${{ runner.os }}-${{ steps.config.outputs.source-sha }}
+        restore-keys: |
+          opencode-shared-plugins-${{ runner.os }}-
+
+    - name: Pre-install shared OpenCode plugin dependencies
+      if: steps.shared-plugin-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/wait_for_opencode.sh"
 
     - name: Refresh OpenAI OAuth and start AISIX
       shell: bash

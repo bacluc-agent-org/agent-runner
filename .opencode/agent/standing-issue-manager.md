@@ -41,6 +41,14 @@ and the dispatch prompt. If an item's `.content.repository` is not that
 repository, print `skip #<n>: repository <repository>` and continue; never
 dispatch it.
 
+Before reading the queue, explicitly acquire the project's node id with a
+project-v2 GraphQL query. Pass the organization login and project number as
+typed variables, and stop with an explicit error if the id is missing:
+
+`project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id')"`
+
+If `project_id` is empty, print `project id acquisition failed` and stop.
+
 Read the queue once, retaining each project's item id, issue number,
 repository, and canonical issue URL. Inspect every row exactly once, in the
 order returned. Do not stop inspecting when the dispatch cap is reached.
@@ -55,12 +63,14 @@ An eligible item at the cap is not dispatched or rotated; print
 This terminates after all rows have been inspected, including an
 all-ineligible queue.
 
-Rotate only with this guarded GraphQL operation. Use the current project id,
+Rotate only with this guarded GraphQL operation. Use the acquired project id,
 the item's project item id, and the current queue's last item id as
 `projectId`, `itemId`, and `afterId`; update the in-memory queue after each
-successful rotation. The mutation must select only `clientMutationId`:
+successful rotation. Keep the query text limited to the wrapper-permitted
+project-v2 tokens and pass every id as a typed variable. The mutation must
+select only `clientMutationId`:
 
-`gh api graphql -f query='mutation { updateProjectV2ItemPosition(input: {projectId: "<project-id>", itemId: "<item-id>", afterId: "<last-item-id>"}) { clientMutationId } }'`
+`gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$last_item_id"`
 
 If rotation fails, print an explicit rotation failure and stop. Never delete,
 archive, remove, or re-add a project item. Never claim a rotation succeeded

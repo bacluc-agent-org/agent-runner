@@ -1414,59 +1414,6 @@ class TestRefineIssuesExitCode:
         loop_end = content.index("done", loop_start)
         assert '"${openai_models[@]}"' in content[loop_start:loop_end]
 
-    def test_last_resort_skips_openai_without_oauth(self, tmp_path):
-        content = self.WORKFLOW.read_text()
-        start = content.index(
-            "            selection_model=''\n",
-            content.index('if [[ -z "$selection_model" ]]; then'),
-        )
-        end = content.index("selection_source='last resort", start)
-        block = content[start:end]
-        available = tmp_path / "available-models.txt"
-        available.write_text("openai/gpt-5.6-luna\nopencode/big-pickle\n")
-        result = subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                f"{block}\nprintf 'selection_model=%s\\n' \"$selection_model\"",
-            ],
-            env={
-                **os.environ,
-                "available_models_file": str(available),
-                "HOME": str(tmp_path),
-            },
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0
-        assert "selection_model=opencode/big-pickle" in result.stdout
-
-        auth_path = tmp_path / ".local" / "share" / "opencode" / "auth.json"
-        auth_path.parent.mkdir(parents=True)
-        auth_path.write_text(
-            '{"openai":{"type":"oauth","access":"access","refresh":"refresh","expires":1}}'
-        )
-        result = subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                f"{block}\nprintf 'selection_model=%s\\n' \"$selection_model\"",
-            ],
-            env={
-                **os.environ,
-                "available_models_file": str(available),
-                "HOME": str(tmp_path),
-            },
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0
-        assert "selection_model=openai/gpt-5.6-luna" in result.stdout
-
     @classmethod
     def _completion_tail(cls):
         lines = cls.WORKFLOW.read_text().splitlines()

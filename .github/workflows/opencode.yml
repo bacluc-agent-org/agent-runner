@@ -158,7 +158,7 @@ jobs:
       - name: Check out agent-runner diagnostics
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: bacluc-agent-org/agent-runner
+          repository: ${{ github.repository }}
           ref: ${{ github.repository == 'bacluc-agent-org/agent-runner' && github.sha || '' }}
           path: ${{ env.DIAGNOSTICS_CHECKOUT }}
           fetch-depth: 1

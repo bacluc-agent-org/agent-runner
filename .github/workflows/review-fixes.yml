@@ -11,6 +11,12 @@ on:
           auto-generation).
         required: false
         type: string
+      pr:
+        description: >-
+          Restrict the run to a single PR (e.g. 136 or owner/repo#136).
+          Leave empty to sweep all PRs with review comments.
+        required: false
+        type: string
       model:
         description: Optional OpenCode model override (e.g. opencode-go-openai/glm-5.2)
         required: false
@@ -52,6 +58,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OVERRIDE_PROMPT: ${{ inputs.prompt }}
+          TARGET_PR: ${{ inputs.pr }}
           SEARCH_OWNER: ${{ vars.REVIEW_FIXES_OWNER || github.repository_owner }}
         run: |
           set -Eeuo pipefail
@@ -81,6 +88,37 @@ jobs:
 
           mapfile -t unique_prs < <(printf '%s\n' "${!seen[@]}" | sort -t'#' -k2,2n)
 
+          # A run should only touch the PR it was started for: the dispatched
+          # `pr` input, or the open PR of the pushed branch. Search results mix
+          # owner casing, so the lookup is case-insensitive.
+          target_pr=""
+          if [[ -n "${TARGET_PR:-}" ]]; then
+            target_pr="${TARGET_PR//[[:space:]]/}"
+            [[ "$target_pr" == *'#'* ]] || target_pr="${GITHUB_REPOSITORY}#${target_pr}"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            target_pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" \
+              --state open --json number --jq '.[0].number // empty' 2>/dev/null) || target_pr=""
+            if [[ -n "$target_pr" ]]; then
+              target_pr="${GITHUB_REPOSITORY}#${target_pr}"
+            else
+              printf 'No open PR found for pushed branch %s.\n' "$GITHUB_REF_NAME"
+              unique_prs=()
+            fi
+          fi
+
+          if [[ -n "$target_pr" ]]; then
+            selected=()
+            for pr_key in "${unique_prs[@]}"; do
+              if [[ "${pr_key,,}" == "${target_pr,,}" ]]; then
+                selected+=("$pr_key")
+              fi
+            done
+            if [[ ${#selected[@]} -eq 0 ]]; then
+              printf 'No open PR with review comments matches %s.\n' "$target_pr"
+            fi
+            unique_prs=("${selected[@]}")
+          fi
+
           if [[ ${#unique_prs[@]} -eq 0 || -z "${unique_prs[0]}" ]]; then
             printf '%s\n' 'No open PRs with review comments found.'
             {
@@ -93,10 +131,6 @@ jobs:
               echo "META_EOF"
             } >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            unique_prs=("${unique_prs[0]}")
           fi
 
           printf 'Found %d open PR(s) with review comments: %s\n' \

@@ -102,11 +102,18 @@ class RunnerDiagnosticsTests(unittest.TestCase):
 
 
 class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
-    def test_workflow_streams_background_diagnostics_to_action_stdout(self):
+    def test_workflow_tees_background_diagnostics_and_stops_process_group(self):
         workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
-        command = next(line.strip() for line in workflow.read_text().splitlines() if "runner_diagnostics.py" in line)
-        self.assertIn("> /dev/stdout 2>&1 < /dev/null &", command)
-        self.assertNotIn("runner-diagnostics.stdout", command)
+        contents = workflow.read_text()
+        start = contents.split("- name: Start runner diagnostics", 1)[1].split("- name: Configure repository git identity", 1)[0]
+        stop = contents.split("- name: Stop runner diagnostics", 1)[1].split("- name: Upload runner diagnostics", 1)[0]
+        self.assertIn("nohup setsid bash -c", start)
+        self.assertIn(r'| exec tee -a \"\$3\"', start)
+        self.assertIn('"$RUNNER_TEMP/runner-diagnostics.jsonl"', start)
+        self.assertIn('"$RUNNER_TEMP/runner-diagnostics.stdout"', start)
+        self.assertNotIn("> /dev/stdout", start)
+        self.assertIn('kill -TERM -- "-$pid"', stop)
+        self.assertIn('kill -KILL -- "-$pid"', stop)
 
 
 if __name__ == "__main__":

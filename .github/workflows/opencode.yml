@@ -174,11 +174,17 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          nohup setsid bash -c "exec python3 \"\$1\" --output \"\$2\" < /dev/null 2>&1 | exec tee -a \"\$3\"" _ \
+          # shellcheck disable=SC2016
+          nohup setsid bash -c 'printf "%s\\n" "$BASHPID" > "$5"
+            python3 "$1" --output "$2" < /dev/null 2>&1 &
+            python_pid=$!
+            printf "%s\\n" "$python_pid" > "$4"
+            wait "$python_pid"' _ \
             "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" \
             "$RUNNER_TEMP/runner-diagnostics.jsonl" \
-            "$RUNNER_TEMP/runner-diagnostics.stdout" &
-          echo $! > "$RUNNER_TEMP/runner-diagnostics.pid"
+            "$RUNNER_TEMP/runner-diagnostics.stdout" \
+            "$RUNNER_TEMP/runner-diagnostics.python.pid" \
+            "$RUNNER_TEMP/runner-diagnostics.pid" | exec tee -a "$RUNNER_TEMP/runner-diagnostics.stdout" &
 
       - name: Configure repository git identity
         run: |
@@ -619,6 +625,14 @@ jobs:
         shell: bash
         run: |
           set -u
+          if [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
+            python_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.python.pid")
+            kill -TERM "$python_pid" 2>/dev/null || true
+            for _ in {1..10}; do
+              kill -0 "$python_pid" 2>/dev/null || break
+              sleep 1
+            done
+          fi
           if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
             pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
             kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true

@@ -3,6 +3,11 @@ description: >-
   Installs the OpenCode CLI and prepares the shared OpenCode configuration
   from the provision-machines repository, refreshes ChatGPT OAuth outside
   OpenCode, and routes OpenAI requests through a per-job AISIX proxy.
+inputs:
+  force-bootstrap:
+    description: Skip the shared dependency cache so the bootstrap path is exercised.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -120,6 +125,7 @@ runs:
 
     - name: Cache shared OpenCode plugin dependencies
       id: shared-plugin-cache
+      if: inputs.force-bootstrap != 'true'
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.cache/opencode/npm
@@ -128,7 +134,6 @@ runs:
           opencode-shared-plugins-${{ runner.os }}-
 
     - name: Pre-install shared OpenCode plugin dependencies
-      if: steps.shared-plugin-cache.outputs.cache-hit != 'true'
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/bootstrap_opencode_plugins.sh" "${{ steps.config.outputs.source-sha }}" "$GITHUB_ACTION_PATH/../../../scripts/wait_for_opencode.sh"
 

@@ -59,6 +59,24 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(self.run_bootstrap(self.root, source="source-b").returncode, 0)
         self.assertEqual((self.root / "cache/count").read_text().strip(), "2")
 
+    def test_package_lock_change_runs_again_and_preserves_existing_marker(self):
+        self.assertEqual(self.run_bootstrap(self.root).returncode, 0)
+        marker_dir = self.root / "cache/opencode/npm/.bootstrap-complete"
+        original_markers = set(marker_dir.iterdir())
+        (self.root / "workspace/.opencode/package-lock.json").write_text(
+            '{"lockfileVersion": 3, "packages": {}}\n'
+        )
+        self.assertEqual(self.run_bootstrap(self.root).returncode, 0)
+        self.assertEqual((self.root / "cache/count").read_text().strip(), "2")
+        self.assertTrue(original_markers.issubset(set(marker_dir.iterdir())))
+
+    def test_cli_version_change_runs_again(self):
+        self.assertEqual(self.run_bootstrap(self.root).returncode, 0)
+        (self.root / "bin/opencode").write_text("#!/bin/sh\nprintf '2.2.6\\n'\n")
+        (self.root / "bin/opencode").chmod(0o755)
+        self.assertEqual(self.run_bootstrap(self.root).returncode, 0)
+        self.assertEqual((self.root / "cache/count").read_text().strip(), "2")
+
     def test_failed_bootstrap_does_not_create_marker(self):
         failed = self.run_bootstrap(self.root, warmup=self.root / "missing.sh")
         self.assertNotEqual(failed.returncode, 0)

@@ -335,10 +335,6 @@ def _generate_pkce() -> tuple[str, str]:
 STATE_FILE = Path.home() / ".local" / "share" / "opencode" / "chatgpt-login-state.json"
 
 
-def _state_path() -> Path:
-    return STATE_FILE
-
-
 def _read_state() -> dict | None:
     try:
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))

@@ -14,6 +14,18 @@ runs:
       shell: bash
       run: npm install --global @opencode/cli@2.2.5
 
+    - name: Cache OpenCode plugin dependencies
+      id: opencode-plugin-cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: .opencode/node_modules
+        key: opencode-plugin-${{ runner.os }}-${{ hashFiles('.opencode/package-lock.json') }}
+
+    - name: Pre-install OpenCode plugin dependencies
+      if: steps.opencode-plugin-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci --prefix .opencode
+
     - name: Fetch and prepare OpenCode configuration
       id: config
       shell: bash

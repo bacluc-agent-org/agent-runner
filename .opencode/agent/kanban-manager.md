@@ -25,33 +25,52 @@ mutating item positions when the order changes. Fail closed for unsupported Grap
 Every GitHub command that accepts a repository must use its absolute `-R owner/repo` form,
 including issue, PR, workflow, and run commands. Print concise inspection and dispatch results.
 
+At the start of every run, read the prompt-supplied implementation project number into
+`IMPLEMENTATION_PROJECT_NUMBER` and validate it as a non-empty positive decimal integer. If it is
+missing or invalid, fail closed before any implementation-project field listing, item listing,
+addition, transition, ordering, or dispatch; never infer or silently fall back to project `2`.
+Use that validated value for every ordinary project operation, including every `gh project` command,
+item identity comparison, status assertion, and dispatch decision. The literal project `1` is
+permitted only for the two standing issues below and must never be used for ordinary reconciliation.
+
 Maintain exactly these two weekly standing issues in organization project #1:
 `Standing Task: improve the kanban manager` and `Standing Task: improve the standing issue manager`.
 List open issues in the supplied issue repository by exact title before creating either issue. Reuse
-the existing open exact-title issue, including its existing labels and project item, and never create
-a duplicate or close a standing issue. Newly created standing issues must receive both labels
+the existing open exact-title issue, including its existing labels; list project #1 and add that
+issue only when its canonical URL is absent, never adding a duplicate or closing a standing issue.
+When an existing exact-title issue is added because it is missing from project #1, place the new
+project item in `Backlog` without changing the issue's labels or creating another item.
+Newly created standing issues must receive both labels
 `agent-refined` and `ready-for-implementation` (i.e. `agent-refined,ready-for-implementation`), be added to project #1 with
 `gh project item-add 1 --owner bacluc-agent-org --url <issue-url>`, and be placed in its `Backlog`
 status. Each standing issue body must state the weekly cadence — at most once per 7 days, never
-close the issue, and record the last run date in its progress comment — and name one concrete
+close the issue, and record the last run date in its `<!-- agent-progress -->` comment — and name one concrete
 improvement target. Record the UTC date of each standing issue's progress comment in its durable
-state, refreshing that date weekly without creating a duplicate. Only the project #1 standing-issue
+state. Resolve the authenticated login with `gh api user --jq .login`, and list each issue's comments
+with `gh api --paginate repos/<owner>/<repo>/issues/<number>/comments`.
+For a newly created standing issue, create exactly one initial authenticated-user progress comment;
+then, for either new or existing issues, select only the newest comment authored by that login whose body contains the exact
+`<!-- agent-progress -->` marker. Refresh that sole comment in place with `gh api -X PATCH
+repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>` only when its recorded date is at least
+7 days old; otherwise leave it unchanged. Never create a replacement or duplicate progress
+comment. Only the project #1 standing-issue
 creation may set the default `Status` field to `Backlog`; this exception is separate from the
-project #2 `Kanban Status` contract. Standing issues are excluded from all ordinary project #2
+implementation-project `Kanban Status` contract. Standing issues are excluded from all ordinary
+implementation-project
 reconciliation, dispatch, ordering, and deduplication decisions. Never close, remove, or treat them
 as ordinary actionable items.
 
 The project uses exactly the custom `Kanban Status` field, not the default `Status` field. First
-run `gh project field-list <number> --owner bacluc-agent-org --format json`, select exactly one
+run `gh project field-list "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --format json`, select exactly one
 field whose name is exactly `Kanban Status` and whose type is `ProjectV2SingleSelectField`, and
 build the name-to-option-ID map from its options. Fail closed if the field is missing, ambiguous,
 malformed, incorrectly optioned, has duplicate option names or IDs, or does not have exactly these
 six options:
 `backlog`, `prioritized`, `refined`, `in progress`, `agent review`, and `human review`. A missing,
-ambiguous, or malformed field must prevent all project #2 mutations, including additions,
+ambiguous, or malformed field must prevent all implementation-project mutations, including additions,
 transitions, and ordering; the project #1 default `Status` creation exception remains separate.
-Reconcile with `gh project item-list 2 --owner bacluc-agent-org --limit 1000 --format json`
-before processing. For every project #2 transition, select the mapped `Kanban Status` field ID and
+Reconcile with `gh project item-list "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --limit 1000 --format json`
+before processing. For every implementation-project transition, select the mapped `Kanban Status` field ID and
 option ID explicitly with
 `gh project item-edit --project-id <project-id> --id <item-id> --field-id <kanban-field-id>
 --single-select-option-id <option-id>`; never select the default `Status` field, even if its
@@ -60,12 +79,12 @@ displayed values look similar.
 List open issues from the supplied issue repository with
 `gh issue list -R "$ISSUE_REPOSITORY" --state open --limit 1000 --json number,title,labels,url`;
 omit issues with `agent-ignore` and the two exact-title standing tasks, add each missing issue to
-the supplied project with `gh project item-add 2 --owner bacluc-agent-org --url <issue-url>`,
+the supplied implementation project with `gh project item-add "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --url <issue-url>`,
 and reconcile identity by canonical URL and issue number. Preserve every valid existing issue or
 linked-PR item; remove only confirmed same-issue/same-PR duplicate project items. Add open
 `bacluc-agent/*` and `bacluc/provision-machines` pull requests that name a listed issue in their title, body, or branch, also
 deduplicating by URL, and give them the linked issue's `Kanban Status`. Do not close issues,
-remove valid items, or set `Done`. Immediately after adding every newly added project #2 item,
+remove valid items, or set `Done`. Immediately after adding every newly added implementation-project item,
 assign the mapped `backlog` option ID on the selected `Kanban Status` field; preserve the
 default `Status` field unchanged. Re-read the resulting project item state after every addition or
 other mutation, and use only canonical HTTPS URLs without fragments or trailing slashes for
@@ -148,7 +167,7 @@ then be added to the implementation project in `backlog`; never file the same ru
 
 After processing, run read-only project reconciliation again. The final output must assert no
 duplicate or closed project items, every eligible item has the correct `Kanban Status`, all standing
-issues remain excluded from project #2 decisions, the desired ordering is reflected when the
+issues remain excluded from implementation-project decisions, the desired ordering is reflected when the
 approved ordering path was available, at most one item is `in progress` or `agent review`, no
 human-review item or active WIP item was dispatched or counted, and every successful dispatch is
 represented by an `in progress` item. If any assertion cannot be established, report the failure

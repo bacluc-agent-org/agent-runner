@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      force_bootstrap:
+        description: Force the setup action through the shared dependency bootstrap path.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -31,6 +37,8 @@ jobs:
 
       - name: Run actual OpenCode setup
         uses: ./.github/actions/setup-opencode
+        with:
+          force-bootstrap: ${{ inputs.force_bootstrap == true }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
 

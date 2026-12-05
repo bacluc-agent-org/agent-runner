@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -67,11 +68,10 @@ def main():
     parser.add_argument("--interval", type=float, default=15.0)
     parser.add_argument("--output", default=os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "runner-diagnostics.jsonl"))
     args = parser.parse_args()
-    stopping = False
+    stopping = threading.Event()
 
     def stop(_signum, _frame):
-        nonlocal stopping
-        stopping = True
+        stopping.set()
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -79,15 +79,18 @@ def main():
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("a", encoding="utf-8") as stream:
-        while True:
+        def write_snapshot():
+            nonlocal previous
             result, previous = snapshot(previous=previous, elapsed=args.interval)
             line = json.dumps(result, sort_keys=True)
             print(line, flush=True)
             stream.write(line + "\n")
             stream.flush()
-            if stopping:
-                break
-            time.sleep(args.interval)
+
+        write_snapshot()
+        while not stopping.wait(args.interval):
+            write_snapshot()
+        write_snapshot()
 
 
 if __name__ == "__main__":

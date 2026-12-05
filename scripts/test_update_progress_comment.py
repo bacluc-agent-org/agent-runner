@@ -48,6 +48,10 @@ def _without_rows(body):
     return "\n".join(line for line in body.split("\n") if not _is_data_row(line))
 
 
+def _without_last_run(body):
+    return "\n".join(line for line in body.split("\n") if not line.startswith("Last run (UTC):"))
+
+
 def _body_with_rows(*rows):
     lines = upc.TEMPLATE.read_text(encoding="utf-8").split("\n")
     header = next(i for i, line in enumerate(lines) if line.startswith("| Run"))
@@ -142,6 +146,8 @@ class TestTemplate:
         assert re.match(r"^\|\s*-+(\s*\|\s*-+){4}\s*\|$", lines[header + 1]), lines[header + 1]
         details = lines.index("<details><summary>Context for subsequent runs</summary>")
         assert details > header and lines.index("</details>") > details
+        last_run = lines.index("Last run (UTC): not yet run")
+        assert details < last_run < lines.index("</details>")
 
     def test_placeholders_cannot_pass_as_the_marker(self):
         for line in upc.TEMPLATE.read_text(encoding="utf-8").split("\n"):
@@ -183,7 +189,9 @@ class TestFinish:
         assert len(gh.list_calls) == 1
         body = gh.written[0]
         assert body.count(RUN_URL) == 1
-        assert _without_rows(body) == _without_rows(existing["body"])
+        assert _without_last_run(_without_rows(body)) == _without_last_run(
+            _without_rows(existing["body"])
+        )
         rows = _rows(body)
         assert [row.split("|")[1].strip() for row in rows] == [OLD_URL, RUN_URL]
         assert all(row.count("|") == 6 for row in rows)
@@ -195,6 +203,40 @@ class TestFinish:
             "",
         ]
         assert "comment_id=333" in output.read_text()
+
+    def test_replaces_last_run_date_deterministically(self, fake_gh, monkeypatch):
+        existing = _comment(333, _body_with_rows(f"| {OLD_URL} | model | done | ✅ completed |  |"))
+        gh = fake_gh([existing])
+        monkeypatch.setattr(upc, "utc_date", lambda: "2026-12-05")
+
+        assert upc.main(_argv("--result", "✅ completed", "--mode", "finish")) == 0
+
+        body = gh.written[0]
+        assert body.count("Last run (UTC):") == 1
+        assert "Last run (UTC): 2026-12-05" in body
+        assert "Last run (UTC): not yet run" not in body
+
+    def test_migrates_old_comment_without_last_run_date(self, fake_gh, monkeypatch):
+        template = upc.TEMPLATE.read_text(encoding="utf-8")
+        old_body = template.replace("Last run (UTC): not yet run\n", "")
+        gh = fake_gh([_comment(333, old_body)])
+        monkeypatch.setattr(upc, "utc_date", lambda: "2026-12-05")
+
+        assert upc.main(_argv("--result", "✅ completed", "--mode", "finish")) == 0
+
+        body = gh.written[0]
+        assert body.count("Last run (UTC):") == 1
+        assert "Last run (UTC): 2026-12-05" in body
+        assert body.index("Last run (UTC):") < body.index("</details>")
+
+    def test_finish_preserves_existing_durable_context(self, fake_gh, monkeypatch):
+        body = _body_with_rows("| durable | context | stays | here |  |")
+        gh = fake_gh([_comment(333, body)])
+        monkeypatch.setattr(upc, "utc_date", lambda: "2026-12-05")
+
+        assert upc.main(_argv("--result", "✅ completed", "--mode", "finish")) == 0
+
+        assert "| durable | context | stays | here |  |" in gh.written[0]
 
     def test_sets_open_pr_section_for_every_pr(self, fake_gh):
         gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
@@ -272,6 +314,15 @@ class TestEnsure:
         assert gh.written == []
         assert len(gh.list_calls) == 1
         assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
+
+    def test_does_not_update_last_run_date(self, fake_gh, monkeypatch):
+        mine = _comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))
+        gh = fake_gh([mine])
+        monkeypatch.setattr(upc, "utc_date", lambda: "2026-12-05")
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        assert gh.written == []
 
     def test_creates_from_template_when_no_marker_comment(self, fake_gh, tmp_path):
         gh = fake_gh([_comment(999, "unrelated", login="someone-else")])

@@ -102,9 +102,14 @@ def _normalize_lines(text):
 def check(workspace, output, baseline_path, verdict_path=None):
     baseline = json.loads(Path(baseline_path).read_text())
     current = snapshot(workspace)
-    if verdict_path is not None and OK_VERDICT not in _normalize_lines(Path(verdict_path).read_text()):
-        print("output audit did not return VERDICT: OK; failing closed")
-        return 1
+    if verdict_path is not None:
+        try:
+            verdict_ok = OK_VERDICT in _normalize_lines(Path(verdict_path).read_text())
+        except OSError:
+            verdict_ok = False
+        if not verdict_ok:
+            print("output audit did not return VERDICT: OK; failing closed")
+            return 1
     if has_delivery(baseline, current):
         print("observable delivery detected")
         return 0

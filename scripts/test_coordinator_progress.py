@@ -257,6 +257,20 @@ def test_refusal_verdict_overrides_apparent_delivery(tmp_path):
     assert result.returncode == 1
 
 
+def test_missing_verdict_file_fails_closed(tmp_path):
+    workspace = make_repo(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    output = tmp_path / "coordinator.out"
+    snapshot(workspace, baseline)
+    output.write_text("completed\n")
+
+    result = run_check(workspace, output, baseline, "--verdict", str(tmp_path / "missing-verdict.txt"))
+
+    assert result.returncode == 1
+    assert "failing closed" in result.stdout.lower()
+    assert "Traceback" not in result.stderr
+
+
 def test_decorated_no_code_change_marker_is_accepted(tmp_path):
     workspace = make_repo(tmp_path)
     baseline = tmp_path / "baseline.json"

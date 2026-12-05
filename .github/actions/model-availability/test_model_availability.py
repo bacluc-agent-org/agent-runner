@@ -34,6 +34,20 @@ def _reset_discovery_timeout():
     model_availability.DISCOVERY_TIMED_OUT = False
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_env(monkeypatch):
+    """Agent sandboxes inject AISIX proxy and ChatGPT OAuth env that leaks into
+    opencode_env() and OAuth discovery; tests that need them set them explicitly."""
+    for var in (
+        "AISIX_PROXY_URL",
+        "AISIX_CALLER_KEY",
+        "OPENAI_ACCESS_TOKEN",
+        "OPENAI_ACCESS_TOKEN_FILE",
+        "OPENAI_REFRESH_TOKEN",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+
 def fake_run(args, *a, **kw):
     if args == ["opencode", "models"]:
         return types.SimpleNamespace(stdout="opencode/a-free\n")

@@ -53,12 +53,16 @@ else
   check 'formatting (prettier --check .)' bash -c 'npm install --quiet prettier && npx prettier --ignore-path "$prettier_ignore" --check .'
 fi
 check 'actionlint (workflows + used actions)' docker run --rm "${mount[@]}" "rhysd/actionlint:${ACTIONLINT_VERSION}" -color
-# Always install: the opencode runtime installs its own plugin version into
-# .opencode/node_modules, so an existing directory can hold a tree the tool
-# tests cannot import from.
-check 'opencode node dependencies (npm ci)' npm ci --prefix .opencode
-check 'opencode plugin tests (node --test)' node --test ".opencode/plugin/*.test.mjs"
-check 'opencode tool tests (node --test)' node --test ".opencode/tool/*.test.mjs"
+# The running opencode runtime installs its own plugin version into
+# .opencode/node_modules, so testing the live tree races with it (transient
+# ENOTEMPTY, half-installed imports). Copy the sources without node_modules
+# into an isolated directory and install + test there.
+opencode_test_dir="$(mktemp -d)"
+trap 'rm -rf "$prettier_ignore" "$opencode_test_dir"' EXIT
+tar -C .opencode --exclude=node_modules -cf - . | tar -C "$opencode_test_dir" -xf -
+check 'opencode node dependencies (npm ci)' npm ci --prefix "$opencode_test_dir"
+check 'opencode plugin tests (node --test)' node --test "$opencode_test_dir/plugin/"*.test.mjs
+check 'opencode tool tests (node --test)' node --test "$opencode_test_dir/tool/"*.test.mjs
 if command -v uv > /dev/null 2>&1; then
   check 'pytest (scripts tests)' uv run --group dev python -m pytest -q
 elif command -v pytest > /dev/null 2>&1; then

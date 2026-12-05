@@ -30,6 +30,12 @@ def test_issue_extraction_prefers_target_absolute_reference():
     ) == "16"
 
 
+def test_issue_extraction_rejects_target_absolute_identifier_collision():
+    assert _extract_issue_number(
+        f"https://github.com/{TARGET_REPOSITORY}/issues/16abc"
+    ) == ""
+
+
 def test_issue_extraction_ignores_foreign_absolute_before_target():
     assert _extract_issue_number(
         f"https://github.com/other/repo/issues/4 and https://github.com/{TARGET_REPOSITORY}/issues/16"
@@ -38,6 +44,16 @@ def test_issue_extraction_ignores_foreign_absolute_before_target():
 
 def test_issue_extraction_accepts_target_shorthand():
     assert _extract_issue_number(f"tracked by {TARGET_REPOSITORY}#16") == "16"
+
+
+def test_issue_extraction_rejects_target_shorthand_identifier_collision():
+    assert _extract_issue_number(f"tracked by {TARGET_REPOSITORY}#16xyz") == ""
+
+
+def test_issue_extraction_does_not_collide_with_foreign_shorthand():
+    assert _extract_issue_number(
+        f"{TARGET_REPOSITORY}#16abc and other/repo#4"
+    ) == ""
 
 
 def test_issue_extraction_ignores_foreign_shorthand_only():

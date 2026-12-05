@@ -40,7 +40,7 @@ repository, print `skip #<n>: repository <repository>` and continue; never
 dispatch it.
 
 Read the queue once, retaining each project's item id, issue number,
-repository, and canonical issue URL. Inspect every row at most once, in the
+repository, and canonical issue URL. Inspect every row exactly once, in the
 order returned. Do not stop inspecting when the dispatch cap is reached.
 
 After an ineligible item is inspected, rotate that item to the end of the
@@ -58,7 +58,7 @@ the item's project item id, and the current queue's last item id as
 `projectId`, `itemId`, and `afterId`; update the in-memory queue after each
 successful rotation. The mutation must select only `clientMutationId`:
 
-`gh api graphql -F query='mutation($input: UpdateProjectV2ItemPositionInput!) { updateProjectV2ItemPosition(input: $input) { clientMutationId } }' -F variables='{"input":{"projectId":"<project-id>","itemId":"<item-id>","afterId":"<last-item-id>"}}'`
+`gh api graphql -f query='mutation { updateProjectV2ItemPosition(input: {projectId: "<project-id>", itemId: "<item-id>", afterId: "<last-item-id>"}) { clientMutationId } }'`
 
 If rotation fails, print an explicit rotation failure and stop. Never delete,
 archive, remove, or re-add a project item. Never claim a rotation succeeded
@@ -117,8 +117,7 @@ cap. For each ordered row:
    the repository skip and continue without reading the issue. Otherwise read
    the issue and comments and apply Eligibility.
 2. If ineligible, rotate it and continue.
-3. If eligible, build the prompt, read the issue and comments again, and
-   re-apply Eligibility. If it is now ineligible, rotate it and continue.
+3. If eligible, build the prompt from the inspection result.
 4. If `dispatches` is at the cap, print the cap skip and continue. Otherwise
    dispatch, rotate only after exit 0, and increment `dispatches`.
 

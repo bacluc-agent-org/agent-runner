@@ -53,6 +53,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OVERRIDE_PROMPT: ${{ inputs.prompt }}
           SEARCH_OWNER: ${{ vars.REVIEW_FIXES_OWNER || github.repository_owner }}
+          ISSUE_REPOSITORY: ${{ vars.ISSUE_REPOSITORY || github.repository }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -128,9 +129,29 @@ jobs:
                 "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
             body=$(jq -r '.body // ""' <<<"$pr_info")
-            issue_number=$(printf '%s' "$body" | grep -oE 'issues/[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)
+            issue_number=""
+            while IFS= read -r issue_ref; do
+              issue_repo="${issue_ref#https://github.com/}"
+              issue_repo="${issue_repo%/issues/*}"
+              if [[ "$issue_repo" == "$ISSUE_REPOSITORY" ]]; then
+                issue_number="${issue_ref##*/issues/}"
+                break
+              fi
+            done < <(
+              printf '%s' "$body" |
+                grep -oE 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+' || true
+            )
             if [[ -z "$issue_number" ]]; then
-              issue_number=$(printf '%s' "$body" | grep -oE '([A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+#[0-9]+' | grep -oE '#[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)
+              while IFS= read -r issue_ref; do
+                issue_repo="${issue_ref%#*}"
+                if [[ "$issue_repo" == "$ISSUE_REPOSITORY" ]]; then
+                  issue_number="${issue_ref##*#}"
+                  break
+                fi
+              done < <(
+                printf '%s' "$body" |
+                  grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' || true
+              )
             fi
             pr_info=$(jq --arg prompt "$prompt" --arg issue_number "$issue_number" '. + {prompt: $prompt, issue_number: $issue_number} | del(.body)' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \

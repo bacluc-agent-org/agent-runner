@@ -2,6 +2,7 @@
 """Keep the single agent progress comment on an issue up to date — stdlib only, no new dependencies."""
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import subprocess
@@ -33,6 +34,19 @@ def _row(run_url: str, model: str, summary: str, result: str, failure_reason: st
         _cell(failure_reason),
     ]
     return "| " + " | ".join(cells) + " |"
+
+
+def utc_date() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def set_last_run(lines: list[str]) -> None:
+    value = f"Last run (UTC): {utc_date()}"
+    for index, line in enumerate(lines):
+        if line.startswith("Last run (UTC):"):
+            lines[index] = value
+            return
+    lines.insert(lines.index("</details>"), value)
 
 
 def _is_data_row(line: str) -> bool:
@@ -188,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())
+            set_last_run(lines)
         comment = send_comment(
             args.repo, args.issue, "\n".join(lines), str(comment["id"]) if comment else None
         )

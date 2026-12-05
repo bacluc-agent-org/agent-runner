@@ -1,6 +1,8 @@
 import json
 import io
+import os
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -102,10 +104,11 @@ class RunnerDiagnosticsTests(unittest.TestCase):
 
 
 class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
-    def test_workflow_tees_background_diagnostics_and_stops_process_group(self):
+    def test_workflow_keeps_diagnostics_stream_with_coordinator(self):
         workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
         contents = workflow.read_text()
-        start = contents.split("- name: Start runner diagnostics", 1)[1].split("- name: Configure repository git identity", 1)[0]
+        self.assertNotIn("- name: Start runner diagnostics", contents)
+        start = contents.split("- name: Run coordinator", 1)[1].split("- name: Fatal guard", 1)[0]
         stop = contents.split("- name: Stop runner diagnostics", 1)[1].split("- name: Upload runner diagnostics", 1)[0]
         self.assertIn("mkfifo", start)
         self.assertIn("setsid bash -c", start)
@@ -123,7 +126,40 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         self.assertIn('wait "$tee_pid"', stop)
         self.assertIn('if kill -0 "$tee_pid" 2>/dev/null; then', stop)
         self.assertIn('Runner diagnostics tee $tee_pid did not exit.', stop)
-        self.assertLess(stop.index('kill -TERM "$python_pid"'), stop.index('kill -TERM -- "-$pid"'))
+        coordinator = start.index('timeout "${COORDINATOR_TIMEOUT}m"')
+        self.assertLess(start.index("tee -a"), coordinator)
+        self.assertLess(start.index("setsid bash -c"), coordinator)
+
+    def test_periodic_samples_reach_live_stream_before_coordinator_step_ends(self):
+        script = """
+        set -Eeuo pipefail
+        fifo="$RUNNER_TEMP/diagnostics.fifo"
+        mkfifo "$fifo"
+        tee "$RUNNER_TEMP/live.log" < "$fifo" &
+        tee_pid=$!
+        setsid bash -c 'python3 "$1" --interval 0.05 --output "$2" < /dev/null 2>&1 &
+          python_pid=$!
+          printf "%s\\n" "$python_pid" > "$3"
+          wait "$python_pid"' _ "$DIAGNOSTICS" "$RUNNER_TEMP/artifact.jsonl" "$RUNNER_TEMP/python.pid" > "$fifo" 2>&1 &
+        group_pid=$!
+        for _ in {1..50}; do
+          [[ -s "$RUNNER_TEMP/python.pid" ]] && break
+          sleep 0.01
+        done
+        printf 'coordinator started\\n'
+        sleep 0.2
+        kill -TERM "$(cat "$RUNNER_TEMP/python.pid")"
+        wait "$group_pid" || true
+        wait "$tee_pid"
+        printf 'coordinator finished\\n'
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            env = os.environ | {"RUNNER_TEMP": directory, "DIAGNOSTICS": str(Path(__file__).parent / "runner_diagnostics.py")}
+            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=10, check=True)
+        lines = result.stdout.splitlines()
+        finished = lines.index("coordinator finished")
+        samples = [line for line in lines[:finished] if line.startswith("{")]
+        self.assertGreaterEqual(len(samples), 2)
 
 
 if __name__ == "__main__":

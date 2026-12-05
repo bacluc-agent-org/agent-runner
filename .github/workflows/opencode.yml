@@ -170,37 +170,6 @@ jobs:
         run: |
           mv "$GITHUB_WORKSPACE/$DIAGNOSTICS_CHECKOUT" "$RUNNER_TEMP/agent-runner"
 
-      - name: Start runner diagnostics
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          diagnostics_fifo="$RUNNER_TEMP/runner-diagnostics.fifo"
-          rm -f "$diagnostics_fifo"
-          mkfifo "$diagnostics_fifo"
-          tee -a "$RUNNER_TEMP/runner-diagnostics.stdout" < "$diagnostics_fifo" &
-          tee_pid=$!
-          printf '%s\n' "$tee_pid" > "$RUNNER_TEMP/runner-diagnostics.tee.pid"
-          # shellcheck disable=SC2016
-          setsid bash -c 'python3 "$1" --output "$2" < /dev/null 2>&1 &
-            python_pid=$!
-            printf "%s\\n" "$python_pid" > "$3"
-            wait "$python_pid"' _ \
-            "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" \
-            "$RUNNER_TEMP/runner-diagnostics.jsonl" \
-            "$RUNNER_TEMP/runner-diagnostics.python.pid" > "$diagnostics_fifo" 2>&1 &
-          diagnostics_pid=$!
-          printf '%s\n' "$diagnostics_pid" > "$RUNNER_TEMP/runner-diagnostics.pid"
-          for _ in {1..50}; do
-            [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]] && break
-            kill -0 "$diagnostics_pid" 2>/dev/null || break
-            sleep 0.1
-          done
-          if [[ ! -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
-            kill -TERM -- "-$diagnostics_pid" 2>/dev/null || kill -TERM "$diagnostics_pid" 2>/dev/null || true
-            kill -TERM "$tee_pid" 2>/dev/null || true
-            exit 1
-          fi
-
       - name: Configure repository git identity
         run: |
           git config --local user.name "github-actions[bot]"
@@ -569,6 +538,69 @@ jobs:
           printf '::stop-commands::%s\n' "$stop_token"
           printf 'Final coordinator command: opencode run %s --agent coordinator --model %q --title %q\n' "${coordinator_standalone_args[*]}" "$MODEL" "$coordinator_session_title"
           printf 'Coordinator prompt:\n%s\n' "$PROMPT"
+          # shellcheck disable=SC2329
+          stop_diagnostics() {
+            local tee_pid='' pid='' python_pid=''
+            if [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
+              python_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.python.pid")
+              kill -TERM "$python_pid" 2>/dev/null || true
+              for _ in {1..10}; do
+                kill -0 "$python_pid" 2>/dev/null || break
+                sleep 1
+              done
+            fi
+            if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
+              pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
+              kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+              for _ in {1..10}; do
+                kill -0 -- "-$pid" 2>/dev/null || break
+                sleep 1
+              done
+              kill -KILL -- "-$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+            fi
+            if [[ -s "$RUNNER_TEMP/runner-diagnostics.tee.pid" ]]; then
+              tee_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.tee.pid")
+              for _ in {1..10}; do
+                kill -0 "$tee_pid" 2>/dev/null || break
+                sleep 1
+              done
+              kill -KILL "$tee_pid" 2>/dev/null || true
+              wait "$tee_pid" 2>/dev/null || true
+            fi
+            rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"
+          }
+          # shellcheck disable=SC2329
+          on_coordinator_exit() {
+            local status=$?
+            stop_diagnostics
+            exit "$status"
+          }
+          trap on_coordinator_exit EXIT
+          diagnostics_fifo="$RUNNER_TEMP/runner-diagnostics.fifo"
+          rm -f "$diagnostics_fifo"
+          mkfifo "$diagnostics_fifo"
+          tee -a "$RUNNER_TEMP/runner-diagnostics.stdout" < "$diagnostics_fifo" &
+          tee_pid=$!
+          printf '%s\n' "$tee_pid" > "$RUNNER_TEMP/runner-diagnostics.tee.pid"
+          # shellcheck disable=SC2016
+          setsid bash -c 'python3 "$1" --output "$2" < /dev/null 2>&1 &
+            python_pid=$!
+            printf "%s\\n" "$python_pid" > "$3"
+            wait "$python_pid"' _ \
+            "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" \
+            "$RUNNER_TEMP/runner-diagnostics.jsonl" \
+            "$RUNNER_TEMP/runner-diagnostics.python.pid" > "$diagnostics_fifo" 2>&1 &
+          diagnostics_pid=$!
+          printf '%s\n' "$diagnostics_pid" > "$RUNNER_TEMP/runner-diagnostics.pid"
+          for _ in {1..50}; do
+            [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]] && break
+            kill -0 "$diagnostics_pid" 2>/dev/null || break
+            sleep 0.1
+          done
+          if [[ ! -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
+            exit 1
+          fi
           set +e
           timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
           coordinator_statuses=("${PIPESTATUS[@]}")

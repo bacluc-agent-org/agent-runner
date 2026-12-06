@@ -174,7 +174,7 @@ def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue()
         extra_env={"GH_PR_JSON": json.dumps(PR_FIXTURES)},
     )
     assert result.returncode == 0, result.stderr
-    assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls
+    assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls and "--limit 200" in calls
     lines = outputs.splitlines()
     assert lines[0] == "pr_lines<<EOF" and lines[-1] == "EOF"
     assert set(lines[1:-1]) == expected

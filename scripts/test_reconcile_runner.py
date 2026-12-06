@@ -153,6 +153,20 @@ def test_cli_treats_empty_or_malformed_evidence_as_no_durable_work():
         }
 
 
+def test_malformed_record_fields_are_no_durable_work():
+    for field in (1, {}, "records", None, [1, "record", {}]):
+        assert reconcile_runner.reconcile(
+            1,
+            {"work_records": field, "pr_records": field},
+            "agent-run/1-2",
+        ) == {
+            "status": "genuine-failure",
+            "branch": "agent-run/1-2",
+            "retry": True,
+            "preserve": False,
+        }
+
+
 def test_workflow_reconciles_before_fallback_push_and_reports_classification():
     workflow = WORKFLOW.read_text()
     reconciliation = workflow.index("- name: Reconcile durable work")

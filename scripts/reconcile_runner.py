@@ -7,7 +7,10 @@ from collections.abc import Mapping
 
 
 def _records(evidence: Mapping[str, object], key: str) -> list[Mapping[str, object]]:
-    return [record for record in evidence.get(key, []) or [] if isinstance(record, Mapping)]
+    records = evidence.get(key, [])
+    if not isinstance(records, list):
+        return []
+    return [record for record in records if isinstance(record, Mapping)]
 
 
 def _attributable(record: Mapping[str, object], evidence: Mapping[str, object]) -> bool:

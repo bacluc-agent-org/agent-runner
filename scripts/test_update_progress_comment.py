@@ -326,7 +326,8 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     workflow = (root / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     policy = (root / 'scripts/progress-reporting.txt').read_text(encoding='utf-8')
     assert '$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")' in workflow
-    assert "ref: ${{ github.repository == 'bacluc-agent-org/agent-runner' && github.sha || '' }}" in workflow
+    assert "ref: ${{ github.sha }}" in workflow
+    assert "token: ${{ github.token }}" in workflow
     assert 'newest issue comment authored by the authenticated user' in policy
     assert 'Never create another marked or unmarked progress or status comment' in policy
     assert 'including per run, per step, per milestone, or by a subagent' in policy

@@ -162,5 +162,16 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(len(samples), 2)
 
 
+class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
+    def test_diagnostics_checkout_uses_current_sha_and_builtin_token(self):
+        workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
+        checkout = workflow.read_text().split("- name: Check out agent-runner diagnostics", 1)[1].split(
+            "- name: Move agent-runner diagnostics checkout", 1
+        )[0]
+        self.assertIn("ref: ${{ github.sha }}", checkout)
+        self.assertIn("token: ${{ github.token }}", checkout)
+        self.assertNotIn("secrets.BACLUC_AGENT_GITHUB_TOKEN", checkout)
+
+
 if __name__ == "__main__":
     unittest.main()

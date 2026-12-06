@@ -147,15 +147,20 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
           sleep 0.01
         done
         printf 'coordinator started\\n'
-        sleep 0.2
-        kill -TERM "$(cat "$RUNNER_TEMP/python.pid")"
+        artifact_lines=()
+        for _ in {1..100}; do
+          if [[ -s "$RUNNER_TEMP/artifact.jsonl" ]]; then readarray -t artifact_lines < "$RUNNER_TEMP/artifact.jsonl"; fi
+          (( ${#artifact_lines[@]} >= 2 )) && break
+          sleep 0.1
+        done
+        kill -TERM "$(cat "$RUNNER_TEMP/python.pid")" || true
         wait "$group_pid" || true
         wait "$tee_pid"
         printf 'coordinator finished\\n'
         """
         with tempfile.TemporaryDirectory() as directory:
             env = os.environ | {"RUNNER_TEMP": directory, "DIAGNOSTICS": str(Path(__file__).parent / "runner_diagnostics.py")}
-            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=10, check=True)
+            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60, check=True)
         lines = result.stdout.splitlines()
         finished = lines.index("coordinator finished")
         samples = [line for line in lines[:finished] if line.startswith("{")]

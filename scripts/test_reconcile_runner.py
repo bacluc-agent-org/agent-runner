@@ -106,6 +106,59 @@ def test_exact_fallback_branch_correlation_is_reusable_without_run_attribution()
     assert result["status"] == "completed-with-warning"
 
 
+def test_missing_repository_identity_is_not_attributable():
+    result = reconcile_runner.reconcile(
+        1,
+        {"work_records": [{"branch": "attacker", "attribution": "run"}]},
+        "agent-run/299-123",
+    )
+    assert result["status"] == "genuine-failure"
+    assert result["branch"] == "agent-run/299-123"
+
+
+def test_missing_issue_identity_is_not_attributable():
+    result = reconcile_runner.reconcile(
+        1,
+        {
+            "repository": "owner/repo",
+            "run_id": 123,
+            "work_records": [{"branch": "attacker", "attribution": "run", "repository": "owner/repo"}],
+        },
+        "agent-run/299-123",
+    )
+    assert result["status"] == "genuine-failure"
+    assert result["branch"] == "agent-run/299-123"
+
+
+def test_missing_run_identity_is_not_attributable():
+    result = reconcile_runner.reconcile(
+        1,
+        {
+            "repository": "owner/repo",
+            "issue_number": 299,
+            "work_records": [{"branch": "attacker", "attribution": "run", "repository": "owner/repo", "issue_number": 299}],
+        },
+        "agent-run/299-123",
+    )
+    assert result["status"] == "genuine-failure"
+    assert result["branch"] == "agent-run/299-123"
+
+
+def test_missing_fallback_identity_is_not_attributable():
+    result = reconcile_runner.reconcile(
+        1,
+        {
+            "repository": "owner/repo",
+            "issue_number": 299,
+            "run_id": 123,
+            "work_records": [{"attribution": "issue", "repository": "owner/repo", "issue_number": 299}],
+        },
+        "agent-run/299-123",
+    )
+    assert result["status"] == "genuine-failure"
+    assert result["branch"] == "agent-run/299-123"
+
+
 def test_historical_progress_urls_are_not_durable():
     assert not reconcile_runner.has_durable_evidence({
         "coordinator_started_at": "2026-01-01T00:00:00Z",

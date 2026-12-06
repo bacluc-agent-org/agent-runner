@@ -14,15 +14,27 @@ def _records(evidence: Mapping[str, object], key: str) -> list[Mapping[str, obje
 
 
 def _attributable(record: Mapping[str, object], evidence: Mapping[str, object]) -> bool:
+    repository = record.get("repository")
+    expected_repository = evidence.get("repository")
+    issue_number = record.get("issue_number")
+    expected_issue_number = evidence.get("issue_number")
+    if not all(str(value or "") for value in (repository, expected_repository, issue_number, expected_issue_number)):
+        return False
+    if repository != expected_repository or str(issue_number) != str(expected_issue_number):
+        return False
+    run_id = record.get("run_id")
+    expected_run_id = evidence.get("run_id")
+    fallback_branch = record.get("branch")
+    expected_fallback_branch = evidence.get("fallback_branch")
     return (
-        record.get("repository") == evidence.get("repository")
-        and str(record.get("issue_number")) == str(evidence.get("issue_number"))
-        and (
-            (
-                record.get("attribution") == "run"
-                and str(record.get("run_id")) == str(evidence.get("run_id"))
-            )
-            or record.get("branch") == evidence.get("fallback_branch")
+        (
+            record.get("attribution") == "run"
+            and all(str(value or "") for value in (run_id, expected_run_id))
+            and str(run_id) == str(expected_run_id)
+        )
+        or (
+            all(str(value or "") for value in (fallback_branch, expected_fallback_branch))
+            and fallback_branch == expected_fallback_branch
         )
     )
 

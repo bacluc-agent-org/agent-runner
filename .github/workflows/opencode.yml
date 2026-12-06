@@ -796,12 +796,18 @@ jobs:
             repo_dir="$(dirname "$gitdir")"
             remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
             [[ -n "$remote_url" ]] || continue
-             repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+            repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+            [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || continue
             issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
             run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            gh pr list -R "$repo_slug" --state open --json url,headRefName,body 2>/dev/null |
+            current_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+            if [[ -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" && "$current_branch" != "stability-v2" ]]; then
+              jq -cn --arg branch "$current_branch" --arg repository "$GITHUB_REPOSITORY" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
+                '{kind:"work",branch:$branch,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
+            fi
+            gh pr list -R "$GITHUB_REPOSITORY" --state open --json url,headRefName,body 2>/dev/null |
               jq -r --arg issue "$issue_url" --arg run "$run_url" \
-                '.[] | select((.body // "") | contains($issue) or contains($run)) | {url:.url,branch:.headRefName,attribution:(if (.body // "") | contains($issue) then "issue" else "run" end)}' |
+                '.[] | select((.body // "") | contains($issue) or contains($run)) | {url:.url,branch:.headRefName,attribution:(if (.body // "") | contains($run) then "run" else "issue" end)}' |
               while IFS= read -r record; do
                 branch=$(jq -r .branch <<<"$record")
                 [[ -n "$branch" ]] || continue
@@ -967,24 +973,10 @@ jobs:
             esac
           fi
 
-          # Check for existing PRs in every repo this run pushed to, not just this one.
-          # ponytail: 34 repos scanned per run, cache the repo list in an artifact if this shows up in run times
+          # Check for an existing PR in the fixed target repository.
           PR_URL=""
           if [[ -n "${BRANCH:-}" ]]; then
-            if [[ -n "${PUSHED_SLUGS:-}" ]]; then
-              SLUGS="$PUSHED_SLUGS"
-            else
-              SLUGS=$(gh repo list bacluc-agent --limit 200 --json nameWithOwner --jq '.[].nameWithOwner' 2>/dev/null || true)
-            fi
-            URLS=""
-            while IFS= read -r repo; do
-              [[ -n "$repo" ]] || continue
-              url=$(gh pr list -R "$repo" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
-              if [[ -n "$url" ]]; then
-                URLS="${URLS:+$URLS$'\n'}$url"
-              fi
-            done < <(printf '%s\n' "$GITHUB_REPOSITORY" "$SLUGS" | sort -u)
-            PR_URL="${URLS//$'\n'/ }"
+            PR_URL=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
           fi
 
           if [[ -n "${BRANCH:-}" ]]; then

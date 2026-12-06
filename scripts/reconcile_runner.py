@@ -15,8 +15,11 @@ def _attributable(record: Mapping[str, object], evidence: Mapping[str, object]) 
         record.get("repository") == evidence.get("repository")
         and str(record.get("issue_number")) == str(evidence.get("issue_number"))
         and (
-            record.get("attribution") == "issue"
-            or (record.get("attribution") == "run" and str(record.get("run_id")) == str(evidence.get("run_id")))
+            (
+                record.get("attribution") == "run"
+                and str(record.get("run_id")) == str(evidence.get("run_id"))
+            )
+            or record.get("branch") == evidence.get("fallback_branch")
         )
     )
 
@@ -31,11 +34,15 @@ def _branches(evidence: Mapping[str, object]) -> list[str]:
 def has_durable_evidence(evidence: Mapping[str, object]) -> bool:
     updated = str(evidence.get("progress_updated_at") or "")
     started = str(evidence.get("coordinator_started_at") or "")
+    run_id = str(evidence.get("run_id") or "")
+    body = str(evidence.get("progress_body") or "")
     progress = bool(
         updated > started
         and updated
         and started
-        and re.search(r"agent-run/|/pull/|/actions/runs/", str(evidence.get("progress_body") or ""))
+        and run_id
+        and re.search(rf"/actions/runs/{re.escape(run_id)}(?:\b|/)", body)
+        and re.search(r"agent-run/|/pull(?:/|\b)|completed-with-warning|completed", body)
     )
     return bool(progress or _branches(evidence)[1:])
 

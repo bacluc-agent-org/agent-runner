@@ -27,7 +27,8 @@ def test_initial_progress_comment_is_not_durable_evidence():
     assert reconcile_runner.has_durable_evidence({
         "coordinator_started_at": "2026-01-01T00:00:00Z",
         "progress_updated_at": "2026-01-01T00:01:00Z",
-        "progress_body": "Open PR: https://github.com/owner/repo/pull/1",
+        "run_id": 123,
+        "progress_body": "Run: https://github.com/owner/repo/actions/runs/123\nOpen PR: https://github.com/owner/repo/pull/1",
     })
     assert not reconcile_runner.has_durable_evidence({})
 
@@ -39,7 +40,7 @@ def test_reconcile_reuses_existing_branch_and_does_not_retry():
             "issue_number": 299,
             "run_id": 123,
             "repository": "owner/repo",
-            "pr_records": [{"branch": "feature", "issue_number": 299, "run_id": 123, "repository": "owner/repo", "attribution": "issue"}],
+            "pr_records": [{"branch": "feature", "issue_number": 299, "run_id": 123, "repository": "owner/repo", "attribution": "run"}],
         },
         "agent-run/299-123",
     )
@@ -68,6 +69,50 @@ def test_unrelated_branches_and_prs_are_ignored():
     )
     assert result["branch"] == "agent-run/299-123"
     assert result["status"] == "genuine-failure"
+
+
+def test_correlated_branch_only_record_is_reused_but_historical_issue_match_is_ignored():
+    result = reconcile_runner.reconcile(
+        1,
+        {
+            "issue_number": 299,
+            "run_id": 123,
+            "repository": "owner/repo",
+            "work_records": [
+                {"branch": "pushed-by-this-run", "issue_number": 299, "run_id": 123, "repository": "owner/repo", "attribution": "run"},
+                {"branch": "historical-branch", "issue_number": 299, "repository": "owner/repo", "attribution": "issue"},
+            ],
+        },
+        "agent-run/299-123",
+    )
+    assert result["branch"] == "pushed-by-this-run"
+    assert result["status"] == "completed-with-warning"
+
+
+def test_exact_fallback_branch_correlation_is_reusable_without_run_attribution():
+    result = reconcile_runner.reconcile(
+        1,
+        {
+            "issue_number": 299,
+            "run_id": 123,
+            "repository": "owner/repo",
+            "work_records": [
+                {"branch": "agent-run/299-123", "issue_number": 299, "repository": "owner/repo", "attribution": "issue"},
+            ],
+        },
+        "agent-run/299-123",
+    )
+    assert result["branch"] == "agent-run/299-123"
+    assert result["status"] == "completed-with-warning"
+
+
+def test_historical_progress_urls_are_not_durable():
+    assert not reconcile_runner.has_durable_evidence({
+        "coordinator_started_at": "2026-01-01T00:00:00Z",
+        "progress_updated_at": "2026-01-01T00:01:00Z",
+        "run_id": 123,
+        "progress_body": "Run: https://github.com/owner/repo/actions/runs/999\nbranch `agent-run/299-999`",
+    })
 
 
 def test_reconcile_uses_fallback_only_without_durable_work():

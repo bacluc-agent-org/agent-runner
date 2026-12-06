@@ -35,10 +35,6 @@ def _row(run_url: str, model: str, summary: str, result: str, failure_reason: st
     return "| " + " | ".join(cells) + " |"
 
 
-def _is_data_row(line: str) -> bool:
-    return line.startswith("| ") and not line.startswith("| Run") and not set(line) <= set("| -")
-
-
 def upsert_row(lines: list[str], row: str) -> None:
     """Insert or replace the row of this run URL, keeping the other rows in order.
 

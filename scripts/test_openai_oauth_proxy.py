@@ -137,7 +137,16 @@ def test_proxy_refreshes_once_rewrites_codex_and_streams():
             process.wait(timeout=5)
 
 
-def test_proxy_uses_canonical_client_id_and_current_opencode_version():
+@pytest.mark.parametrize(
+    ("configured_client_id", "expected_client_id"),
+    [
+        (None, "app_EMoamEEZ73f0CkXaXp7hrann"),
+        ("custom-client-id", "custom-client-id"),
+    ],
+)
+def test_proxy_uses_default_or_configured_client_id(
+    configured_client_id, expected_client_id
+):
     state = {"refresh_body": None, "refresh_headers": None, "path": None, "headers": None}
 
     class OAuth(BaseHTTPRequestHandler):
@@ -174,6 +183,10 @@ def test_proxy_uses_canonical_client_id_and_current_opencode_version():
             oauth.url + "/oauth/token",
             token(expires_at=1),
             "refresh",
+            extra_env={
+                "OPENAI_OAUTH_CLIENT_ID": configured_client_id or "",
+                "OPENCODE_VERSION": "",
+            },
         )
         try:
             line = process.stdout.readline().strip()
@@ -187,7 +200,7 @@ def test_proxy_uses_canonical_client_id_and_current_opencode_version():
             with urllib.request.urlopen(request) as response:
                 response.read()
             assert parse_qs(state["refresh_body"])["client_id"] == [
-                "app_EMoamEEZ73f0CkXaXp7hrann"
+                expected_client_id
             ]
             assert state["refresh_headers"]["User-Agent"] == "opencode/2.2.5"
             assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"

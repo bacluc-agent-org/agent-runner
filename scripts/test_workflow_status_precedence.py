@@ -186,7 +186,7 @@ def test_classifier_reads_coordinator_step_outputs():
     assert "FAILURE_MODE: ${{ steps.coordinator.outputs.failure_mode || steps.fatal-guard.outputs.failure_mode }}" in block
 
 
-def test_coordinator_fences_and_stale_output_clear_are_ordered():
+def test_coordinator_fences_and_output_truncation_are_ordered():
     content = OPENCODE_WORKFLOW.read_text()
     step = content[content.index("id: coordinator") : content.index("- name: Fatal guard")]
     for name in ("run_coordinator() {", "audit_output() {"):
@@ -198,10 +198,12 @@ def test_coordinator_fences_and_stale_output_clear_are_ordered():
         assert "printf '::%s::\\n' \"$fence_token\"" in block
         assert "$stop_token" not in block
 
+    truncate = step.index(': > "$RUNNER_TEMP/coordinator.out"')
+    first_run = step.index('run_coordinator "$COORDINATOR_TIMEOUT" "$PROMPT"')
     tail = step.index('tail -n 120 "$RUNNER_TEMP/coordinator.out"')
-    clear = step.index('rm -f "$RUNNER_TEMP/coordinator.out"', tail)
     resume = step.index('run_coordinator "$COORDINATOR_RESUME_TIMEOUT" "$resume_prompt"')
-    assert tail < clear < resume
+    assert truncate < first_run < tail < resume
+    assert 'rm -f "$RUNNER_TEMP/coordinator.out"' not in step
 
 
 def _run_audit_output(tmp_path, audit_exit, verdict_text):

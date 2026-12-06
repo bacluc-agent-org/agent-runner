@@ -43,6 +43,13 @@ def test_readme_names_the_schedule_of_each_cron_workflow(name: str) -> None:
     assert phrase in README.read_text(), f"README.md is missing {phrase!r}"
 
 
+def test_readme_names_every_cron_workflow() -> None:
+    readme = README.read_text()
+    for path in WORKFLOWS.iterdir():
+        if path.is_file() and parse_cron(path.name):
+            assert path.name in readme, f"README.md is missing {path.name}"
+
+
 def test_readme_has_no_stale_schedule_claims() -> None:
     valid = {
         phrase

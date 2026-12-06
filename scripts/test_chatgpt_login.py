@@ -337,7 +337,9 @@ def test_has_blocking_screen_detects_openai_error_page():
 
 
 def _stub_browser(monkeypatch, page):
-    import playwright.sync_api
+    import sys
+
+    fake_sync_api = types.ModuleType("playwright.sync_api")
 
     class _FakeChromium:
         def connect_over_cdp(self, *args, **kwargs):
@@ -353,9 +355,11 @@ def _stub_browser(monkeypatch, page):
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr(
-        playwright.sync_api, "sync_playwright", lambda: _FakeSyncPlaywright()
-    )
+    fake_sync_api.sync_playwright = lambda: _FakeSyncPlaywright()
+    fake_pkg = types.ModuleType("playwright")
+    fake_pkg.sync_api = fake_sync_api
+    monkeypatch.setitem(sys.modules, "playwright", fake_pkg)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_sync_api)
 
 
 def _stub_auth_env(monkeypatch):

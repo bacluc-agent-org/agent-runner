@@ -319,6 +319,10 @@ jobs:
           python3 scripts/selection_tiers.py --candidates "$enriched" --branches "$RUNNER_TEMP/branches.txt" --tail-file "$RUNNER_TEMP/tail.txt" > "$prompt"
           printf 'Selected-tier candidates:\n'
           cat "$prompt"
+          if grep -qxF 'NO_CANDIDATES' "$prompt"; then
+            printf '%s\n' 'No candidates remain after filtering; not dispatching.'
+            exit 0
+          fi
 
           selection="$RUNNER_TEMP/selection.out"
           set +e
@@ -438,30 +442,33 @@ jobs:
       ISSUE_REPOSITORY: ${{ vars.ISSUE_REPOSITORY || github.repository }}
     steps:
       - name: Release the issue claim
+        id: release
         shell: bash
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
           claim_label="agent-running:${GITHUB_RUN_ID}"
+          cleanup_succeeded=true
           if ! claimed="$(gh api --paginate "repos/${ISSUE_REPOSITORY}/issues?state=all&labels=${claim_label}&per_page=100" --jq '.[] | select(.pull_request == null) | .number')"; then
             printf '::warning::could not scan for issues carrying %s; the claim stays until the next sweep\n' "$claim_label"
-            exit 0
-          fi
-          if [[ -z "$claimed" ]]; then
+            cleanup_succeeded=false
+          elif [[ -z "$claimed" ]]; then
             printf 'No issue carries claim %s; nothing to release.\n' "$claim_label"
-            exit 0
+          else
+            mapfile -t claimed_issues <<< "$claimed"
+            for num in "${claimed_issues[@]}"; do
+              if gh api -X DELETE "repos/${ISSUE_REPOSITORY}/issues/${num}/labels/${claim_label}" >/dev/null; then
+                printf 'Released claim %s from #%s\n' "$claim_label" "$num"
+              else
+                printf '::warning::could not remove %s from #%s; it stays claimed until the next sweep\n' "$claim_label" "$num"
+                cleanup_succeeded=false
+              fi
+            done
           fi
-          mapfile -t claimed_issues <<< "$claimed"
-          for num in "${claimed_issues[@]}"; do
-            if gh api -X DELETE "repos/${ISSUE_REPOSITORY}/issues/${num}/labels/${claim_label}" >/dev/null; then
-              printf 'Released claim %s from #%s\n' "$claim_label" "$num"
-            else
-              printf '::warning::could not remove %s from #%s; it stays claimed until the next sweep\n' "$claim_label" "$num"
-            fi
-          done
+          printf 'claim_cleanup_succeeded=%s\n' "$cleanup_succeeded" >> "$GITHUB_OUTPUT"
 
       - name: Delete the run-scoped claim label
-        if: always()
+        if: always() && steps.release.outputs.claim_cleanup_succeeded == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail

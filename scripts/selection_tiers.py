@@ -75,10 +75,8 @@ def tier(candidate: Candidate) -> int:
     return value
 
 
-def select_tier(candidates: list[Candidate]) -> int:
-    if not candidates:
-        raise ValueError("no candidates")
-    return min(tier(candidate) for candidate in candidates)
+def select_tier(candidates: list[Candidate]) -> int | None:
+    return min((tier(candidate) for candidate in candidates), default=None)
 
 
 def render_prompt(candidates: list[Candidate], tier_value: int, tail_text: str) -> str:
@@ -134,6 +132,9 @@ def main() -> None:
         )
         candidates.append(candidate)
     chosen_tier = select_tier(candidates)
+    if chosen_tier is None:
+        print("NO_CANDIDATES")
+        return
     for candidate in candidates:
         print(f"attempts for {candidate.number}: {candidate.attempts}", file=sys.stderr)
     counts = [sum(tier(candidate) == value for candidate in candidates) for value in range(4)]

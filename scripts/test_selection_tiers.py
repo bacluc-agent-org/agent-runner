@@ -110,6 +110,42 @@ def test_select_best_available_and_render_only_that_tier():
     assert prompt.rstrip().endswith("SELECTED_ISSUE: <number>")
 
 
+def test_all_claimed_candidates_return_controlled_no_selection():
+    import json
+
+    with TemporaryDirectory() as directory:
+        candidates = Path(directory) / "candidates.json"
+        branches = Path(directory) / "branches.txt"
+        tail = Path(directory) / "tail.txt"
+        candidates.write_text(
+            json.dumps(
+                [
+                    {"number": 1, "labels": [{"name": "agent-running:123"}]},
+                    {"number": 2, "labels": [{"name": "agent-running"}]},
+                ]
+            )
+        )
+        branches.write_text("")
+        tail.write_text("Choose\n")
+        result = run(
+            [
+                "python3",
+                "scripts/selection_tiers.py",
+                "--candidates",
+                str(candidates),
+                "--branches",
+                str(branches),
+                "--tail-file",
+                str(tail),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    assert result.stdout == "NO_CANDIDATES\n"
+    assert "ValueError" not in result.stderr
+
+
 def _enrichment_line():
     return next(
         line.strip()
@@ -298,3 +334,59 @@ def test_workflow_claims_are_run_scoped_swept_and_always_released():
     assert "labels=${claim_label}" in release
     assert 'gh label delete "$claim_label" -R "$ISSUE_REPOSITORY" --yes' in release
     assert "issue_number" not in release
+
+
+def _release_block():
+    lines = WORKFLOW.read_text().splitlines()
+    start = next(
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == "- name: Release the issue claim"
+    )
+    start += 4
+    end = next(index for index in range(start, len(lines)) if lines[index].strip() == "")
+    return "\n".join(line[10:] for line in lines[start:end])
+
+
+def _run_release_block(scan_status=0, claimed="", failed_issue=None):
+    with TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        deleted = Path(directory) / "deleted"
+        script = f"""set -Eeuo pipefail
+GITHUB_OUTPUT={str(output)!r}
+GITHUB_TOKEN=token
+ISSUE_REPOSITORY=bacluc-agent/agent-todo
+GITHUB_RUN_ID=123
+gh() {{
+  if [[ "$1" == api && "$2" == --paginate ]]; then
+    printf '%b' {claimed!r}
+    return {scan_status}
+  fi
+  if [[ "$1" == api && "$2" == -X && "$3" == DELETE ]]; then
+    printf '%s\n' "${{@: -1}}" >> {str(deleted)!r}
+    if [[ "${{@: -1}}" == *'/issues/{failed_issue}/labels/'* ]]; then
+      return 1
+    fi
+    return 0
+  fi
+  return 1
+}}
+{_release_block()}
+"""
+        result = run(["bash", "-Eeuo", "pipefail", "-c", script], capture_output=True, text=True)
+        return result, output.read_text() if output.exists() else "", deleted.read_text() if deleted.exists() else ""
+
+
+def test_release_preserves_label_definition_when_claim_scan_fails():
+    result, output, deleted = _run_release_block(scan_status=1)
+    assert result.returncode == 0, result.stderr
+    assert output == "claim_cleanup_succeeded=false\n"
+    assert deleted == ""
+
+
+def test_release_preserves_label_definition_when_any_claim_removal_fails():
+    result, output, deleted = _run_release_block(claimed="7\n8\n", failed_issue=8)
+    assert result.returncode == 0, result.stderr
+    assert output == "claim_cleanup_succeeded=false\n"
+    assert "/7/labels/agent-running:123\n" in deleted
+    assert "/8/labels/agent-running:123\n" in deleted

@@ -7,6 +7,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -128,10 +129,11 @@ def test_proxy_refreshes_once_rewrites_codex_and_streams():
 
 
 def test_proxy_uses_canonical_client_id_and_current_opencode_version():
-    state = {"refresh_body": None, "path": None, "headers": None}
+    state = {"refresh_body": None, "refresh_headers": None, "path": None, "headers": None}
 
     class OAuth(BaseHTTPRequestHandler):
         def do_POST(self):
+            state["refresh_headers"] = dict(self.headers)
             state["refresh_body"] = self.rfile.read(
                 int(self.headers["Content-Length"])
             ).decode()
@@ -178,6 +180,68 @@ def test_proxy_uses_canonical_client_id_and_current_opencode_version():
             assert parse_qs(state["refresh_body"])["client_id"] == [
                 "app_EMoamEEZ73f0CkXaXp7hrann"
             ]
+            assert state["refresh_headers"]["User-Agent"] == "opencode/2.2.5"
+            assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"
+            assert state["headers"]["User-Agent"] == "opencode/2.2.5"
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def test_proxy_treats_empty_env_overrides_as_unset():
+    state = {"refresh_body": None, "refresh_headers": None, "path": None, "headers": None}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["refresh_headers"] = dict(self.headers)
+            state["refresh_body"] = self.rfile.read(
+                int(self.headers["Content-Length"])
+            ).decode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"access_token": token("account"), "expires_in": 3600}).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["path"] = self.path
+            state["headers"] = dict(self.headers)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"data":[]}')
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            token(expires_at=1),
+            "refresh",
+            extra_env={"OPENAI_OAUTH_CLIENT_ID": "", "OPENCODE_VERSION": ""},
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.request
+            from urllib.parse import parse_qs
+
+            request = urllib.request.Request(
+                line + "/v1/models",
+                headers={"Authorization": "Bearer caller"},
+            )
+            with urllib.request.urlopen(request) as response:
+                response.read()
+            assert parse_qs(state["refresh_body"])["client_id"] == [
+                "app_EMoamEEZ73f0CkXaXp7hrann"
+            ]
+            assert state["refresh_headers"]["User-Agent"] == "opencode/2.2.5"
             assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"
             assert state["headers"]["User-Agent"] == "opencode/2.2.5"
         finally:
@@ -253,6 +317,133 @@ def test_proxy_persists_rotated_refresh_token(tmp_path):
                 process.wait(timeout=5)
 
 
+def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path):
+    fresh = token("account-42")
+    rotated = "rotated-refresh-token"
+    persisted = tmp_path / "persisted-token"
+    args_log = tmp_path / "gh-args.txt"
+    env_log = tmp_path / "gh-env.txt"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$@\" > {args_log}\n"
+        f"printf '%s' \"$GH_TOKEN\" > {env_log}\n"
+        "sleep 0.2\n"
+        f"cat > {persisted}\n"
+    )
+    gh.chmod(0o755)
+    state = {"persisted_at_request": None}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "access_token": fresh,
+                        "refresh_token": rotated,
+                        "expires_in": 3600,
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["persisted_at_request"] = persisted.exists()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            token(expires_at=1),
+            "old-refresh",
+            extra_env={
+                "OPENAI_REFRESH_TOKEN_PERSIST": "1",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "BACLUC_AGENT_GITHUB_TOKEN": "secret-gh-token",
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            },
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.request
+
+            request = urllib.request.Request(
+                line + "/v1/models",
+                headers={"Authorization": "Bearer caller"},
+            )
+            with urllib.request.urlopen(request) as response:
+                assert response.read() == b"ok"
+            assert state["persisted_at_request"] is True
+            assert persisted.read_text() == rotated
+            args = args_log.read_text()
+            assert "secret" in args
+            assert "set" in args
+            assert "CHATGPT_REFRESH_TOKEN" in args
+            assert "--repo" in args
+            assert "owner/repo" in args
+            assert env_log.read_text() == "secret-gh-token"
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def test_proxy_rejects_missing_or_wrong_caller_key():
+    state = {"upstream_calls": 0}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(500)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_calls"] += 1
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            token("account"),
+            "refresh",
+            caller="expected",
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.error
+            import urllib.request
+
+            for headers in [{}, {"Authorization": "Bearer wrong"}]:
+                request = urllib.request.Request(line + "/v1/models", headers=headers)
+                with pytest.raises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(request)
+                assert err.value.code == 401
+            assert state["upstream_calls"] == 0
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
 def test_proxy_forwards_chunked_large_request():
     payload = b"chunk-" * 200000
     state = {"body": b""}
@@ -303,6 +494,74 @@ def test_proxy_forwards_chunked_large_request():
             connection.send(b"0\r\n\r\n")
             assert connection.getresponse().status == 200
             assert state["body"] == payload
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
+    refresh_tokens = []
+    state = {"upstream_calls": 0}
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\nexec 0<&-\nexit 1\n")
+    gh.chmod(0o755)
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            refresh_tokens.append(parse_qs(body)["refresh_token"][0])
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "access_token": token("account"),
+                        "refresh_token": "rotated-refresh-token",
+                        "expires_in": 3600,
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_calls"] += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            token(expires_at=1),
+            "old-refresh",
+            extra_env={
+                "OPENAI_REFRESH_TOKEN_PERSIST": "1",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            },
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.error
+            import urllib.request
+
+            for _ in range(2):
+                request = urllib.request.Request(
+                    line + "/v1/models",
+                    headers={"Authorization": "Bearer caller"},
+                )
+                with pytest.raises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(request)
+                assert err.value.code == 502
+            assert refresh_tokens == ["old-refresh", "old-refresh"]
+            assert state["upstream_calls"] == 0
         finally:
             process.terminate()
             process.wait(timeout=5)

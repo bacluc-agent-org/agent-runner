@@ -6,25 +6,27 @@ const upstream = process.env.OPENAI_OAUTH_UPSTREAM ?? "https://chatgpt.com";
 const tokenUrl =
   process.env.OPENAI_OAUTH_TOKEN_URL ?? "https://auth.openai.com/oauth/token";
 const clientId =
-  process.env.OPENAI_OAUTH_CLIENT_ID ?? "app_EMoamEEZ73f0CkXaXp7hrann";
-const version = process.env.OPENCODE_VERSION ?? "2.2.5";
+  process.env.OPENAI_OAUTH_CLIENT_ID || "app_EMoamEEZ73f0CkXaXp7hrann";
+const version = process.env.OPENCODE_VERSION || "2.2.5";
 const callerKey =
   process.env.OPENAI_PROXY_CALLER_KEY ??
   process.env.OPENAI_OAUTH_CALLER_KEY ??
   "";
 const refreshSkew = Number(process.env.OPENAI_OAUTH_REFRESH_SKEW_MS ?? 300000);
+const PERSIST_TIMEOUT_MS = 30000;
 const accessToken = { value: process.env.OPENAI_ACCESS_TOKEN ?? "" };
 const refreshToken = { value: process.env.OPENAI_REFRESH_TOKEN ?? "" };
 let refreshFlight: Promise<void> | undefined;
 let persistFlight: Promise<void> | undefined;
 let expiresAt = Number(process.env.OPENAI_ACCESS_TOKEN_EXPIRES_AT ?? 0);
 
-function persistRefreshToken(value: string): Promise<void> {
-  if (
-    process.env.OPENAI_REFRESH_TOKEN_PERSIST !== "1" ||
-    !process.env.GITHUB_REPOSITORY
-  )
-    return Promise.resolve();
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function persistRefreshTokenOnce(value: string): Promise<void> {
+  const ghToken =
+    process.env.BACLUC_AGENT_GITHUB_TOKEN || process.env.GITHUB_TOKEN;
   const child = spawn(
     "gh",
     [
@@ -32,23 +34,73 @@ function persistRefreshToken(value: string): Promise<void> {
       "set",
       "CHATGPT_REFRESH_TOKEN",
       "--repo",
-      process.env.GITHUB_REPOSITORY,
+      process.env.GITHUB_REPOSITORY!,
     ],
-    { stdio: ["pipe", "ignore", "ignore"] },
+    {
+      stdio: ["pipe", "ignore", "ignore"],
+      env: { ...process.env, ...(ghToken ? { GH_TOKEN: ghToken } : {}) },
+    },
   );
-  child.stdin.end(value);
   return new Promise((resolve, reject) => {
-    child.once("error", reject);
+    let settled = false;
+    const settle = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      settle(
+        new Error(
+          `refresh token persistence timed out after ${PERSIST_TIMEOUT_MS}ms`,
+        ),
+      );
+    }, PERSIST_TIMEOUT_MS);
+    child.once("error", settle);
     child.once("exit", (code) =>
-      code === 0
-        ? resolve()
-        : reject(
-            new Error(
+      settle(
+        code === 0
+          ? undefined
+          : new Error(
               `refresh token persistence failed with exit code ${code}`,
             ),
-          ),
+      ),
     );
+    child.stdin.once("error", settle);
+    try {
+      child.stdin.end(value);
+    } catch (error) {
+      settle(error instanceof Error ? error : new Error(String(error)));
+    }
   });
+}
+
+async function persistRefreshToken(value: string): Promise<void> {
+  if (
+    process.env.OPENAI_REFRESH_TOKEN_PERSIST !== "1" ||
+    !process.env.GITHUB_REPOSITORY
+  )
+    return;
+  const delays = [1000, 2000];
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await persistRefreshTokenOnce(value);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < delays.length) await sleep(delays[attempt]);
+      else
+        console.error(
+          `refresh token persistence failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+    }
+  }
+  throw new Error(
+    `refresh token persistence failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+  );
 }
 
 function accountId(value: string): string {
@@ -101,14 +153,19 @@ async function refresh(): Promise<void> {
   };
   if (!result.access_token)
     throw new Error("OAuth refresh returned no access token");
-  accessToken.value = result.access_token;
   if (result.refresh_token) {
+    const persist = (persistFlight ?? Promise.resolve()).then(() =>
+      persistRefreshToken(result.refresh_token!),
+    );
+    persistFlight = persist.catch(() => {});
+    await persist;
     refreshToken.value = result.refresh_token;
-    persistFlight = (persistFlight ?? Promise.resolve())
-      .then(() => persistRefreshToken(result.refresh_token!))
-      .catch(() => undefined);
   }
-  expiresAt = Date.now() + (Number(result.expires_in) || 3600) * 1000;
+  accessToken.value = result.access_token;
+  const expiresIn = Number(result.expires_in);
+  expiresAt =
+    Date.now() +
+    (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600) * 1000;
 }
 
 async function validAccessToken(): Promise<string> {
@@ -124,7 +181,8 @@ async function validAccessToken(): Promise<string> {
 }
 
 function targetPath(path: string): string {
-  if (path === "/v1/models")
+  // /v1/models is rewritten to the Codex backend and always carries client_version; other query params are not preserved.
+  if (path === "/v1/models" || path.startsWith("/v1/models?"))
     return `/backend-api/codex/models?client_version=${version}`;
   if (path.startsWith("/v1/")) return `/backend-api/codex/${path.slice(4)}`;
   return path;

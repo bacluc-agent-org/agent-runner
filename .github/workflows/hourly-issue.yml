@@ -38,6 +38,7 @@ jobs:
     outputs:
       prompt: ${{ steps.pick.outputs.prompt }}
       issue_number: ${{ steps.pick.outputs.issue_number }}
+      code_change: ${{ steps.pick.outputs.code_change }}
     env:
       GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
       OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
@@ -294,6 +295,12 @@ jobs:
             exit 1
           fi
           printf 'issue_number=%s\n' "$issue_number" >> "$GITHUB_OUTPUT"
+          code_change="$(grep -E '^CODE_CHANGE:[[:space:]]*(yes|no)[[:space:]]*$' "$selection" | tail -1 | grep -oE 'yes|no' || true)"
+          if [[ -z "$code_change" ]]; then
+            printf '::error::missing or invalid CODE_CHANGE; not dispatching\n'
+            exit 1
+          fi
+          printf 'code_change=%s\n' "$code_change" >> "$GITHUB_OUTPUT"
           if ! gh issue edit "$issue_number" -R "$ISSUE_REPOSITORY" --add-label agent-running,agent-attempted; then
             printf '::warning::could not claim issue %s; dispatching unclaimed\n' "$issue_number"
           fi
@@ -359,6 +366,7 @@ jobs:
     with:
       prompt: ${{ needs.select.outputs.prompt }}
       issue_number: ${{ needs.select.outputs.issue_number }}
+      code_change: ${{ needs.select.outputs.code_change == 'yes' }}
     secrets: inherit
 
   release:

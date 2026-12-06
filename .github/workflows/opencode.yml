@@ -74,6 +74,11 @@ on:
         required: false
         type: string
         default: coordinator
+      code_change:
+        description: Whether the task may change code; false skips the finalizer fallback
+        required: false
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       prompt:
@@ -99,6 +104,11 @@ on:
         required: false
         type: string
         default: coordinator
+      code_change:
+        description: Whether the task may change code; false skips the finalizer fallback
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -591,7 +601,7 @@ jobs:
           python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
 
       - name: Ensure work is pushed
-        if: always() && steps.target-issue.outputs.issue_number != ''
+        if: always() && steps.target-issue.outputs.issue_number != '' && inputs.code_change != false && steps.coordinator.outputs.coordinator_status != '124'
         id: push-work
         shell: bash
         env:
@@ -623,6 +633,16 @@ jobs:
             # Check if there are any changes to commit
             if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
               printf 'No changes in %s\n' "$repo_dir"
+              cd - >/dev/null
+              continue
+            fi
+
+            # Residue from a run that only rewrote the OpenCode manifests (e.g. npm
+            # install) is not agent work; committing it would create empty agent-run/*
+            # branches for no-code-change and timed-out runs.
+            changed_paths="$( { git diff --name-only HEAD 2>/dev/null || true; git ls-files --others --exclude-standard; } )"
+            if [[ -n "$changed_paths" ]] && ! grep -vEq '^\.opencode/(package\.json|package-lock\.json)$' <<< "$changed_paths"; then
+              printf 'Only OpenCode manifests changed in %s; skipping commit and push\n' "$repo_dir"
               cd - >/dev/null
               continue
             fi

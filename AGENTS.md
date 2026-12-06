@@ -26,6 +26,8 @@ ALL PULL REQUEST DESCRIPTIONS MUST LINK TO ADDITIONAL-TEST ACTION RUNS WITH ABSO
 
 AUTOMATIC CI (`ci.yml` in `bacluc-agent-org/agent-runner`, which runs `./scripts/completion-check`) TRIGGERS ON EVERY PUSH/PR AND ITS RESULT IS VISIBLE IN COMMIT STATUS — IT MUST NOT BE LINKED AS EVIDENCE AND MUST NOT BE CLAIMED AS OWN TESTING. NEVER CLAIM "CI RAN" OR "CI PASSED" AS OWN WORK.
 
+When diagnosing a stuck or hanging coordinator/model run, prefer simple local debugging over complex CI-dependent detection: first try `opencode-auto-resume`, reproduce the stall with a nested `opencode run` session using the models that usually get stuck, and use the repo's plugins (`.opencode/plugin/fatal-error-guard.ts`) to locate where the process stalls. Do not add a CI watchdog or detection loop, and do not wait for a CI job to debug — locally you have way better ways to debug.
+
 When you change files under `.github/`, `.opencode/`, or `AGENTS.md`, trigger only the workflow(s) that exercise the changed code path — never all of them — via `gh workflow run <name> --ref <branch>`, poll `gh run list` for the run URL, and link it in the PR description; push-triggered runs (via `paths:` filters) provide automatic coverage for the workflows whose files you touched.
 
 Agent-written PR descriptions must keep at most 4000 visible characters before any `<details>` fold; remaining detail must be moved into `<details>` folds.

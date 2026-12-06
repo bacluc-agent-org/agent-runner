@@ -1894,6 +1894,13 @@ class TestWorkflowOpenRouterSelection:
         fallback = content.index("Model fallback: using", unavailable)
         assert "exit 1" in content[unavailable:fallback]
 
+    def test_explicit_deny_list_model_does_not_fallback(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        denied = content.index('if [[ -n "$requested" ]]', content.index('if grep -Eq "$deny_re"'))
+        fallback = content.index("Model availability: requested", denied)
+        assert '[[ -n "$requested" ]]' in content[denied:fallback]
+        assert "exit 1" in content[denied:fallback]
+
     def test_big_pickle_is_validated_like_every_other_selected_model(self):
         content = Path(".github/workflows/opencode.yml").read_text()
         assert "'opencode/big-pickle'" in content
@@ -1904,8 +1911,9 @@ class TestWorkflowOpenRouterSelection:
     def test_model_unavailable_invalidates_exact_cache_entry(self):
         content = Path(".github/workflows/opencode.yml").read_text()
         update = content[content.index("- name: Update cache on coordinator failure") :]
-        assert 'if [[ "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ]]' in update
+        assert 'if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]' in update
         assert "'. + {($model): {\"ok\": false, \"checked\": $checked}}'" in update
+        assert 'fatal_provider_wide=$(jq -r \'.provider_wide == true\'' in content
 
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
         deny_list = tmp_path / "deny-list.txt"

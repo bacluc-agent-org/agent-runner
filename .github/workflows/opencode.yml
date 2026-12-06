@@ -397,7 +397,10 @@ jobs:
           }
 
           if grep -Eq "$deny_re" <<<"$model"; then
-            if [[ -n "$fallback_model" ]]; then
+            if [[ -n "$requested" ]]; then
+              printf 'Model availability: explicit model request %q is deny-listed; refusing to dispatch.\n' "$model" >&2
+              exit 1
+            elif [[ -n "$fallback_model" ]]; then
               printf 'Model availability: requested %q is deny-listed; falling back to %q\n' "$model" "$fallback_model"
               model="$fallback_model"
               model_source='fallback: deny-listed requested model'
@@ -651,12 +654,14 @@ jobs:
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
+            fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
             printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"
               echo "fatal-provider=${fatal_model%/*}"
+              echo "fatal-provider-wide=${fatal_provider_wide}"
               echo "failure_mode=error"
             } >> "$GITHUB_OUTPUT"
           fi
@@ -668,13 +673,14 @@ jobs:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           FATAL_PROVIDER: ${{ steps.fatal-guard.outputs.fatal-provider }}
+          FATAL_PROVIDER_WIDE: ${{ steps.fatal-guard.outputs.fatal-provider-wide }}
           CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
           checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          if [[ "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ]]; then
+          if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]; then
             new_cache=$(echo "$cache_json" | jq --arg provider "$FATAL_PROVIDER" --arg checked "$checked" \
               'with_entries(if (.key | split("/")[0]) == $provider then .value = {"ok": false, "checked": $checked} else . end)')
           else

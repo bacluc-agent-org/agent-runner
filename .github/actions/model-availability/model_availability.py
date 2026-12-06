@@ -5,6 +5,7 @@ import concurrent.futures
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,43 @@ OPENAI_CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models?client_v
 
 def run_gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+
+
+def _terminate_group(proc):
+    """Kill the child's whole process group; opencode leaks running npm
+    installs after it exits (agent-todo#519)."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)  # start_new_session ⇒ pgid == pid; do NOT use os.getpgid after reap
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def run_opencode(cmd, **kwargs):
+    """subprocess.run-shaped helper that never leaks opencode descendants."""
+    capture = kwargs.pop("capture_output", False)
+    if capture:
+        kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
+    check = kwargs.pop("check", False)
+    timeout = kwargs.pop("timeout", None)
+    with subprocess.Popen(cmd, start_new_session=True, **kwargs) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _terminate_group(proc)
+            out, err = proc.communicate()
+            raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err)
+        _terminate_group(proc)  # also on success/early exit — that is the observed leak
+        if check and proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, cmd, out, err)
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def opencode_env(model_id: str | None = None) -> dict[str, str]:
@@ -199,7 +237,7 @@ def load_provider_config() -> dict[str, dict[str, str | None]]:
         # pipe (opencode bug); redirect to a file so the full config is captured.
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
             tmp_path = tmp.name
-            subprocess.run(
+            run_opencode(
                 ["opencode", "debug", "config"],
                 check=True,
                 stdout=tmp,
@@ -379,7 +417,7 @@ def discover_models() -> tuple[list[str], dict[str, list[str]]]:
     DISCOVERY_TIMED_OUT = False
     for attempt in range(5):
         try:
-            result = subprocess.run(
+            result = run_opencode(
                 ["opencode", "models"],
                 check=True,
                 capture_output=True,
@@ -534,7 +572,7 @@ def probe_model(
     try:
         command = ["opencode", "run"]
         command.extend(["--model", candidate, PROBE_PROMPT])
-        result = subprocess.run(
+        result = run_opencode(
             command,
             cwd=probe_dir,
             capture_output=True,

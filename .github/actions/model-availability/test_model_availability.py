@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import time
 import types
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +58,33 @@ def fake_run(args, *a, **kw):
     raise AssertionError(f"unexpected args: {args}")
 
 
+class TestRunOpencode:
+    """Real process-tree regressions: opencode must not leave grandchildren
+    alive after timeout or early exit (agent-todo#519)."""
+
+    def test_timeout_terminates_whole_process_group(self, tmp_path):
+        marker = tmp_path / "orphan-ran"
+        with pytest.raises(subprocess.TimeoutExpired):
+            model_availability.run_opencode(
+                ["bash", "-c", f"(sleep 2 && touch '{marker}') >/dev/null 2>&1 & sleep 30"],
+                timeout=1,
+                capture_output=True,
+            )
+        time.sleep(3)
+        assert not marker.exists()
+
+    def test_success_exit_terminates_process_group(self, tmp_path):
+        marker = tmp_path / "orphan-ran"
+        result = model_availability.run_opencode(
+            ["bash", "-c", f"(sleep 2 && touch '{marker}') >/dev/null 2>&1 & exit 0"],
+            timeout=30,
+            capture_output=True,
+        )
+        assert result.returncode == 0
+        time.sleep(3)
+        assert not marker.exists()
+
+
 class TestDiscoverModels:
     def test_provider_config_reads_urls_from_array_shaped_debug_output(self, monkeypatch, tmp_path):
         config_path = tmp_path / "opencode.jsonc"
@@ -88,7 +116,7 @@ class TestDiscoverModels:
             )
             return types.SimpleNamespace(stdout="")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.load_provider_config() == {
             "openrouter": {
                 "baseURL": "https://openrouter.ai/api/v1",
@@ -127,7 +155,7 @@ class TestDiscoverModels:
             return fake_run(args, *a, **kw)
 
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", fake_urlopen)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_with_openai_provider)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_with_openai_provider)
 
         models, _ = model_availability.discover_models()
 
@@ -172,7 +200,7 @@ class TestDiscoverModels:
                 )
             return fake_run(args, *a, **kw)
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fail_once)
+        monkeypatch.setattr(model_availability, "run_opencode", fail_once)
         monkeypatch.setattr(model_availability.time, "sleep", lambda _: None)
         assert model_availability.discover_models()[0] == ["opencode/a-free"]
         assert calls == 3
@@ -187,7 +215,7 @@ class TestDiscoverModels:
                 17, args, output="", stderr="Location plugins did not finish activating"
             )
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fail)
+        monkeypatch.setattr(model_availability, "run_opencode", fail)
         with pytest.raises(subprocess.CalledProcessError) as error:
             model_availability.discover_models()
 
@@ -204,7 +232,7 @@ class TestDiscoverModels:
             kw["stdout"].write(json.dumps(CONFIG))
             return types.SimpleNamespace(stdout="")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_config)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_config)
         assert model_availability.load_provider_config() == {
             "opencode-go-openai": {"baseURL": "https://opencode.ai/zen/go/v1", "apiKey": None},
             "opencode-go-anthropic": {
@@ -239,7 +267,7 @@ class TestDiscoverModels:
             return fake_run(args, *a, **kw)
 
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", fake_urlopen)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_env_check)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_env_check)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {
@@ -258,7 +286,7 @@ class TestDiscoverModels:
             raise RuntimeError("403 Forbidden")
 
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", fail)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {
@@ -295,7 +323,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_missing)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_missing)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {"opencode-go-openai": ["glm-5.2"]}
@@ -306,7 +334,7 @@ class TestDiscoverModels:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
             raise RuntimeError("opencode failed")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fail_config)
+        monkeypatch.setattr(model_availability, "run_opencode", fail_config)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {}
@@ -331,7 +359,7 @@ class TestDiscoverModels:
             return FakeResponse()
 
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", fake_urlopen)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         free_models, provider_models = model_availability.discover_models()
         assert provider_models["openrouter"] == ["cohere/north-mini-code:free"]
         assert provider_models["opencode-go-openai"] == ["deepseek/deepseek-chat-v3.1"]
@@ -352,7 +380,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         free_models, provider_models = model_availability.discover_models()
         assert "openrouter" not in provider_models
         assert "opencode-go-openai" in provider_models
@@ -396,7 +424,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_invalid)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_invalid)
         free_models, provider_models = model_availability.discover_models()
         assert "openrouter" not in provider_models
         assert "opencode-go-openai" in provider_models
@@ -421,7 +449,7 @@ class TestDiscoverModels:
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_non_string)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_non_string)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {}
@@ -472,7 +500,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_filter)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_filter)
         free_models, provider_models = model_availability.discover_models()
         assert "cortecs2/glm-5.1" not in free_models
         assert "vshn-us-ai/subscription.glm-5.2" not in free_models
@@ -514,7 +542,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_resolved)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_resolved)
         free_models, provider_models = model_availability.discover_models()
         assert "opencode-go-openai/glm-5.2" in free_models
         assert "cortecs2/glm-5.1" not in free_models
@@ -539,7 +567,7 @@ class TestProviderProbeable:
             kwargs["stdout"].write(json.dumps(provider_config))
             return types.SimpleNamespace(stdout="")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.load_provider_config() == {}
 
     def test_resolved_key(self):
@@ -1150,7 +1178,7 @@ class TestLoadProviderBaseUrls:
             kwargs["stdout"].write(json.dumps(config))
             return types.SimpleNamespace(stdout="")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.load_provider_base_urls() == {
             "opencode-go-openai": "https://opencode.ai/zen/go/v1",
             "opencode-go-anthropic": "https://opencode.ai/zen/go/v1/messages",
@@ -1160,7 +1188,7 @@ class TestLoadProviderBaseUrls:
         def fail(*args, **kwargs):
             raise RuntimeError("opencode failed")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fail)
+        monkeypatch.setattr(model_availability, "run_opencode", fail)
         assert model_availability.load_provider_base_urls() == {}
 
 
@@ -1178,7 +1206,7 @@ class TestProbeModelLogging:
             captured["env"] = kwargs["env"]
             return FakeResult()
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.probe_model("opencode/a-free", str(tmp_path))
         assert "--standalone" not in captured["args"]
         assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
@@ -1215,7 +1243,7 @@ class TestProbeModelLogging:
             captured["env"] = kwargs["env"]
             return FakeResult()
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.probe_model("openai/gpt-6-luna", str(tmp_path))
         assert captured["args"] == [
             "opencode",
@@ -1236,7 +1264,7 @@ class TestProbeModelLogging:
             stderr = "debug: loaded model\n"
 
         monkeypatch.setattr(
-            model_availability.subprocess, "run", lambda *args, **kwargs: FakeResult()
+            model_availability, "run_opencode", lambda *args, **kwargs: FakeResult()
         )
         assert (
             model_availability.probe_model("opencode-go-openai/glm-5.2", str(tmp_path))
@@ -1252,7 +1280,7 @@ class TestProbeModelLogging:
             stderr = ""
 
         monkeypatch.setattr(
-            model_availability.subprocess, "run", lambda *args, **kwargs: FakeResult()
+            model_availability, "run_opencode", lambda *args, **kwargs: FakeResult()
         )
         assert model_availability.probe_model("opencode/a-free", str(tmp_path)) is False
         log = tmp_path / "model-probes" / "probe-opencode-a-free.log"
@@ -1262,7 +1290,7 @@ class TestProbeModelLogging:
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired(cmd=args[0], timeout=30)
 
-        monkeypatch.setattr(model_availability.subprocess, "run", timeout)
+        monkeypatch.setattr(model_availability, "run_opencode", timeout)
         assert model_availability.probe_model("opencode/a-free", str(tmp_path)) is False
         log = tmp_path / "model-probes" / "probe-opencode-a-free.log"
         assert log.read_text() == "TIMEOUT after 30s\n"
@@ -1286,7 +1314,7 @@ class TestDiscoverModelsLogging:
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_logging)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_logging)
         monkeypatch.setattr(
             model_availability.urllib.request,
             "urlopen",
@@ -1553,7 +1581,7 @@ class TestDiscoveryTimeout:
         def unexpected_urlopen(*args, **kwargs):
             raise AssertionError("urlopen must not run after a discovery timeout")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", unexpected_urlopen)
 
         assert model_availability.discover_models() == ([], {})
@@ -1573,7 +1601,7 @@ class TestDiscoveryTimeout:
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         monkeypatch.setattr(model_availability, "load_provider_config", lambda: {})
 
         assert model_availability.discover_models() == ([], {})
@@ -1582,7 +1610,7 @@ class TestDiscoveryTimeout:
 
     def test_success_after_prior_timeout_resets_flag(self, monkeypatch):
         model_availability.DISCOVERY_TIMED_OUT = True
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         monkeypatch.setattr(model_availability, "fetch_model_ids", lambda *a, **kw: [])
 
         models, _ = model_availability.discover_models()
@@ -1594,7 +1622,7 @@ class TestDiscoveryTimeout:
         def fake_run(args, *a, **kw):
             raise subprocess.CalledProcessError(1, args)
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
 
         with pytest.raises(subprocess.CalledProcessError):
             model_availability.discover_models()

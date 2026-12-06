@@ -684,13 +684,13 @@ jobs:
           fi
           gh issue edit "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --body "$new_cache" || true
 
-      - name: Dump debug output
+      - name: Dump coordinator and subagent transcripts
         if: always()
         shell: bash
         env:
           COORDINATOR_SESSION_TITLE: coordinator-run
         run: |
-          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
+          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || printf 'warning: transcript exporter failed with status %s\n' "$?" >&2
 
       - name: Stop runner diagnostics
         if: always()
@@ -752,14 +752,6 @@ jobs:
           name: runner-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/runner-diagnostics.jsonl
           if-no-files-found: ignore
-
-      - name: Dump debug output
-        if: always()
-        shell: bash
-        env:
-          COORDINATOR_SESSION_TITLE: model-discovery
-        run: |
-          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
 
       - name: Reconcile durable work
         if: always() && steps.target-issue.outputs.issue_number != ''

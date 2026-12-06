@@ -43,11 +43,7 @@ agent-running` for each stale label removal, and print a concise line for every 
 Never remove `agent-running` when a matching queued or in-progress run still exists or when the
 run state cannot be determined safely. Deduplicate before every
 dispatch against the issue's `agent-running` label and an existing in-progress
-run for the issue. For each issue, look up its open pull request in the
-repository where the work belongs: the repo named in the issue body or
-implementation prompt, defaulting to this repository when none is named. Run
-`gh pr list -R <repo> --state open --limit 100 --json number,url,headRefName,title,body`
-
+run for the issue. 
 Immediately before dispatching each selected eligible issue, re-read the project
 item and fail closed unless its canonical content repository, content ID, and
 absolute URL all match the selected issue. Then read the complete ordered project

@@ -2,16 +2,42 @@
 
 import argparse
 import json
+import re
 from collections.abc import Mapping
 
 
-def has_durable_evidence(evidence: Mapping[str, object]) -> bool:
-    return bool(
-        evidence.get("progress")
-        or evidence.get("pr_urls")
-        or evidence.get("remote_branches")
-        or evidence.get("pr_head_branches")
+def _records(evidence: Mapping[str, object], key: str) -> list[Mapping[str, object]]:
+    return [record for record in evidence.get(key, []) or [] if isinstance(record, Mapping)]
+
+
+def _attributable(record: Mapping[str, object], evidence: Mapping[str, object]) -> bool:
+    return (
+        record.get("repository") == evidence.get("repository")
+        and str(record.get("issue_number")) == str(evidence.get("issue_number"))
+        and (
+            record.get("attribution") == "issue"
+            or (record.get("attribution") == "run" and str(record.get("run_id")) == str(evidence.get("run_id")))
+        )
     )
+
+
+def _branches(evidence: Mapping[str, object]) -> list[str]:
+    branches = [evidence.get("fallback_branch")]
+    branches.extend(record.get("branch") for record in _records(evidence, "work_records") if _attributable(record, evidence))
+    branches.extend(record.get("branch") for record in _records(evidence, "pr_records") if _attributable(record, evidence))
+    return [branch for branch in branches if isinstance(branch, str) and branch]
+
+
+def has_durable_evidence(evidence: Mapping[str, object]) -> bool:
+    updated = str(evidence.get("progress_updated_at") or "")
+    started = str(evidence.get("coordinator_started_at") or "")
+    progress = bool(
+        updated > started
+        and updated
+        and started
+        and re.search(r"agent-run/|/pull/|/actions/runs/", str(evidence.get("progress_body") or ""))
+    )
+    return bool(progress or _branches(evidence)[1:])
 
 
 def classify(exit_status: int, durable: bool) -> str:
@@ -27,13 +53,12 @@ def classify(exit_status: int, durable: bool) -> str:
 
 
 def reconcile(exit_status: int, evidence: Mapping[str, object], fallback_branch: str) -> dict[str, object]:
-    durable = has_durable_evidence(evidence)
+    scoped = dict(evidence)
+    scoped["fallback_branch"] = fallback_branch
+    durable = has_durable_evidence(scoped)
     status = classify(exit_status, durable)
-    head_branches = evidence.get("pr_head_branches") or []
-    remote_branches = evidence.get("remote_branches") or []
-    candidates = [branch for branch in remote_branches if branch not in {"main", "master", "stability-v2"}]
-    candidates.sort(key=lambda branch: (not branch.startswith("agent-run/"), branch))
-    branch = next(iter(head_branches), None) or next(iter(candidates), None) or fallback_branch
+    candidates = _branches(scoped)[1:]
+    branch = next(iter(candidates), None) or fallback_branch
     return {
         "status": status,
         "branch": branch,

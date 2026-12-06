@@ -17,18 +17,30 @@ def test_status_classification_prefers_exit_code_over_durable_evidence():
     assert reconcile_runner.classify(2, True) == "genuine-failure"
 
 
-def test_durable_evidence_is_any_canonical_deliverable():
-    assert reconcile_runner.has_durable_evidence({"progress": True})
-    assert reconcile_runner.has_durable_evidence({"pr_urls": ["https://example.test/pr/1"]})
-    assert reconcile_runner.has_durable_evidence({"remote_branches": ["feature"]})
-    assert reconcile_runner.has_durable_evidence({"pr_head_branches": ["feature"]})
+def test_initial_progress_comment_is_not_durable_evidence():
+    assert not reconcile_runner.has_durable_evidence({"progress": True})
+    assert not reconcile_runner.has_durable_evidence({
+        "coordinator_started_at": "2026-01-01T00:00:00Z",
+        "progress_updated_at": "2026-01-01T00:00:00Z",
+        "progress_body": "<!-- agent-progress -->",
+    })
+    assert reconcile_runner.has_durable_evidence({
+        "coordinator_started_at": "2026-01-01T00:00:00Z",
+        "progress_updated_at": "2026-01-01T00:01:00Z",
+        "progress_body": "Open PR: https://github.com/owner/repo/pull/1",
+    })
     assert not reconcile_runner.has_durable_evidence({})
 
 
 def test_reconcile_reuses_existing_branch_and_does_not_retry():
     result = reconcile_runner.reconcile(
         1,
-        {"progress": True, "pr_head_branches": ["feature"], "remote_branches": ["fallback"]},
+        {
+            "issue_number": 299,
+            "run_id": 123,
+            "repository": "owner/repo",
+            "pr_records": [{"branch": "feature", "issue_number": 299, "run_id": 123, "repository": "owner/repo", "attribution": "issue"}],
+        },
         "agent-run/299-123",
     )
     assert result == {
@@ -37,6 +49,25 @@ def test_reconcile_reuses_existing_branch_and_does_not_retry():
         "retry": False,
         "preserve": True,
     }
+
+
+def test_unrelated_branches_and_prs_are_ignored():
+    result = reconcile_runner.reconcile(
+        1,
+        {
+            "issue_number": 299,
+            "run_id": 123,
+            "repository": "owner/repo",
+            "work_records": [
+                {"branch": "other-issue", "issue_number": 7, "run_id": 123, "repository": "owner/repo", "attribution": "issue"},
+                {"branch": "other-repo", "issue_number": 299, "run_id": 123, "repository": "other/repo", "attribution": "issue"},
+            ],
+            "pr_records": [{"branch": "other-run", "issue_number": 299, "run_id": 999, "repository": "owner/repo", "attribution": "run"}],
+        },
+        "agent-run/299-123",
+    )
+    assert result["branch"] == "agent-run/299-123"
+    assert result["status"] == "genuine-failure"
 
 
 def test_reconcile_uses_fallback_only_without_durable_work():

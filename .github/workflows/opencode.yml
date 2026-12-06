@@ -552,6 +552,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
+          printf 'coordinator_started_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
           coordinator_session_title='coordinator-run'
           PROMPT=$(printf 'model: %s \n%s\n\n%s' "$MODEL" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
@@ -774,57 +775,58 @@ jobs:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
+          COORDINATOR_STARTED_AT: ${{ steps.coordinator.outputs.coordinator_started_at }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
           fallback_branch="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
-          progress=false
-          pr_urls=()
-          pr_head_branches=()
-          remote_branches=()
+          progress_updated_at=''
+          progress_body=''
+          records_file="$RUNNER_TEMP/reconciliation-records"
+          : > "$records_file"
 
-          if [[ -n "${COMMENT_ID:-}" ]]; then
-            progress_body=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.body' 2>/dev/null || true)
-            if grep -q '<!-- agent-progress -->' <<<"$progress_body"; then
-              progress=true
-              while IFS= read -r url; do
-                [[ -n "$url" ]] && pr_urls+=("$url")
-              done < <(grep -oE 'https://github\.com/[^[:space:])]+/(pull|pulls)/[0-9]+' <<<"$progress_body" || true)
-            fi
-          fi
+           if [[ -n "${COMMENT_ID:-}" ]]; then
+            progress_json=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" 2>/dev/null || echo '{}')
+            progress_body=$(jq -r '.body // ""' <<<"$progress_json")
+            progress_updated_at=$(jq -r '.updated_at // ""' <<<"$progress_json")
+           fi
 
-          while IFS= read -r gitdir; do
+           while IFS= read -r gitdir; do
             repo_dir="$(dirname "$gitdir")"
             remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
             [[ -n "$remote_url" ]] || continue
-            repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
-            while IFS= read -r branch; do
-              [[ -n "$branch" ]] && remote_branches+=("$branch")
-            done < <(git -C "$repo_dir" ls-remote --heads origin 2>/dev/null | sed 's#.*refs/heads/##' || true)
-            while IFS=$'\t' read -r url head; do
-              [[ -n "$url" ]] && pr_urls+=("$url")
-              [[ -n "$head" ]] && pr_head_branches+=("$head")
-            done < <(gh pr list -R "$repo_slug" --state open --json url,headRefName --jq '.[] | [.url, .headRefName] | @tsv' 2>/dev/null || true)
-          done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name .git -type d 2>/dev/null)
+             repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+            issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
+            run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            gh pr list -R "$repo_slug" --state open --json url,headRefName,body 2>/dev/null |
+              jq -r --arg issue "$issue_url" --arg run "$run_url" \
+                '.[] | select((.body // "") | contains($issue) or contains($run)) | {url:.url,branch:.headRefName,attribution:(if (.body // "") | contains($issue) then "issue" else "run" end)}' |
+              while IFS= read -r record; do
+                branch=$(jq -r .branch <<<"$record")
+                [[ -n "$branch" ]] || continue
+                jq -cn --argjson record "$record" --arg repository "$repo_slug" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
+                  '$record + {kind:"pr",repository:$repository,issue_number:$issue,run_id:$run}' >> "$records_file"
+              done || true
+           done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name .git -type d 2>/dev/null)
 
-          for url in "${pr_urls[@]}"; do
-            head=$(gh pr view "$url" --json headRefName --jq '.headRefName' 2>/dev/null || true)
-            [[ -n "$head" ]] && pr_head_branches+=("$head")
-          done
-          evidence=$(python3 - "$progress" "${pr_urls[*]:-}" "${remote_branches[*]:-}" "${pr_head_branches[*]:-}" <<'PY'
-          import json
-          import sys
+           evidence=$(python3 - "$ISSUE_REPOSITORY" "$ISSUE_NUMBER" "$GITHUB_RUN_ID" "$fallback_branch" "$COORDINATOR_STARTED_AT" "$progress_updated_at" "$progress_body" "$records_file" <<'PY'
+           import json
+           import sys
 
-          def values(value):
-              return [item for item in value.split() if item]
-
-          print(json.dumps({
-              "progress": sys.argv[1] == "true",
-              "pr_urls": values(sys.argv[2]),
-              "remote_branches": values(sys.argv[3]),
-              "pr_head_branches": values(sys.argv[4]),
-          }))
+           repository, issue, run, fallback, started, updated, body, records_file = sys.argv[1:]
+           records = [json.loads(line) for line in open(records_file) if line.strip()]
+           print(json.dumps({
+               "repository": repository,
+               "issue_number": issue,
+               "run_id": run,
+               "fallback_branch": fallback,
+               "coordinator_started_at": started,
+               "progress_updated_at": updated,
+               "progress_body": body,
+               "work_records": [record for record in records if record["kind"] == "work"],
+               "pr_records": [record for record in records if record["kind"] == "pr"],
+           }))
           PY
           )
           result=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \

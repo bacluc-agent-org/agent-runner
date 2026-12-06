@@ -136,6 +136,23 @@ def test_cli_emits_json():
     assert json.loads(completed.stdout)["status"] == "external-shutdown"
 
 
+def test_cli_treats_empty_or_malformed_evidence_as_no_durable_work():
+    script = Path(reconcile_runner.__file__)
+    for evidence in ("", "not-json"):
+        completed = subprocess.run(
+            [sys.executable, str(script), "--status", "1", "--evidence", evidence, "--fallback-branch", "agent-run/1-2"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert json.loads(completed.stdout) == {
+            "status": "genuine-failure",
+            "branch": "agent-run/1-2",
+            "retry": True,
+            "preserve": False,
+        }
+
+
 def test_workflow_reconciles_before_fallback_push_and_reports_classification():
     workflow = WORKFLOW.read_text()
     reconciliation = workflow.index("- name: Reconcile durable work")
@@ -165,3 +182,12 @@ def test_reconciliation_uses_target_repository_and_only_target_checkout():
     assert 'repo_dir="$GITHUB_WORKSPACE"' in reconciliation
     assert 'repo_slug" == "$GITHUB_REPOSITORY"' in reconciliation
     assert 'find "$GITHUB_WORKSPACE"' not in reconciliation
+
+
+def test_reconciliation_embedded_python_is_not_indented_in_heredoc():
+    workflow = WORKFLOW.read_text()
+    python_start = workflow.index("<<'PY'", workflow.index("evidence=$(python3")) + len("<<'PY'\n")
+    python_end = workflow.index("\n          PY", python_start)
+    embedded = workflow[python_start:python_end].splitlines()
+    assert embedded[0] == "          import json"
+    assert embedded[1] == "          import sys"

@@ -80,7 +80,12 @@ def main() -> None:
     parser.add_argument("--evidence", default="{}")
     parser.add_argument("--fallback-branch", required=True)
     args = parser.parse_args()
-    evidence = json.loads(args.evidence)
+    try:
+        evidence = json.loads(args.evidence or "{}")
+    except (TypeError, json.JSONDecodeError):
+        evidence = {}
+    if not isinstance(evidence, Mapping):
+        evidence = {}
     print(json.dumps(reconcile(args.status, evidence, args.fallback_branch), sort_keys=True))
 
 

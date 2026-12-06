@@ -818,22 +818,22 @@ jobs:
               done || true
 
            evidence=$(python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "$GITHUB_RUN_ID" "$fallback_branch" "$COORDINATOR_STARTED_AT" "$progress_updated_at" "$progress_body" "$records_file" <<'PY'
-           import json
-           import sys
+          import json
+          import sys
 
-           repository, issue, run, fallback, started, updated, body, records_file = sys.argv[1:]
-           records = [json.loads(line) for line in open(records_file) if line.strip()]
-           print(json.dumps({
-               "repository": repository,
-               "issue_number": issue,
-               "run_id": run,
-               "fallback_branch": fallback,
-               "coordinator_started_at": started,
-               "progress_updated_at": updated,
-               "progress_body": body,
-               "work_records": [record for record in records if record["kind"] == "work"],
-               "pr_records": [record for record in records if record["kind"] == "pr"],
-           }))
+          repository, issue, run, fallback, started, updated, body, records_file = sys.argv[1:]
+          records = [json.loads(line) for line in open(records_file) if line.strip()]
+          print(json.dumps({
+              "repository": repository,
+              "issue_number": issue,
+              "run_id": run,
+              "fallback_branch": fallback,
+              "coordinator_started_at": started,
+              "progress_updated_at": updated,
+              "progress_body": body,
+              "work_records": [record for record in records if record["kind"] == "work"],
+              "pr_records": [record for record in records if record["kind"] == "pr"],
+          }))
           PY
           )
           result=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \

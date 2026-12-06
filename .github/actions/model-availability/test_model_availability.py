@@ -50,7 +50,7 @@ def _sandbox_env(monkeypatch):
 
 
 def fake_run(args, *a, **kw):
-    if args == ["opencode", "models"]:
+    if args == ["opencode", "models", "--standalone"]:
         return types.SimpleNamespace(stdout="opencode/a-free\n")
     if args == ["opencode", "debug", "config"]:
         kw["stdout"].write(json.dumps(CONFIG))
@@ -225,7 +225,7 @@ class TestDiscoverModels:
             model_availability.discover_models()
 
         assert error.value.returncode == 17
-        assert captured["args"] == ["opencode", "models"]
+        assert captured["args"] == ["opencode", "models", "--standalone"]
         assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
         assert "OPENCODE_DISABLE_DEFAULT_PLUGINS" not in captured["env"]
 
@@ -318,7 +318,7 @@ class TestDiscoverModels:
                 return b'{"data": [{"id": "glm-5.2"}]}'
 
         def fake_run_missing(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
             if args == ["opencode", "debug", "config"]:
                 kw["stdout"].write(json.dumps(config))
@@ -335,7 +335,7 @@ class TestDiscoverModels:
 
     def test_config_read_failure(self, monkeypatch):
         def fail_config(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
             raise RuntimeError("opencode failed")
 
@@ -419,7 +419,7 @@ class TestDiscoverModels:
         }
 
         def fake_run_invalid(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
             if args == ["opencode", "debug", "config"]:
                 kw["stdout"].write(json.dumps(config))
@@ -447,7 +447,7 @@ class TestDiscoverModels:
         }
 
         def fake_run_non_string(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
             if args == ["opencode", "debug", "config"]:
                 kw["stdout"].write(json.dumps(config))
@@ -495,7 +495,7 @@ class TestDiscoverModels:
         )
 
         def fake_run_filter(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=models_output)
             if args == ["opencode", "debug", "config"]:
                 kw["stdout"].write(json.dumps(config))
@@ -537,7 +537,7 @@ class TestDiscoverModels:
         models_output = "opencode/a-free\nopencode-go-openai/glm-5.2\ncortecs2/glm-5.1\n"
 
         def fake_run_resolved(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=models_output)
             if args == ["opencode", "debug", "config"]:
                 kw["stdout"].write(json.dumps(config))
@@ -1213,7 +1213,7 @@ class TestProbeModelLogging:
 
         monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.probe_model("opencode/a-free", str(tmp_path))
-        assert "--standalone" not in captured["args"]
+        assert "--standalone" in captured["args"]
         assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
 
     def test_failed_openai_probe_logs_diagnostics_without_secrets(self, tmp_path, monkeypatch, capsys):
@@ -1253,6 +1253,7 @@ class TestProbeModelLogging:
         assert captured["args"] == [
             "opencode",
             "run",
+            "--standalone",
             "--model",
             "openai/gpt-6-luna",
             model_availability.PROBE_PROMPT,
@@ -1312,7 +1313,7 @@ class TestDiscoverModelsLogging:
                 return b'{"data": []}'
 
         def fake_run_logging(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=FakeResult.stdout, stderr=FakeResult.stderr)
             if args == ["opencode", "debug", "config"]:
                 kw["stdout"].write(json.dumps(CONFIG))
@@ -1507,7 +1508,7 @@ class TestModelAvailabilityAction:
             "discover_models",
             lambda: (_ for _ in ()).throw(
                 subprocess.CalledProcessError(
-                    1, ["opencode", "models"], stderr="Location plugins did not finish activating"
+                    1, ["opencode", "models", "--standalone"], stderr="Location plugins did not finish activating"
                 )
             ),
         )
@@ -1591,7 +1592,7 @@ class TestDiscoveryTimeout:
 
         assert model_availability.discover_models() == ([], {})
         assert model_availability.DISCOVERY_TIMED_OUT is True
-        assert calls == [["opencode", "models"]]
+        assert calls == [["opencode", "models", "--standalone"]]
         assert (
             "warning: opencode models timed out after 120s; model discovery unavailable"
             in capsys.readouterr().err.splitlines()
@@ -1599,7 +1600,7 @@ class TestDiscoveryTimeout:
 
     def test_empty_output_success_returns_empty_without_timeout_flag(self, monkeypatch, capsys):
         def fake_run(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="", stderr="")
             if args == ["opencode", "debug", "config"]:
                 kw["stdout"].write(json.dumps(CONFIG))

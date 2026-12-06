@@ -141,7 +141,7 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
         assert '[[ -z "${AISIX_PROXY_URL:-}" || -z "${AISIX_CALLER_KEY:-}" ]]' in content
         assert empty_message in content
         assert 'configure_openai_model "$selection_model"' in content
-        assert 'if [[ "$selection_model" == openai/* ]]; then' in content
+        assert 'standalone_args=(--standalone)' in content
         assert 'opencode run "${standalone_args[@]}" --agent' in content
 
     opencode = (root / ".github/workflows/opencode.yml").read_text()
@@ -152,10 +152,10 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
     assert "--agent model-discovery" in opencode
     assert 'configure_openai_model "$fallback_model"' in opencode
     assert 'configure_openai_model "$model"' in opencode
-    assert 'if [[ "$fallback_model" == openai/* ]]; then' in opencode
     assert 'opencode run "${discovery_standalone_args[@]}" --agent model-discovery' in opencode
-    assert 'if [[ "$MODEL" == openai/* ]]; then' in opencode
+    assert 'discovery_standalone_args=(--standalone)' in opencode
     assert 'opencode run "${coordinator_standalone_args[@]}" --agent coordinator' in opencode
+    assert 'coordinator_standalone_args=(--standalone)' in opencode
     assert "export OPENCODE_DB=" not in opencode
     assert 'unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT' in opencode
     assert 'baseURL:$baseURL,apiKey:$apiKey' in opencode

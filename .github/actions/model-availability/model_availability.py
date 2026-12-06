@@ -418,7 +418,7 @@ def discover_models() -> tuple[list[str], dict[str, list[str]]]:
     for attempt in range(5):
         try:
             result = run_opencode(
-                ["opencode", "models"],
+                ["opencode", "models", "--standalone"],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -570,7 +570,7 @@ def probe_model(
     log_path = os.path.join(work_dir, "model-probes", "probe-" + candidate.replace("/", "-") + ".log")
     # noinspection broad-exception
     try:
-        command = ["opencode", "run"]
+        command = ["opencode", "run", "--standalone"]
         command.extend(["--model", candidate, PROBE_PROMPT])
         result = run_opencode(
             command,

@@ -397,7 +397,10 @@ jobs:
           }
 
           if grep -Eq "$deny_re" <<<"$model"; then
-            if [[ -n "$fallback_model" ]]; then
+            if [[ -n "$requested" ]]; then
+              printf 'Model availability: explicit model request %q is deny-listed; refusing to dispatch.\n' "$model" >&2
+              exit 1
+            elif [[ -n "$fallback_model" ]]; then
               printf 'Model availability: requested %q is deny-listed; falling back to %q\n' "$model" "$fallback_model"
               model="$fallback_model"
               model_source='fallback: deny-listed requested model'
@@ -444,6 +447,10 @@ jobs:
             printf 'Model availability: requested %q is unavailable (%s)\n' "$requested_model" "$resolution"
             if [[ "$resolution" == ambiguous ]]; then
               printf 'Model resolution: ambiguous matches for %q: %s\n' "$requested_model" "$resolved" >&2
+            fi
+            if [[ -n "$requested" ]]; then
+              printf 'Explicit model request %q is unavailable; refusing to switch models.\n' "$requested_model" >&2
+              exit 1
             fi
             printf 'Model fallback: using %q\n' "$fallback_model"
             IFS=$'\t' read -r fallback_resolution fallback_resolved < <(resolve_model "$fallback_model")
@@ -510,6 +517,26 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --mode ensure \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: Validate selected model
+        if: steps.select-model.outcome == 'success'
+        shell: bash
+        env:
+          MODEL: ${{ steps.select-model.outputs.model }}
+        run: |
+          set -Eeuo pipefail
+          python3 - "$MODEL" <<'PY'
+          import importlib.util
+          import os
+          import sys
+
+          path = os.path.join(os.environ["GITHUB_WORKSPACE"], ".github/actions/model-availability/model_availability.py")
+          spec = importlib.util.spec_from_file_location("model_availability", path)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
+              raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
+          PY
 
       - name: Run coordinator
         id: coordinator
@@ -627,12 +654,14 @@ jobs:
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
+            fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
             printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"
               echo "fatal-provider=${fatal_model%/*}"
+              echo "fatal-provider-wide=${fatal_provider_wide}"
               echo "failure_mode=error"
             } >> "$GITHUB_OUTPUT"
           fi
@@ -644,13 +673,14 @@ jobs:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           FATAL_PROVIDER: ${{ steps.fatal-guard.outputs.fatal-provider }}
+          FATAL_PROVIDER_WIDE: ${{ steps.fatal-guard.outputs.fatal-provider-wide }}
           CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
           checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          if [[ "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ]]; then
+          if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]; then
             new_cache=$(echo "$cache_json" | jq --arg provider "$FATAL_PROVIDER" --arg checked "$checked" \
               'with_entries(if (.key | split("/")[0]) == $provider then .value = {"ok": false, "checked": $checked} else . end)')
           else

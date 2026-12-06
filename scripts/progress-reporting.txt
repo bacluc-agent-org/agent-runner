@@ -5,6 +5,6 @@ Add run history ONLY as rows of the Action runs table, keyed by the run URL; nev
 Put durable context for later runs inside the collapsible <details> block; keep it short.
 Post a separate comment ONLY as a short reply to a human comment: quote the human comment and add one acknowledgement line. Never the run report.
 Pass these rules verbatim into every subagent prompt.
-Pull request body: a description of the change that opens with the absolute link to the issue, then Management summary, then Verification evidence, then the same five-column Action runs table.
+Pull request body: a description of the change that opens with the absolute link to the issue, then Management summary, then Verification evidence, then the same five-column Action runs table. For issues whose body contains "Never close this issue" (standing issues), link them with the plain absolute URL and never use GitHub closing keywords (Fixes/Closes/Resolves), because merging such a PR auto-closes the standing issue; if a standing issue is found closed during work, reopen it.
 
 Generated Markdown report, evidence, and analysis files must not be created in the repository. For target-issue runs, put reports and evidence in the single issue progress comment; for no-target runs, put results in run output. Genuine tracked documentation changes remain allowed when they are actually requested.

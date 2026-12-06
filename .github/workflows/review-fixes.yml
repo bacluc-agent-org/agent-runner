@@ -125,7 +125,9 @@ jobs:
                 "" \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
-                "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
+                "the changes work." \
+                "When review feedback concerns a stuck or hanging process, prefer simple local debugging (opencode-auto-resume, a nested opencode run session with the affected models, in-repo plugins like .opencode/plugin/fatal-error-guard.ts) over complex CI-dependent detection, and do not wait for a CI job to debug." \
+                "Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
             pr_info=$(jq --arg prompt "$prompt" '. + {prompt: $prompt}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \

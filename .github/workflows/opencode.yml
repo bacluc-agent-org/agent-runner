@@ -792,15 +792,17 @@ jobs:
             progress_updated_at=$(jq -r '.updated_at // ""' <<<"$progress_json")
            fi
 
-           while IFS= read -r gitdir; do
-            repo_dir="$(dirname "$gitdir")"
-            remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
-            [[ -n "$remote_url" ]] || continue
-            repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
-            [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || continue
-            issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
-            run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            current_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+           repo_dir="$GITHUB_WORKSPACE"
+           [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
+           remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
+           repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+           [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || {
+             printf 'Refusing to reconcile unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
+             exit 1
+           }
+             issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
+             run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+             current_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
             if [[ -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" && "$current_branch" != "stability-v2" ]]; then
               jq -cn --arg branch "$current_branch" --arg repository "$GITHUB_REPOSITORY" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
                 '{kind:"work",branch:$branch,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
@@ -814,9 +816,8 @@ jobs:
                 jq -cn --argjson record "$record" --arg repository "$repo_slug" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
                   '$record + {kind:"pr",repository:$repository,issue_number:$issue,run_id:$run}' >> "$records_file"
               done || true
-           done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name .git -type d 2>/dev/null)
 
-           evidence=$(python3 - "$ISSUE_REPOSITORY" "$ISSUE_NUMBER" "$GITHUB_RUN_ID" "$fallback_branch" "$COORDINATOR_STARTED_AT" "$progress_updated_at" "$progress_body" "$records_file" <<'PY'
+           evidence=$(python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "$GITHUB_RUN_ID" "$fallback_branch" "$COORDINATOR_STARTED_AT" "$progress_updated_at" "$progress_body" "$records_file" <<'PY'
            import json
            import sys
 

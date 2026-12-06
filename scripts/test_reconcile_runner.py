@@ -155,3 +155,13 @@ def test_fallback_push_is_limited_to_validated_target_repository():
     assert 'git -C "$repo_dir" remote get-url origin' in push
     assert 'find "$GITHUB_WORKSPACE"' not in push
     assert 'git push -u origin' in push
+
+
+def test_reconciliation_uses_target_repository_and_only_target_checkout():
+    workflow = WORKFLOW.read_text()
+    reconciliation = workflow[:workflow.index("- name: Ensure work is pushed")]
+    assert 'issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"' in reconciliation
+    assert 'python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER"' in reconciliation
+    assert 'repo_dir="$GITHUB_WORKSPACE"' in reconciliation
+    assert 'repo_slug" == "$GITHUB_REPOSITORY"' in reconciliation
+    assert 'find "$GITHUB_WORKSPACE"' not in reconciliation

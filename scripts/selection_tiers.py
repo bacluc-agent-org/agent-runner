@@ -44,6 +44,13 @@ def is_standing(title: str, labels: list[str] | None = None) -> bool:
     )
 
 
+def is_claimed(labels: list[str] | None = None) -> bool:
+    return any(
+        label.casefold() == "agent-running" or label.casefold().startswith("agent-running:")
+        for label in labels or []
+    )
+
+
 def _newer(left: str | None, right: str | None) -> bool:
     if not left or not right:
         return False
@@ -68,10 +75,8 @@ def tier(candidate: Candidate) -> int:
     return value
 
 
-def select_tier(candidates: list[Candidate]) -> int:
-    if not candidates:
-        raise ValueError("no candidates")
-    return min(tier(candidate) for candidate in candidates)
+def select_tier(candidates: list[Candidate]) -> int | None:
+    return min((tier(candidate) for candidate in candidates), default=None)
 
 
 def render_prompt(candidates: list[Candidate], tier_value: int, tail_text: str) -> str:
@@ -105,9 +110,11 @@ def main() -> None:
     newest_three = [number for number, _ in runs[:3]]
     candidates = []
     for issue in issues:
+        labels = [label["name"] for label in issue.get("labels", [])]
+        if is_claimed(labels):
+            continue
         number = int(issue["number"])
         issue_runs = [run for candidate, run in runs if candidate == number]
-        labels = [label["name"] for label in issue.get("labels", [])]
         attempts = max(len(issue_runs), int(any(label.casefold() == "agent-attempted" for label in labels)))
         candidate = Candidate(
             number=number,
@@ -125,6 +132,9 @@ def main() -> None:
         )
         candidates.append(candidate)
     chosen_tier = select_tier(candidates)
+    if chosen_tier is None:
+        print("NO_CANDIDATES")
+        return
     for candidate in candidates:
         print(f"attempts for {candidate.number}: {candidate.attempts}", file=sys.stderr)
     counts = [sum(tier(candidate) == value for candidate in candidates) for value in range(4)]

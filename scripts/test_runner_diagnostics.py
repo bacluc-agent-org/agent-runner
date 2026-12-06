@@ -134,6 +134,17 @@ class RunnerDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["memory_bytes"], {})
         self.assertEqual(result["load"], [])
 
+    def test_fifo_output_warns_and_returns_without_crashing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "diagnostics.fifo"
+            os.mkfifo(output)
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", ["runner_diagnostics.py", "--output", str(output)]), patch(
+                "sys.stderr", stderr
+            ):
+                main()
+        self.assertIn("not a regular file", stderr.getvalue())
+
     @staticmethod
     def _sample(seconds):
         return {"timestamp": f"2026-01-01T00:00:{seconds}Z"}
@@ -221,14 +232,43 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         for evidence in ("runner-diagnostics.jsonl", "coordinator.out", "opencode-fatal.json", "loop-metrics.json", "termination-metadata.json", "transcripts"):
             self.assertIn(evidence, artifact)
 
+    def test_run_evidence_is_scrubbed_before_upload(self):
+        workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
+        stage = workflow.read_text().split("- name: Stage surviving run evidence", 1)[1].split("- name: Upload run evidence", 1)[0]
+        self.assertIn("scrub_run_evidence.py", stage)
+
     def test_recovery_push_never_resets_or_suppresses_failed_commits(self):
         workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
-        push = workflow.read_text().split("- name: Ensure work is pushed", 1)[1].split("- name: Emit loop-termination metrics", 1)[0]
+        contents = workflow.read_text()
+        push = contents.split("- name: Ensure work is pushed", 1)[1].split("- name: Emit loop-termination metrics", 1)[0]
+        reconcile = contents.split("- name: Reconcile durable work", 1)[1].split("- name: Ensure work is pushed", 1)[0]
         self.assertNotIn("git checkout -B", push)
         self.assertNotIn('git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true', push)
         self.assertIn("git checkout -b", push)
         self.assertIn("git push -u origin", push)
         self.assertNotIn("--force", push)
+        self.assertNotIn(".preserve", reconcile)
+        self.assertIn('if git diff --cached --quiet && [[ "$remote_branch_exists" != true ]] && [[ "$default_branch" == true ]]; then', push)
+
+    def test_coordinator_failure_is_not_masked(self):
+        workflow = Path(__file__).parents[1] / ".github/workflows/opencode.yml"
+        coordinator = workflow.read_text().split("- name: Run coordinator", 1)[1].split("- name: Fatal guard", 1)[0]
+        self.assertIn('exit "$coordinator_status"', coordinator)
+        self.assertNotIn("continue-on-error:", coordinator)
+
+    def test_recovery_prompt_requires_an_interrupted_run_and_safe_output_interpolation(self):
+        workflow = Path(__file__).parents[1] / ".github/workflows/opencode.yml"
+        contents = workflow.read_text()
+        recovery = contents.split("- name: Discover interrupted work", 1)[1].split("- name: Validate selected model", 1)[0]
+        coordinator = contents.split("- name: Run coordinator", 1)[1].split("- name: Fatal guard", 1)[0]
+        termination = contents.split("- name: Classify coordinator termination", 1)[1].split("- name: Update cache on coordinator failure", 1)[0]
+        termination_script = termination.split("run: |", 1)[1]
+        self.assertIn("keys | length", recovery)
+        self.assertIn("context={}", recovery)
+        self.assertIn(".original_run_url // \"\"", coordinator)
+        self.assertIn("RECOVERY_ORIGINAL_RUN_URL:", termination)
+        self.assertIn('recovery_url="${RECOVERY_ORIGINAL_RUN_URL:-}"', termination_script)
+        self.assertNotIn("${{ steps.recovery.outputs.original_run_url", termination_script)
 
 
 if __name__ == "__main__":

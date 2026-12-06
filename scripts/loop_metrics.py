@@ -5,6 +5,19 @@ import os
 import sys
 from datetime import datetime, timezone
 
+WORKFLOW_FAILURE_MODES = {
+    "application",
+    "cancellation",
+    "error",
+    "provider",
+    "resource",
+    "runner-loss",
+    "signal-143",
+    "success",
+    "timeout",
+    "unknown",
+}
+
 
 def compute_metrics(
     steps: int,
@@ -93,7 +106,7 @@ def main() -> int:
         metrics = compute_metrics(steps, progress_delta, env_mode or "unknown", token_estimate_f)
 
     # Join: resolve mode + source AFTER both branches have produced metrics.
-    if artifact_mode is not None and env_mode in ("timeout", "error"):
+    if artifact_mode is not None and env_mode in WORKFLOW_FAILURE_MODES:
         metrics["failure_mode"] = env_mode
         source = "env"
     elif artifact_mode is None:

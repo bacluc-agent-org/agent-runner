@@ -21,11 +21,15 @@ def test_interruption_classification_precedence_and_no_false_success():
     classify = reconcile_runner.classify
     cases = (
         (124, {"cancelled": True}, "timeout"),
+        (124, {"conclusion": "timed_out"}, "timeout"),
         (143, {"cancelled": True}, "cancellation"),
+        (0, {"cancelled": True}, "cancellation"),
         (143, {}, "signal-143"),
         (2, {"runner_lost": True}, "runner-loss"),
         (2, {"fatal_reason": "provider auth"}, "provider"),
         (2, {"resource_failure": True}, "resource"),
+        (0, {"resource_failure": True}, "resource"),
+        (None, {"application_failure": True}, "application"),
         (0, {"infrastructure_failure": True}, "unknown"),
         (0, {"conclusion": "failure"}, "unknown"),
         (2, {}, "application"),
@@ -46,7 +50,6 @@ def test_run_conclusion_and_ambiguous_runner_loss_are_classified_safely():
 def test_durable_evidence_and_untrusted_success_override_never_hide_failure():
     result = reconcile_runner.reconcile(143, {"branch_records": [{"branch": "work"}]}, "agent-run/1-2", "success")
     assert result["status"] == "signal-143"
-    assert result["preserve"] is False
 
 
 def test_recovery_reuses_only_identity_and_commit_matched_branch_and_pr():
@@ -100,8 +103,6 @@ def test_reconcile_reuses_existing_branch_and_does_not_retry():
     assert result == {
         "status": "application",
         "branch": "feature",
-        "retry": False,
-        "preserve": True,
     }
 
 
@@ -226,8 +227,6 @@ def test_reconcile_uses_fallback_only_without_durable_work():
     assert result == {
         "status": "application",
         "branch": "agent-run/299-123",
-        "retry": True,
-        "preserve": False,
     }
 
 
@@ -254,8 +253,6 @@ def test_cli_treats_empty_or_malformed_evidence_as_no_durable_work():
         assert json.loads(completed.stdout) == {
             "status": "application",
             "branch": "agent-run/1-2",
-            "retry": True,
-            "preserve": False,
         }
 
 
@@ -268,8 +265,6 @@ def test_malformed_record_fields_are_no_durable_work():
         ) == {
             "status": "application",
             "branch": "agent-run/1-2",
-            "retry": True,
-            "preserve": False,
         }
 
 

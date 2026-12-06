@@ -95,9 +95,33 @@ class TestMain:
         with open("loop-metrics.json") as f:
             artifact = json.load(f)
         assert artifact["step_count"] == 12
-        assert artifact["failure_mode"] == "max-steps"
+        assert artifact["failure_mode"] == "unknown"
         with open(output_path) as f:
             assert f"metrics={json.dumps(artifact)}\n" in f.read()
+
+    def test_workflow_classifications_override_artifact_failure_mode(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+        monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output.txt"))
+        monkeypatch.setenv("LOOP_STEPS", "0")
+        for mode in ("success", "timeout", "cancellation", "signal-143", "runner-loss", "provider", "resource", "application", "unknown"):
+            with open("loop-metrics.json", "w") as artifact_file:
+                json.dump(
+                    {
+                        "steps": 1,
+                        "tokenCostPerStep": 0.1,
+                        "convergenceRate": 1,
+                        "failureMode": "max-steps",
+                        "terminatedAt": "2026-09-20T12:00:00+00:00",
+                    },
+                    artifact_file,
+                )
+            monkeypatch.setenv("LOOP_FAILURE_MODE", mode)
+
+            assert loop_metrics.main() == 0
+
+            with open("loop-metrics.json") as metrics_file:
+                assert json.load(metrics_file)["failure_mode"] == mode
 
     def test_emits_from_env_when_no_artifact(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

@@ -112,10 +112,8 @@ def reconcile(
 ) -> dict[str, object]:
     scoped = dict(evidence)
     scoped["fallback_branch"] = fallback_branch
-    durable = has_durable_evidence(scoped)
     inferred = classify(
         exit_status,
-        durable,
         conclusion=str(scoped.get("conclusion") or ""),
         cancelled=bool(scoped.get("cancelled")),
         runner_lost=bool(scoped.get("runner_lost")),
@@ -130,8 +128,6 @@ def reconcile(
     return {
         "status": status,
         "branch": branch,
-        "retry": status in {"application", "provider", "resource", "unknown"} and not durable,
-        "preserve": durable,
     }
 
 

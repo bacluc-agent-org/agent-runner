@@ -145,3 +145,13 @@ def test_workflow_reconciles_before_fallback_push_and_reports_classification():
     assert "reconcile_runner.py" in workflow
     assert "COORDINATOR_STATUS" in workflow
     assert "RECONCILED_STATUS" in workflow
+
+
+def test_fallback_push_is_limited_to_validated_target_repository():
+    push = workflow = WORKFLOW.read_text()
+    push = workflow[workflow.index("- name: Ensure work is pushed") : workflow.index("- name: Emit loop-termination metrics")]
+    assert 'repo_dir="$GITHUB_WORKSPACE"' in push
+    assert 'repo_slug" == "$GITHUB_REPOSITORY"' in push
+    assert 'git -C "$repo_dir" remote get-url origin' in push
+    assert 'find "$GITHUB_WORKSPACE"' not in push
+    assert 'git push -u origin' in push

@@ -238,7 +238,7 @@ def load_provider_config() -> dict[str, dict[str, str | None]]:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
             tmp_path = tmp.name
             run_opencode(
-                ["opencode", "debug", "config"],
+                ["opencode", "debug", "config", "--standalone"],
                 check=True,
                 stdout=tmp,
                 text=True,

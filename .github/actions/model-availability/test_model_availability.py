@@ -52,7 +52,7 @@ def _sandbox_env(monkeypatch):
 def fake_run(args, *a, **kw):
     if args == ["opencode", "models", "--standalone"]:
         return types.SimpleNamespace(stdout="opencode/a-free\n")
-    if args == ["opencode", "debug", "config"]:
+    if args == ["opencode", "debug", "config", "--standalone"]:
         kw["stdout"].write(json.dumps(CONFIG))
         return types.SimpleNamespace(stdout="")
     raise AssertionError(f"unexpected args: {args}")
@@ -104,7 +104,7 @@ class TestDiscoverModels:
         )
 
         def fake_run(args, *a, **kw):
-            assert args == ["opencode", "debug", "config"]
+            assert args == ["opencode", "debug", "config", "--standalone"]
             kw["stdout"].write(
                 json.dumps(
                     [
@@ -152,7 +152,7 @@ class TestDiscoverModels:
             return FakeResponse()
 
         def fake_run_with_openai_provider(args, *a, **kw):
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 config = json.loads(json.dumps(CONFIG))
                 config["provider"]["openai"] = {"options": {}}
                 kw["stdout"].write(json.dumps(config))
@@ -320,7 +320,7 @@ class TestDiscoverModels:
         def fake_run_missing(args, *a, **kw):
             if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -421,7 +421,7 @@ class TestDiscoverModels:
         def fake_run_invalid(args, *a, **kw):
             if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -449,7 +449,7 @@ class TestDiscoverModels:
         def fake_run_non_string(args, *a, **kw):
             if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -497,7 +497,7 @@ class TestDiscoverModels:
         def fake_run_filter(args, *a, **kw):
             if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=models_output)
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -539,7 +539,7 @@ class TestDiscoverModels:
         def fake_run_resolved(args, *a, **kw):
             if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=models_output)
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -1315,7 +1315,7 @@ class TestDiscoverModelsLogging:
         def fake_run_logging(args, *a, **kw):
             if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=FakeResult.stdout, stderr=FakeResult.stderr)
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(CONFIG))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -1602,7 +1602,7 @@ class TestDiscoveryTimeout:
         def fake_run(args, *a, **kw):
             if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="", stderr="")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(CONFIG))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")

@@ -113,9 +113,13 @@ Match canonical URLs, `<issue-repo>#<n>`, `<issue-repo>/issues/<n>`, standalone
 its URL and head branch and tell the coordinator to check out, push to, and
 update that branch and PR instead of opening another one.
 
-Dispatch exactly:
+Construct the complete prompt in a shell variable before dispatch, using only
+quoted variable expansions for issue-, pull-request-, and other metadata-derived
+content (for example, `prompt="$(printf '%s\n' "Issue: $issue_url" "$prompt_details")"`).
+Never interpolate untrusted text into shell source or an unquoted command
+argument. Dispatch exactly, passing the prompt as one quoted field argument:
 
-`gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main -f issue_number=<n> -f agent=coordinator -f prompt="<prompt>"`
+`gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main -f issue_number=<n> -f agent=coordinator -f "prompt=$prompt"`
 
 Every coordinator prompt must also include the following rules verbatim:
 

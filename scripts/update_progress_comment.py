@@ -167,9 +167,6 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         comment = find_comment(args.issue, args.repo)
-        if args.mode == "ensure" and comment is not None:
-            write_outputs(args.github_output, comment)
-            return 0
         if comment is None:
             lines = template
             if args.mode == "finish":
@@ -184,9 +181,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())
-        comment = send_comment(
-            args.repo, args.issue, "\n".join(lines), str(comment["id"]) if comment else None
-        )
+        body = "\n".join(lines)
+        if comment is not None and body == (comment.get("body") or ""):
+            write_outputs(args.github_output, comment)
+            return 0
+        comment = send_comment(args.repo, args.issue, body, str(comment["id"]) if comment else None)
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

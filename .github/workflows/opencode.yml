@@ -320,10 +320,7 @@ jobs:
             printf 'Model discovery prompt:\n%s\n' "$discovery_prompt"
             set +e
             configure_openai_model "$fallback_model"
-            discovery_standalone_args=()
-            if [[ "$fallback_model" == openai/* ]]; then
-              discovery_standalone_args+=(--standalone)
-            fi
+            discovery_standalone_args=(--standalone)
             timeout "${DISCOVERY_TIMEOUT}m" opencode run "${discovery_standalone_args[@]}" --agent model-discovery --model "$fallback_model" --title "model-discovery" "$discovery_prompt" | tee "$discovery_output"
             discovery_statuses=("${PIPESTATUS[@]}")
             printf '::%s::\n' "$stop_token"
@@ -556,10 +553,7 @@ jobs:
 
           coordinator_session_title='coordinator-run'
           PROMPT=$(printf 'model: %s \n%s\n\n%s' "$MODEL" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
-          coordinator_standalone_args=()
-          if [[ "$MODEL" == openai/* ]]; then
-            coordinator_standalone_args+=(--standalone)
-          fi
+          coordinator_standalone_args=(--standalone)
           unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"

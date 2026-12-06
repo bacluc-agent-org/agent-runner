@@ -238,7 +238,7 @@ def load_provider_config() -> dict[str, dict[str, str | None]]:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
             tmp_path = tmp.name
             run_opencode(
-                ["opencode", "debug", "config"],
+                ["opencode", "debug", "config", "--standalone"],
                 check=True,
                 stdout=tmp,
                 text=True,
@@ -418,7 +418,7 @@ def discover_models() -> tuple[list[str], dict[str, list[str]]]:
     for attempt in range(5):
         try:
             result = run_opencode(
-                ["opencode", "models"],
+                ["opencode", "models", "--standalone"],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -570,7 +570,7 @@ def probe_model(
     log_path = os.path.join(work_dir, "model-probes", "probe-" + candidate.replace("/", "-") + ".log")
     # noinspection broad-exception
     try:
-        command = ["opencode", "run"]
+        command = ["opencode", "run", "--standalone"]
         command.extend(["--model", candidate, PROBE_PROMPT])
         result = run_opencode(
             command,

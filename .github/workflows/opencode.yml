@@ -766,6 +766,76 @@ jobs:
         run: |
           python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
 
+      - name: Reconcile durable work
+        if: always() && steps.target-issue.outputs.issue_number != ''
+        id: reconcile
+        shell: bash
+        env:
+          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
+          COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
+          GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
+          fallback_branch="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
+          progress=false
+          pr_urls=()
+          pr_head_branches=()
+          remote_branches=()
+
+          if [[ -n "${COMMENT_ID:-}" ]]; then
+            progress_body=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.body' 2>/dev/null || true)
+            if grep -q '<!-- agent-progress -->' <<<"$progress_body"; then
+              progress=true
+              while IFS= read -r url; do
+                [[ -n "$url" ]] && pr_urls+=("$url")
+              done < <(grep -oE 'https://github\.com/[^[:space:])]+/(pull|pulls)/[0-9]+' <<<"$progress_body" || true)
+            fi
+          fi
+
+          while IFS= read -r gitdir; do
+            repo_dir="$(dirname "$gitdir")"
+            remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
+            [[ -n "$remote_url" ]] || continue
+            repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+            while IFS= read -r branch; do
+              [[ -n "$branch" ]] && remote_branches+=("$branch")
+            done < <(git -C "$repo_dir" ls-remote --heads origin 2>/dev/null | sed 's#.*refs/heads/##' || true)
+            while IFS=$'\t' read -r url head; do
+              [[ -n "$url" ]] && pr_urls+=("$url")
+              [[ -n "$head" ]] && pr_head_branches+=("$head")
+            done < <(gh pr list -R "$repo_slug" --state open --json url,headRefName --jq '.[] | [.url, .headRefName] | @tsv' 2>/dev/null || true)
+          done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name .git -type d 2>/dev/null)
+
+          for url in "${pr_urls[@]}"; do
+            head=$(gh pr view "$url" --json headRefName --jq '.headRefName' 2>/dev/null || true)
+            [[ -n "$head" ]] && pr_head_branches+=("$head")
+          done
+          evidence=$(python3 - "$progress" "${pr_urls[*]:-}" "${remote_branches[*]:-}" "${pr_head_branches[*]:-}" <<'PY'
+          import json
+          import sys
+
+          def values(value):
+              return [item for item in value.split() if item]
+
+          print(json.dumps({
+              "progress": sys.argv[1] == "true",
+              "pr_urls": values(sys.argv[2]),
+              "remote_branches": values(sys.argv[3]),
+              "pr_head_branches": values(sys.argv[4]),
+          }))
+          PY
+          )
+          result=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \
+            --status "$COORDINATOR_STATUS" --evidence "$evidence" --fallback-branch "$fallback_branch")
+          {
+            echo "status=$(jq -r .status <<<"$result")"
+            echo "branch=$(jq -r .branch <<<"$result")"
+            echo "preserve=$(jq -r .preserve <<<"$result")"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Reconciliation: %s\n' "$result"
+
       - name: Ensure work is pushed
         if: always() && steps.target-issue.outputs.issue_number != ''
         id: push-work
@@ -773,10 +843,12 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
+          RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
+          RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          BRANCH_NAME="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
+          BRANCH_NAME="${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
           WORK_BRANCH=""
@@ -833,7 +905,9 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No changes to push.\n'
-            if [[ -n "$WORK_BRANCH" ]]; then
+            if [[ "$RECONCILED_PRESERVE" == true ]]; then
+              echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+            elif [[ -n "$WORK_BRANCH" ]]; then
               echo "branch_name=${WORK_BRANCH}" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -866,6 +940,8 @@ jobs:
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
+          RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
@@ -877,12 +953,16 @@ jobs:
           RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
           # Determine status
-          if [[ "${COORDINATOR_OUTCOME:-}" == "success" ]]; then
-            STATUS="✅ completed"
-          elif [[ -n "${FATAL_REASON:-}" ]]; then
+          if [[ -n "${FATAL_REASON:-}" ]]; then
             STATUS="❌ fatal error: $FATAL_REASON"
           else
-            STATUS="⚠️ failed (coordinator exit ${COORDINATOR_OUTCOME:-})"
+            case "${RECONCILED_STATUS:-genuine-failure}" in
+              completed) STATUS="✅ completed" ;;
+              completed-with-warning) STATUS="⚠️ completed-with-warning (preserved durable work)" ;;
+              timeout) STATUS="⚠️ timeout (coordinator exit ${COORDINATOR_STATUS:-124})" ;;
+              external-shutdown) STATUS="⚠️ external shutdown (coordinator exit ${COORDINATOR_STATUS:-143})" ;;
+              *) STATUS="❌ failed (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
+            esac
           fi
 
           # Check for existing PRs in every repo this run pushed to, not just this one.

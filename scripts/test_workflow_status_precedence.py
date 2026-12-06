@@ -176,3 +176,34 @@ def test_classifier_reads_coordinator_step_outputs():
     block = content[content.index("- name: Post run-result comment"):]
     assert "COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}" in block
     assert "COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}" in block
+
+
+def test_finalizer_gates_on_code_change_and_timeout_and_skips_manifest_only_residue():
+    content = OPENCODE_WORKFLOW.read_text()
+    block = content[content.index("- name: Ensure work is pushed") : content.index("- name: Emit loop-termination metrics")]
+    assert "inputs.code_change != false" in block
+    assert "steps.coordinator.outputs.coordinator_status != '124'" in block
+    assert r"'^\.opencode/(package\.json|package-lock\.json)$'" in block
+    assert block.index("Only OpenCode manifests changed") < block.index("git checkout -B")
+
+
+def test_hourly_code_change_parsing_accepts_yes_no_and_rejects_missing_or_invalid():
+    content = HOURLY_WORKFLOW.read_text()
+    fragment = content[content.index('code_change="$(grep') : content.index("if ! gh issue edit")]
+    with TemporaryDirectory() as directory:
+        selection = Path(directory) / "selection.out"
+        cases = [
+            ("CODE_CHANGE: yes\nSELECTED_ISSUE: 12\n", "yes"),
+            ("body CODE_CHANGE: yes noise\nCODE_CHANGE: no\nSELECTED_ISSUE: 12\n", "no"),
+            ("SELECTED_ISSUE: 12\n", None),
+            ("CODE_CHANGE: maybe\nSELECTED_ISSUE: 12\n", None),
+        ]
+        for text, expected in cases:
+            selection.write_text(text)
+            result, outputs = _run_fragment(f'selection="{selection}"\n' + fragment, 0, 0)
+            if expected:
+                assert result.returncode == 0, result.stderr
+                assert f"code_change={expected}" in outputs.splitlines()
+            else:
+                assert result.returncode != 0
+                assert "::error::missing or invalid CODE_CHANGE; not dispatching" in result.stdout

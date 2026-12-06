@@ -3,5 +3,6 @@ Each candidate line is "number: title [labels] [created] [PR: none|open|merged|c
 Candidate order is random and carries no priority.
 The supplied list is already filtered to one tier; do not rerank, extend, or de-prioritize it. Choose the strongest argument regardless of difficulty. A task needing no code change is delivered as a comment on the target issue with no branch and no PR.
 Reply with ONLY the final implementation prompt for the chosen issue.
+Immediately before the final line, output exactly one standalone line: CODE_CHANGE: yes or CODE_CHANGE: no. Use no for an analysis, report, review, or any other task that changes no repository files; use yes for implementation work.
 End with the exact final line: SELECTED_ISSUE: <number>
 Use digits only for the issue number. No text may follow that line.

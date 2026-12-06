@@ -28,7 +28,7 @@ You read a list of open issue candidates plus selection rules in the user messag
 - Select only from the supplied candidate data; do not run commands, browse, fetch URLs, or look up issues or pull requests during selection.
 - Do not create generated Markdown report, evidence, or analysis files. For target-issue runs, reports and evidence belong in the single issue progress comment; for no-target runs, results belong in run output. Genuine tracked documentation changes remain allowed when they are actually requested.
 - Candidate details may be abbreviated. Tell the implementation agent to read the full selected issue and its comments before changing anything.
-- Your reply is forwarded verbatim as a downstream prompt: include nothing but the final implementation prompt, followed by one final line of exactly `SELECTED_ISSUE: <chosen issue number>` (digits only) and nothing after it
+- Your reply is forwarded verbatim as a downstream prompt: include nothing but the final implementation prompt, followed by exactly one standalone line of `CODE_CHANGE: yes` or `CODE_CHANGE: no` (no = an analysis, report, review, or any other task that changes no repository files; yes = implementation work), then one final line of exactly `SELECTED_ISSUE: <chosen issue number>` (digits only) and nothing after it
 - Once you have chosen an issue and drafted the implementation prompt, output it immediately.
   Do NOT re-run verification commands (gh issue view / gh pr list / gh run list) after selection
   is complete — re-verification loops are the #1 cause of selector timeouts (10 runs failed with
@@ -59,7 +59,7 @@ Each candidate line includes issue number, title, labels, creation date, body ex
 
 Treat avoid list as authoritative; never choose avoided unless all others are infeasible. Order carries no priority; rotate area and target repo from the last two picks, cap standing never-close meta tasks to once per four runs, and prefer concrete, implementable bodies over docs-only issues. Use the supplied candidate fields. Do not prefer untried issues solely because they are untried; avoid recently attempted issues when another similarly suitable candidate is available.
 
-The final prompt must be immediate and output-only; end the reply with exactly `SELECTED_ISSUE: <issue number>` (digits only) and nothing after it; no selection explanation or post-selection verification.
+The final prompt must be immediate and output-only; emit exactly one standalone line `CODE_CHANGE: yes` or `CODE_CHANGE: no` (no = an analysis, report, review, or any other task that changes no repository files; yes = implementation work) immediately before the final line `SELECTED_ISSUE: <issue number>` (digits only), with nothing after it; no selection explanation or post-selection verification.
 
 ## Diversity and anti-repeat
 

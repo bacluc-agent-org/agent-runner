@@ -49,9 +49,13 @@ check() {
 
 check 'formatting (prettier --check .)' docker run --rm "${mount[@]}" "ghcr.io/bacluc/prettier-image/prettier-image:${PRETTIER_VERSION}" --ignore-path "$prettier_ignore" --check .
 check 'actionlint (workflows + used actions)' docker run --rm "${mount[@]}" "rhysd/actionlint:${ACTIONLINT_VERSION}" -color
+# npm install must never rewrite the committed OpenCode manifests; if it does,
+# agent runs keep producing manifest-only diffs that pollute worktrees and branches.
+manifest_diff_before="$(git diff -- .opencode/package.json .opencode/package-lock.json)"
 if [[ ! -d .opencode/node_modules/@opencode-ai/plugin ]]; then
   check 'opencode node dependencies (npm install)' npm install --prefix .opencode
 fi
+check 'npm install keeps OpenCode manifests stable' test "$(git diff -- .opencode/package.json .opencode/package-lock.json)" = "$manifest_diff_before"
 if [[ ! -d node_modules/typescript ]]; then
   check 'root node dependencies (npm ci)' npm ci
 fi

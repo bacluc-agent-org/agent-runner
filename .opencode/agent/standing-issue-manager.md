@@ -29,7 +29,9 @@ defaulting to 5 when the variable is empty or invalid. Skip any issue carrying
 the `agent-running` label: `opencode.yml` adds it when it starts a coordinator
 run and removes it when that run ends. A label is stale when the newest run row
 of the issue's progress comment already reports a finished, failed or timed-out
-result, or when the issue has no run row; then remove it with
+result, or when its newest row is a still-pending run whose action run is no
+longer queued or in progress (`gh run view <run-url>`), or when the issue has no
+run row; then remove it with
 `gh issue edit <number> -R <issue-repo> --remove-label agent-running` before
 dispatching. Dispatch the `opencode.yml` workflow with the issue number, a
 precise implementation prompt naming exactly one backlog item, and the

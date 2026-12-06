@@ -527,7 +527,7 @@ jobs:
           pattern="issue-${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|${ISSUE_REPOSITORY}#${ISSUE_NUMBER}([^0-9]|$)|${ISSUE_REPOSITORY}/issues/${ISSUE_NUMBER}([^0-9]|$)|agent-run/${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)"
           # shortcut: only the working repository is scanned; for issue bodies that name
           # another repo see hourly-issue.yml:186-208.
-          rows="$(gh pr list -R "$GITHUB_REPOSITORY" --state open --limit 100 \
+          rows="$(gh pr list -R "$GITHUB_REPOSITORY" --state open --limit 200 \
             --json number,url,headRefName,title,body \
             --jq '.[] | [.headRefName, .url, (((.title // "") + " " + (.body // "")) | gsub("[\n\r\t|]"; " "))] | join("|")' 2>/dev/null \
             | grep -E "$pattern" \

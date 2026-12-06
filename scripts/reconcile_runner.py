@@ -95,7 +95,9 @@ def classify(
         return "provider"
     if resource_failure:
         return "resource"
-    if exit_status == 0 and (infrastructure_failure or conclusion == "failure"):
+    if infrastructure_failure:
+        return "unknown"
+    if exit_status == 0 and conclusion == "failure":
         return "unknown"
     if exit_status == 0 and not application_failure:
         return "success"

@@ -31,6 +31,12 @@ def test_interruption_classification_precedence_and_no_false_success():
         (0, {"resource_failure": True}, "resource"),
         (None, {"application_failure": True}, "application"),
         (0, {"infrastructure_failure": True}, "unknown"),
+        (2, {"infrastructure_failure": True}, "unknown"),
+        (None, {"infrastructure_failure": True}, "unknown"),
+        (0, {"infrastructure_failure": True, "application_failure": True}, "unknown"),
+        (2, {"infrastructure_failure": True, "fatal_reason": "provider auth"}, "provider"),
+        (124, {"infrastructure_failure": True}, "timeout"),
+        (143, {"infrastructure_failure": True}, "signal-143"),
         (0, {"conclusion": "failure"}, "unknown"),
         (2, {}, "application"),
         (None, {}, "unknown"),
@@ -277,6 +283,14 @@ def test_workflow_reconciles_before_fallback_push_and_reports_classification():
     assert "reconcile_runner.py" in workflow
     assert "COORDINATOR_STATUS" in workflow
     assert "RECONCILED_STATUS" in workflow
+
+
+def test_workflow_preserves_always_cancellation_and_job_status_context():
+    workflow = WORKFLOW.read_text()
+    assert "if: always()" in workflow
+    assert "COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}" in workflow
+    assert "job.status == 'cancelled'" in workflow
+    assert "RUN_CONCLUSION: ${{ job.status }}" in workflow
 
 
 def test_fallback_push_is_limited_to_validated_target_repository():

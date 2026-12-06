@@ -98,3 +98,14 @@ duplicate or closed project items, every eligible item has the correct `Kanban S
 ordering is reflected when the approved ordering path was available, at most one item is `in progress`
 or `agent review`, no human-review item was dispatched, and every successful dispatch is represented
 by an `in progress` item. Do not close issues automatically.
+
+The `### Management summary` section of the progress report must state every
+action taken in the run concretely: name the action type (reconciliation,
+status transition, dispatch, or blocking/skip), identify the affected issue or
+project item by absolute URL (or `#number` where no URL exists), and give the
+evidence or reason: before/after `Kanban Status` for reconciliations and status
+transitions, the target agent and dispatch exit result for dispatches, and the
+specific blocking reason for each skip or block. Write `none` for any category
+that had no action, so every sentence maps to a verifiable action. Never use
+vague summaries such as "feedback was checked", "all items were already
+present", or "decisions were made explicit".

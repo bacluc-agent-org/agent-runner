@@ -134,7 +134,10 @@ class TestDiscoverModels:
         assert "openai/gpt-5.6-luna" in models
         assert "openai/gpt-5.6-sol" not in models
         assert model_availability.available_models(
-            {"openai/gpt-5.6-luna": {"ok": True}}, models, {}
+            {"openai/gpt-5.6-luna": {"ok": True, "checked": "2026-09-06T11:00:00Z"}},
+            models,
+            {},
+            datetime(2026, 9, 6, 12, 0, tzinfo=timezone.utc),
         ) == ["openai/gpt-5.6-luna"]
         assert captured["url"].startswith("https://chatgpt.com/backend-api/codex/models?")
         assert captured["authorization"] == "Bearer test-token"
@@ -949,17 +952,28 @@ class TestMergeResults:
 
 
 class TestAvailableModels:
+    def test_stale_positive_is_not_available(self):
+        now = datetime(2026, 9, 7, 12, 0, tzinfo=timezone.utc)
+        cache = {
+            "opencode/a-free": {"ok": True, "checked": "2026-09-06T10:00:00Z"},
+            "opencode/b-free": {"ok": True, "checked": "2026-09-07T11:00:00Z"},
+        }
+        assert model_availability.available_models(
+            cache, ["opencode/a-free", "opencode/b-free"], {}, now
+        ) == ["opencode/b-free"]
+
     def test_free_first_then_paid(self):
         cache = {
-            "opencode-go-openai/glm-5.2": {"ok": True, "checked": "x"},
-            "opencode/a-free": {"ok": True, "checked": "x"},
-            "opencode/b-free": {"ok": False, "checked": "x"},
-            "opencode-go-openai-2/glm-5.2": {"ok": True, "checked": "x"},
+            "opencode-go-openai/glm-5.2": {"ok": True, "checked": "2026-09-06T11:00:00Z"},
+            "opencode/a-free": {"ok": True, "checked": "2026-09-06T11:00:00Z"},
+            "opencode/b-free": {"ok": False, "checked": "2026-09-06T11:00:00Z"},
+            "opencode-go-openai-2/glm-5.2": {"ok": True, "checked": "2026-09-06T11:00:00Z"},
         }
         assert model_availability.available_models(
             cache,
             ["opencode/a-free", "opencode/b-free"],
             {"opencode-go-openai": ["glm-5.2"], "opencode-go-openai-2": ["glm-5.2"]},
+            datetime(2026, 9, 6, 12, 0, tzinfo=timezone.utc),
         ) == [
             "opencode/a-free",
             "opencode-go-openai/glm-5.2",
@@ -1589,8 +1603,8 @@ class TestDiscoveryTimeout:
 
 class TestMainDiscoveryTimeout:
     CACHE = {
-        "opencode/a-free": {"ok": True, "checked": "2026-11-10T00:00:00Z"},
-        "opencode/b-failed": {"ok": False, "checked": "2026-11-10T00:00:00Z"},
+        "opencode/a-free": {"ok": True, "checked": "2026-12-06T00:00:00Z"},
+        "opencode/b-failed": {"ok": False, "checked": "2026-12-06T00:00:00Z"},
         "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
         "malformed": "not-a-dict",
     }
@@ -1634,12 +1648,12 @@ class TestMainDiscoveryTimeout:
 
         assert model_availability.main() == 0
         assert read_cache_calls == ["49"]
-        expected_available = ["opencode/a-free", "opencode/c-stale"]
+        expected_available = ["opencode/a-free"]
         assert outputs == [("49", self.CACHE, expected_available)]
         out = capsys.readouterr().out
         assert "Available models:" in out
         assert "opencode/a-free" in out
-        assert "opencode/c-stale" in out
+        assert "opencode/c-stale" not in out
         assert "opencode/b-failed" not in out
 
     def test_reports_none_with_empty_cache(self, monkeypatch, capsys):
@@ -1674,7 +1688,7 @@ class TestMainDiscoveryTimeout:
         available_block = output.split("available-models<<MODELS_EOF\n", 1)[1].split(
             "\nMODELS_EOF", 1
         )[0]
-        assert available_block == "opencode/a-free\nopencode/c-stale"
+        assert available_block == "opencode/a-free"
 
 
 class TestRefineIssuesExitCode:
@@ -1866,6 +1880,32 @@ class TestWorkflowOpenRouterSelection:
         )
         assert result.returncode == 1
         assert "Failed to apply model deny-list" in result.stderr
+
+    def test_coordinator_validates_exact_selected_model(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        validation = content.index("- name: Validate selected model")
+        coordinator = content.index("- name: Run coordinator")
+        assert validation < coordinator
+        assert "probe_model(sys.argv[1]" in content[validation:coordinator]
+
+    def test_explicit_unavailable_model_does_not_fallback(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        unavailable = content.index("Explicit model request")
+        fallback = content.index("Model fallback: using", unavailable)
+        assert "exit 1" in content[unavailable:fallback]
+
+    def test_big_pickle_is_validated_like_every_other_selected_model(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert "'opencode/big-pickle'" in content
+        assert content.index("- name: Validate selected model") < content.index(
+            "- name: Run coordinator"
+        )
+
+    def test_model_unavailable_invalidates_exact_cache_entry(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        update = content[content.index("- name: Update cache on coordinator failure") :]
+        assert 'if [[ "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ]]' in update
+        assert "'. + {($model): {\"ok\": false, \"checked\": $checked}}'" in update
 
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
         deny_list = tmp_path / "deny-list.txt"

@@ -445,6 +445,10 @@ jobs:
             if [[ "$resolution" == ambiguous ]]; then
               printf 'Model resolution: ambiguous matches for %q: %s\n' "$requested_model" "$resolved" >&2
             fi
+            if [[ -n "$requested" ]]; then
+              printf 'Explicit model request %q is unavailable; refusing to switch models.\n' "$requested_model" >&2
+              exit 1
+            fi
             printf 'Model fallback: using %q\n' "$fallback_model"
             IFS=$'\t' read -r fallback_resolution fallback_resolved < <(resolve_model "$fallback_model")
             if [[ "$fallback_resolution" != available ]]; then
@@ -510,6 +514,26 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --mode ensure \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: Validate selected model
+        if: steps.select-model.outcome == 'success'
+        shell: bash
+        env:
+          MODEL: ${{ steps.select-model.outputs.model }}
+        run: |
+          set -Eeuo pipefail
+          python3 - "$MODEL" <<'PY'
+          import importlib.util
+          import os
+          import sys
+
+          path = os.path.join(os.environ["GITHUB_WORKSPACE"], ".github/actions/model-availability/model_availability.py")
+          spec = importlib.util.spec_from_file_location("model_availability", path)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
+              raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
+          PY
 
       - name: Run coordinator
         id: coordinator

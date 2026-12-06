@@ -84,6 +84,11 @@ class TestRunOpencode:
         time.sleep(3)
         assert not marker.exists()
 
+    def test_check_true_raises_called_process_error_with_returncode(self):
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            model_availability.run_opencode(["bash", "-c", "exit 3"], check=True)
+        assert error.value.returncode == 3
+
 
 class TestDiscoverModels:
     def test_provider_config_reads_urls_from_array_shaped_debug_output(self, monkeypatch, tmp_path):

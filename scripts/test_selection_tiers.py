@@ -228,6 +228,7 @@ def test_sweep_jq_selector_covers_bare_and_run_scoped_claims():
         {"number": 6, "labels": [{"name": "Agent-Running:42750217969"}], "pull_request": None},
         {"number": 7, "labels": [{"name": "agent-running:1:2"}], "pull_request": None},
         {"number": 8, "labels": [{"name": "AGENT-RUNNING"}], "pull_request": None},
+        {"number": 9, "labels": [{"name": "agent-running:123,priority"}], "pull_request": None},
     ]
     with TemporaryDirectory() as directory:
         path = Path(directory) / "issues.json"
@@ -236,10 +237,12 @@ def test_sweep_jq_selector_covers_bare_and_run_scoped_claims():
     assert result.stdout == (
         "1\tagent-running\n"
         "2\tagent-running:42750217969\n"
-        "4\tagent-running,agent-running:1\n"
+        "4\tagent-running\n"
+        "4\tagent-running:1\n"
         "6\tAgent-Running:42750217969\n"
         "7\tagent-running:1:2\n"
         "8\tAGENT-RUNNING\n"
+        "9\tagent-running:123,priority\n"
     )
 
 

@@ -161,8 +161,6 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         samples = [line for line in lines[:finished] if line.startswith("{")]
         self.assertGreaterEqual(len(samples), 2)
 
-
-class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
     def test_diagnostics_checkout_uses_current_sha_and_builtin_token(self):
         workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
         checkout = workflow.read_text().split("- name: Check out agent-runner diagnostics", 1)[1].split(

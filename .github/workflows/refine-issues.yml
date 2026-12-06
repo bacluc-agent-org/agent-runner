@@ -64,7 +64,7 @@ jobs:
             [[ "$1" == openai/* ]] || return 0
             local slug="${1#openai/}"
             export OPENCODE_CONFIG_CONTENT
-            OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$AISIX_PROXY_URL" --arg apiKey "$AISIX_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
+            OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$OPENAI_PROXY_URL" --arg apiKey "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
           }
 
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -135,7 +135,7 @@ jobs:
                 [[ -n "$OPENROUTER_API_KEY" ]] || continue
                 ;;
               openai/*)
-                if [[ -z "${AISIX_PROXY_URL:-}" || -z "${AISIX_CALLER_KEY:-}" ]]; then
+                if [[ -z "${OPENAI_PROXY_URL:-}" || -z "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
                   continue
                 fi
                 ;;

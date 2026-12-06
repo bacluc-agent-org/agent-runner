@@ -37,11 +37,11 @@ def _reset_discovery_timeout():
 
 @pytest.fixture(autouse=True)
 def _sandbox_env(monkeypatch):
-    """Agent sandboxes inject AISIX proxy and ChatGPT OAuth env that leaks into
+    """Agent sandboxes inject OpenAI OAuth proxy proxy and ChatGPT OAuth env that leaks into
     opencode_env() and OAuth discovery; tests that need them set them explicitly."""
     for var in (
-        "AISIX_PROXY_URL",
-        "AISIX_CALLER_KEY",
+        "OPENAI_PROXY_URL",
+        "OPENAI_PROXY_CALLER_KEY",
         "OPENAI_ACCESS_TOKEN",
         "OPENAI_ACCESS_TOKEN_FILE",
         "OPENAI_REFRESH_TOKEN",
@@ -177,9 +177,9 @@ class TestDiscoverModels:
         assert captured["originator"] == "opencode"
         assert captured["beta"] == "responses=experimental"
 
-    def test_oauth_probe_uses_aisix_and_keeps_bearer_out_of_opencode_env(self, monkeypatch):
-        monkeypatch.setenv("AISIX_PROXY_URL", "http://127.0.0.1:3000/v1")
-        monkeypatch.setenv("AISIX_CALLER_KEY", "aisix-caller")
+    def test_oauth_probe_uses_loopback_proxy_and_keeps_bearer_out_of_opencode_env(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_PROXY_URL", "http://127.0.0.1:3000/v1")
+        monkeypatch.setenv("OPENAI_PROXY_CALLER_KEY", "openai-oauth-proxy-caller")
         monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "upstream-bearer")
         monkeypatch.setenv("OPENAI_REFRESH_TOKEN", "refresh-secret")
 
@@ -188,7 +188,7 @@ class TestDiscoverModels:
 
         assert config["provider"]["openai"]["options"] == {
             "baseURL": "http://127.0.0.1:3000/v1",
-            "apiKey": "aisix-caller",
+            "apiKey": "openai-oauth-proxy-caller",
         }
         assert "OPENAI_ACCESS_TOKEN" not in env
         assert "OPENAI_REFRESH_TOKEN" not in env
@@ -1223,7 +1223,7 @@ class TestProbeModelLogging:
             "ECONNRESET token caller-key"
         )
         monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "token")
-        monkeypatch.setenv("AISIX_CALLER_KEY", "caller-key")
+        monkeypatch.setenv("OPENAI_PROXY_CALLER_KEY", "caller-key")
 
         model_availability.log_failed_openai_probes(
             {"openai/gpt-6-luna": False, "opencode/a-free": False}, str(tmp_path)
@@ -1457,13 +1457,13 @@ class TestOpencodeWhitelist:
 
 
 class TestModelAvailabilityAction:
-    def test_oauth_is_refreshed_outside_opencode_and_routed_through_aisix(self):
+    def test_oauth_is_refreshed_outside_opencode_and_routed_through_loopback_proxy(self):
         root = Path(__file__).parents[3]
         setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
         assert "umask 077" in setup
         assert "python3 scripts/refresh-token.py" in setup
-        assert "# renovate: datasource=docker depName=ghcr.io/api7/aisix\n        AISIX_VERSION=1.8.0" in setup
-        assert 'AISIX_IMAGE="ghcr.io/api7/aisix:$AISIX_VERSION"' in setup
+        assert "node --experimental-strip-types scripts/openai-oauth-proxy.ts" in setup
+        assert "OPENAI_PROXY_CALLER_KEY" in setup
         assert "CHATGPT_ACCESS_TOKEN" in setup
         assert "CHATGPT_REFRESH_TOKEN" in setup
         assert "~/.local/share/opencode/auth.json" not in setup

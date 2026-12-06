@@ -91,8 +91,8 @@ def opencode_env(model_id: str | None = None) -> dict[str, str]:
     env.pop("OPENAI_REFRESH_TOKEN", None)
     env.pop("OPENCODE_AUTH_CONTENT", None)
     config = {"plugin": []}
-    proxy_url = os.environ.get("AISIX_PROXY_URL")
-    caller_key = os.environ.get("AISIX_CALLER_KEY")
+    proxy_url = os.environ.get("OPENAI_PROXY_URL")
+    caller_key = os.environ.get("OPENAI_PROXY_CALLER_KEY")
     if proxy_url and caller_key:
         config["provider"] = {
             "openai": {"options": {"baseURL": proxy_url, "apiKey": caller_key}}
@@ -615,7 +615,7 @@ def merge_results(cache: dict, results: dict[str, bool], checked: str) -> dict:
 def log_failed_openai_probes(results: dict[str, bool], work_dir: str) -> None:
     secrets = [
         value
-        for value in (os.environ.get("OPENAI_ACCESS_TOKEN"), os.environ.get("AISIX_CALLER_KEY"))
+        for value in (os.environ.get("OPENAI_ACCESS_TOKEN"), os.environ.get("OPENAI_PROXY_CALLER_KEY"))
         if value
     ]
     for candidate, success in results.items():

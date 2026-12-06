@@ -138,7 +138,7 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
         assert "mapfile -t openai_models < <(grep -E '^openai/'" in content
         assert '"${openai_models[@]}"' in content
         assert "openai/*)" in content
-        assert '[[ -z "${AISIX_PROXY_URL:-}" || -z "${AISIX_CALLER_KEY:-}" ]]' in content
+        assert '[[ -z "${OPENAI_PROXY_URL:-}" || -z "${OPENAI_PROXY_CALLER_KEY:-}" ]]' in content
         assert empty_message in content
         assert 'configure_openai_model "$selection_model"' in content
         assert 'standalone_args=(--standalone)' in content
@@ -170,12 +170,12 @@ def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
     assert "npm install --global @opencode/cli@2.2.5" in setup
 
 
-def test_setup_opencode_refreshes_tokens_outside_opencode_and_starts_aisix():
+def test_setup_opencode_refreshes_tokens_outside_opencode_and_starts_loopback_proxy():
     root = Path(__file__).parents[1]
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
     assert "python3 scripts/refresh-token.py" in setup
-    assert "# renovate: datasource=docker depName=ghcr.io/api7/aisix\n        AISIX_VERSION=1.8.0" in setup
-    assert 'AISIX_IMAGE="ghcr.io/api7/aisix:$AISIX_VERSION"' in setup
+    assert "node --experimental-strip-types scripts/openai-oauth-proxy.ts" in setup
+    assert "OPENAI_PROXY_CALLER_KEY" in setup
     assert "CHATGPT_ACCESS_TOKEN" in setup
     assert "CHATGPT_REFRESH_TOKEN" in setup
     assert "Materialize OpenCode auth" not in setup

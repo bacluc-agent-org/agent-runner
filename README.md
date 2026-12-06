@@ -82,10 +82,10 @@ idea (issue in agent-todo)
 
 - `setup-opencode` — installs the OpenCode CLI, copies shared agent
   configuration from `bacluc/provision-machines`, refreshes ChatGPT OAuth
-  outside OpenCode, and routes OpenAI requests through per-job AISIX.
+  outside OpenCode, and routes OpenAI requests through per-job OpenAI OAuth proxy.
 - `model-availability` — probes which AI models currently work and stores the
   result in a cache issue in the todo repository. It discovers ChatGPT/Codex
-  models with the standalone OAuth bearer token and probes them through AISIX.
+  models with the standalone OAuth bearer token and probes them through OpenAI OAuth proxy.
   Probing every model on every run would be slow and expensive; the cache makes
   it cheap.
 

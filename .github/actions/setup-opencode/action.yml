@@ -2,7 +2,7 @@ name: Set up OpenCode
 description: >-
   Installs the OpenCode CLI and prepares the shared OpenCode configuration
   from the provision-machines repository, refreshes ChatGPT OAuth outside
-  OpenCode, and routes OpenAI requests through a per-job AISIX proxy.
+  OpenCode, and routes OpenAI requests through a per-job loopback proxy.
 inputs:
   force-bootstrap:
     description: Skip the shared dependency cache so the bootstrap path is exercised.
@@ -137,7 +137,7 @@ runs:
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/bootstrap_opencode_plugins.sh" "${{ steps.config.outputs.source-sha }}" "$GITHUB_ACTION_PATH/../../../scripts/wait_for_opencode.sh"
 
-    - name: Refresh OpenAI OAuth and start AISIX
+    - name: Refresh OpenAI OAuth and start loopback proxy
       shell: bash
       run: |
         set -Eeuo pipefail
@@ -146,60 +146,46 @@ runs:
         printf '::add-mask::%s\n' "${OPENAI_REFRESH_TOKEN:-}"
         printf '::add-mask::%s\n' "${OPENCODE_AUTH_CONTENT:-}"
         if [[ -z "${OPENAI_REFRESH_TOKEN:-}" && -z "${OPENCODE_AUTH_CONTENT:-}" ]]; then
-          printf 'ChatGPT OAuth credentials are not configured; skipping AISIX startup\n'
+          printf 'ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup\n'
           exit 0
         fi
         OPENAI_REFRESH_TOKEN="${OPENAI_REFRESH_TOKEN:-}" python3 scripts/refresh-token.py > "$RUNNER_TEMP/chatgpt-oauth.json"
         jq -e '.access_token != "" and .refresh_token != "" and (.expires_at | type == "number")' "$RUNNER_TEMP/chatgpt-oauth.json" >/dev/null
         OPENAI_ACCESS_TOKEN="$(jq -r '.access_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
         OPENAI_REFRESH_TOKEN="$(jq -r '.refresh_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
-        AISIX_CALLER_KEY="$(openssl rand -hex 32)"
+        OPENAI_PROXY_CALLER_KEY="$(openssl rand -hex 32)"
         printf '::add-mask::%s\n' "$OPENAI_ACCESS_TOKEN"
         printf '::add-mask::%s\n' "$OPENAI_REFRESH_TOKEN"
-        printf '::add-mask::%s\n' "$AISIX_CALLER_KEY"
-        export OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN AISIX_CALLER_KEY
+        printf '::add-mask::%s\n' "$OPENAI_PROXY_CALLER_KEY"
+        export OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENAI_PROXY_CALLER_KEY
+        export OPENAI_REFRESH_TOKEN_PERSIST=1
         printf '%s' "$OPENAI_ACCESS_TOKEN" > "$RUNNER_TEMP/chatgpt-access-token"
         chmod 600 "$RUNNER_TEMP/chatgpt-access-token"
-        python3 scripts/aisix_oauth.py
-        AISIX_DIR="$RUNNER_TEMP/aisix-oauth"
-        # renovate: datasource=docker depName=ghcr.io/api7/aisix
-        AISIX_VERSION=1.8.0
-        AISIX_IMAGE="ghcr.io/api7/aisix:$AISIX_VERSION"
-        docker pull "$AISIX_IMAGE" >/dev/null
-        docker run --rm --user "$(id -u):$(id -g)" --entrypoint aisix \
-          -v "$AISIX_DIR/config.yaml:/etc/aisix/config.yaml:ro" \
-          -v "$AISIX_DIR/resources.yaml:/etc/aisix/resources.yaml:ro" \
-          -e AISIX_CALLER_KEY \
-          "$AISIX_IMAGE" validate --resources /etc/aisix/resources.yaml
-        docker run --detach --rm --user "$(id -u):$(id -g)" --name aisix-oauth-proxy \
-          -v "$AISIX_DIR/config.yaml:/etc/aisix/config.yaml:ro" \
-          -v "$AISIX_DIR/resources.yaml:/etc/aisix/resources.yaml:ro" \
-          -e AISIX_CALLER_KEY \
-          -p 127.0.0.1:3000:3000 \
-          "$AISIX_IMAGE" >/dev/null
+        export OPENAI_ACCESS_TOKEN_EXPIRES_AT="$(jq -r '.expires_at' "$RUNNER_TEMP/chatgpt-oauth.json")"
+        proxy_log="$RUNNER_TEMP/openai-oauth-proxy.log"
+        nohup node --experimental-strip-types scripts/openai-oauth-proxy.ts >"$proxy_log" 2>&1 &
+        proxy_pid=$!
         for attempt in $(seq 1 30); do
-          if curl --silent --fail --max-time 2 \
-            -H "Authorization: Bearer $AISIX_CALLER_KEY" \
-            http://127.0.0.1:3000/v1/models >/dev/null; then
-            break
-          fi
-          if ((attempt == 30)); then
-            printf '::error::AISIX did not become ready\n' >&2
+          if [[ -s "$proxy_log" ]] && grep -Eq '^http://127\.0\.0\.1:[0-9]+$' "$proxy_log"; then break; fi
+          if ! kill -0 "$proxy_pid" 2>/dev/null || ((attempt == 30)); then
+            cat "$proxy_log" >&2 || true
+            printf '::error::OpenAI OAuth proxy did not become ready\n' >&2
             exit 1
           fi
           sleep 1
         done
+        OPENAI_PROXY_URL="$(head -n 1 "$proxy_log")/v1"
         github_token="${BACLUC_AGENT_GITHUB_TOKEN:-$GITHUB_TOKEN}"
         printf '%s' "$OPENAI_ACCESS_TOKEN" | GH_TOKEN="$github_token" gh secret set CHATGPT_ACCESS_TOKEN --repo "$GITHUB_REPOSITORY"
         printf '%s' "$OPENAI_REFRESH_TOKEN" | GH_TOKEN="$github_token" gh secret set CHATGPT_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY"
-        rm -f "$AISIX_DIR/config.yaml" "$AISIX_DIR/resources.yaml" "$RUNNER_TEMP/chatgpt-oauth.json"
+        rm -f "$RUNNER_TEMP/chatgpt-oauth.json"
         {
           printf 'OPENAI_ACCESS_TOKEN=\n'
           printf 'OPENAI_REFRESH_TOKEN=\n'
           printf 'OPENCODE_AUTH_CONTENT=\n'
           printf 'OPENAI_ACCESS_TOKEN_FILE=%s\n' "$RUNNER_TEMP/chatgpt-access-token"
-          printf 'AISIX_CALLER_KEY=%s\n' "$AISIX_CALLER_KEY"
-          printf 'AISIX_PROXY_URL=http://127.0.0.1:3000/v1\n'
-          printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$(jq -cn --arg key "$AISIX_CALLER_KEY" '{provider:{openai:{options:{baseURL:"http://127.0.0.1:3000/v1",apiKey:$key}}}}')"
+          printf 'OPENAI_PROXY_CALLER_KEY=%s\n' "$OPENAI_PROXY_CALLER_KEY"
+          printf 'OPENAI_PROXY_URL=%s\n' "$OPENAI_PROXY_URL"
+          printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$(jq -cn --arg url "$OPENAI_PROXY_URL" --arg key "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$url,apiKey:$key}}}}')"
         } >> "$GITHUB_ENV"
-        printf 'OpenAI OAuth is refreshed and routed through AISIX\n'
+        printf 'OpenAI OAuth is refreshed and routed through the loopback proxy\n'

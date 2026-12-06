@@ -216,7 +216,7 @@ jobs:
             [[ "$1" == openai/* ]] || return 0
             local slug="${1#openai/}"
             export OPENCODE_CONFIG_CONTENT
-            OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$AISIX_PROXY_URL" --arg apiKey "$AISIX_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
+            OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$OPENAI_PROXY_URL" --arg apiKey "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
           }
 
           requested="${MODEL_TEXT:-}"
@@ -407,10 +407,10 @@ jobs:
             fi
           fi
           requested_model="$model"
-          if [[ "$model" == openai/* ]] && [[ -n "${AISIX_PROXY_URL:-}" && -n "${AISIX_CALLER_KEY:-}" ]]; then
+          if [[ "$model" == openai/* ]] && [[ -n "${OPENAI_PROXY_URL:-}" && -n "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
             configure_openai_model "$model"
             printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
-            printf 'Model availability: requested %q is openai/* and AISIX OAuth proxy is ready; skipping fallback\n' "$model"
+            printf 'Model availability: requested %q is openai/* and OpenAI OAuth proxy is ready; skipping fallback\n' "$model"
             echo "model=${model}" >> "$GITHUB_OUTPUT"
             printf '\n\n\n\n\n\n'
             printf 'Chosen model is %s (source: %s)\n' "$model" "$model_source"
@@ -420,7 +420,7 @@ jobs:
           fi
           printf '::%s::\n' "$stop_token"
           if [[ "$model" == openai/* ]]; then
-            printf '::error::Model availability: requested %q is openai/* but no valid AISIX OAuth proxy is ready; cannot run openai models.\n' "$model" >&2
+            printf '::error::Model availability: requested %q is openai/* but no valid OpenAI OAuth proxy is ready; cannot run openai models.\n' "$model" >&2
             exit 1
           fi
           stop_token="$(openssl rand -hex 32)"

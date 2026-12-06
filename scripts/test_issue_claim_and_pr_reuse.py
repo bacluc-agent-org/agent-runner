@@ -1,0 +1,241 @@
+"""Pins and behavioural checks for the standing-run claim / open-PR reuse steps.
+
+The workflow logic is inlined in `.github/workflows/opencode.yml`: the checkout
+under `$RUNNER_TEMP/agent-runner` has no PR ref, so a new `scripts/*.py` could
+never be exercised by evidence runs. These tests slice the step bodies out of
+the workflow and execute them under bash with a `gh` shim, following
+`scripts/test_workflow_status_precedence.py`.
+"""
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+ROOT = Path(__file__).parents[1]
+OPENCODE_WORKFLOW = ROOT / ".github/workflows/opencode.yml"
+STANDING_MANAGER = ROOT / ".opencode/agent/standing-issue-manager.md"
+
+INDENT = " " * 10
+
+CLAIM_GATE = (
+    "steps.target-issue.outputs.issue_number != ''"
+    " && github.event_name == 'workflow_dispatch'"
+    " && env.AGENT == 'coordinator'"
+)
+OPEN_PRS_GATE = "steps.target-issue.outputs.issue_number != ''"
+RELEASE_GATE = "always() && steps.claim-issue.outputs.claimed == 'true'"
+TARGET_GATED = "always() && steps.target-issue.outputs.issue_number != ''"
+
+ISSUE_REPOSITORY = "bacluc-agent/agent-todo"
+GITHUB_REPOSITORY = "bacluc-agent-org/agent-runner"
+
+
+def _step_block(name):
+    content = OPENCODE_WORKFLOW.read_text()
+    start = content.index(f"- name: {name}")
+    end = content.find("\n\n      - name: ", start)
+    return content[start:] if end == -1 else content[start:end]
+
+
+def _step_body(name):
+    block = _step_block(name)
+    run = block.index("run: |\n") + len("run: |\n")
+    lines = block[run:].splitlines()
+    return "\n".join(line[len(INDENT) :] if line.startswith(INDENT) else line for line in lines)
+
+
+GH_SHIM = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$GH_CALLS"
+if [[ -n "${GH_STDOUT:-}" ]]; then printf '%s\\n' "$GH_STDOUT"; fi
+if [[ "${GH_STATUS:-0}" != 0 ]]; then exit "$GH_STATUS"; fi
+if [[ "${1:-}" == pr && "${2:-}" == list ]]; then
+  filter=""
+  previous=""
+  for arg in "$@"; do
+    if [[ "$previous" == --jq ]]; then filter="$arg"; fi
+    previous="$arg"
+  done
+  printf '%s' "${GH_PR_JSON:-[]}" | jq -r "$filter"
+fi
+exit 0
+"""
+
+
+def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        shim = bin_dir / "gh"
+        shim.write_text(GH_SHIM)
+        shim.chmod(0o755)
+        github_output = root / "github-output"
+        scripts_dir = root / "agent-runner" / "scripts"
+        scripts_dir.mkdir(parents=True)
+        (scripts_dir / "progress-reporting.txt").write_text("REPORTING-BLOCK\n")
+        environment = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            GITHUB_OUTPUT=str(github_output),
+            GH_CALLS=str(root / "gh-calls"),
+            GH_STATUS=str(gh_status),
+            GH_STDOUT=gh_stdout,
+            GH_PR_JSON="[]",
+            RUNNER_TEMP=str(root),
+            GITHUB_TOKEN="token-under-test",
+            ISSUE_NUMBER="99",
+            ISSUE_REPOSITORY=ISSUE_REPOSITORY,
+            GITHUB_REPOSITORY=GITHUB_REPOSITORY,
+        )
+        environment.update(extra_env or {})
+        result = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", fragment],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        calls_file = Path(environment["GH_CALLS"])
+        outputs = github_output.read_text() if github_output.exists() else ""
+        return result, outputs, calls_file.read_text() if calls_file.exists() else ""
+
+
+def _pr(number, branch, title, body=""):
+    return {
+        "number": number,
+        "url": f"https://github.com/{GITHUB_REPOSITORY}/pull/{number}",
+        "headRefName": branch,
+        "title": title,
+        "body": body,
+    }
+
+
+PR_FIXTURES = [
+    _pr(151, "issue-99-item-h-2026-12-05", "fix(model-cache): standing issue item h"),
+    _pr(153, "issue-99-item-h-audit", "fix(item-h): audit pass"),
+    _pr(900, "issue-999-other-issue", "unrelated work on another issue"),
+    _pr(154, "fix/issue-99-model-cache", "fix: mark failed models in the cache"),
+    _pr(155, "agent-run/99-47670083483", "agent-run: automated commit for issue 99"),
+    _pr(160, "feature/99-things", "feature: ninety-nine things", "no reference at all"),
+    _pr(170, "chore/tidy", "chore: tidy scripts", f"first line\nRefs {ISSUE_REPOSITORY}#99, item h only"),
+]
+
+
+def test_claim_and_reuse_gates_are_pinned():
+    claim = _step_block("Claim the issue for this run")
+    open_prs = _step_block("Find open PRs for the target issue")
+    release = _step_block("Release the issue claim")
+    assert f"if: {CLAIM_GATE}" in claim
+    assert "id: claim-issue" in claim
+    assert "continue-on-error: true" in claim
+    assert f"if: {OPEN_PRS_GATE}" in open_prs
+    assert "continue-on-error: true" in open_prs
+    assert f"if: {RELEASE_GATE}" in release
+    assert "continue-on-error: true" in release
+
+
+def test_release_step_runs_last_in_the_job():
+    names = re.findall(r"^      - name: (.+)$", OPENCODE_WORKFLOW.read_text(), re.M)
+    assert names[-1] == "Release the issue claim"
+    assert names.index("Release the issue claim") > names.index("Post run-result comment")
+
+
+def test_existing_target_gated_steps_keep_their_conditions():
+    for name in ("Ensure work is pushed", "Post run-result comment"):
+        assert f"if: {TARGET_GATED}" in _step_block(name)
+
+
+def test_claim_labels_the_issue_and_reports_success():
+    result, outputs, calls = _run(_step_body("Claim the issue for this run"))
+    assert result.returncode == 0, result.stderr
+    assert "claimed=true" in outputs.splitlines()
+    assert "label create agent-running" in calls
+    assert "--add-label agent-running" in calls
+
+
+def test_claim_fails_open_when_gh_rejects():
+    result, outputs, calls = _run(_step_body("Claim the issue for this run"), gh_status=1)
+    assert result.returncode == 0, result.stderr
+    assert "claimed=true" not in outputs
+    assert "could not ensure the agent-running label exists" in result.stdout
+    assert "--add-label agent-running" in calls
+
+
+def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue():
+    expected = {
+        f"- {pr['url']} (branch {pr['headRefName']})" for pr in PR_FIXTURES if pr["number"] in {151, 153, 154, 155, 170}
+    }
+    result, outputs, calls = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={"GH_PR_JSON": json.dumps(PR_FIXTURES)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls
+    lines = outputs.splitlines()
+    assert lines[0] == "pr_lines<<EOF" and lines[-1] == "EOF"
+    assert set(lines[1:-1]) == expected
+
+
+def test_open_pr_matcher_fails_open_when_gh_rejects():
+    result, outputs, calls = _run(_step_body("Find open PRs for the target issue"), gh_status=1)
+    assert result.returncode == 0, result.stderr
+    assert "No open PRs found for issue #99." in result.stdout
+    assert "pr_lines" not in outputs
+    assert "pr list" in calls
+
+
+def _prompt_assembly_fragment():
+    body = _step_body("Run coordinator")
+    start = body.index("coordinator_session_title='coordinator-run'")
+    return body[start : body.index("stop_token=", start)] + "printf '%s' \"$PROMPT\"\n"
+
+
+def test_prompt_injects_open_prs_before_the_task():
+    result, _, _ = _run(
+        _prompt_assembly_fragment(),
+        extra_env={
+            "MODEL": "M",
+            "PROMPT": "TASK",
+            "OPEN_PRS": "- https://x/pull/1 (branch b1)\n- https://x/pull/2 (branch b2)",
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Open pull requests for this issue:\n- https://x/pull/1 (branch b1)\n- https://x/pull/2 (branch b2)\n" in result.stdout
+    assert "Never open a duplicate pull request for the same item." in result.stdout
+    assert result.stdout.startswith("model: M \nOpen pull requests for this issue:")
+    assert result.stdout.index("Open pull requests") < result.stdout.index("TASK")
+
+
+def test_prompt_without_open_prs_keeps_the_previous_shape():
+    result, _, _ = _run(_prompt_assembly_fragment(), extra_env={"MODEL": "M", "PROMPT": "TASK", "OPEN_PRS": ""})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "model: M \nTASK\n\nREPORTING-BLOCK"
+
+
+def test_release_removes_the_claim_and_fails_open():
+    body = _step_body("Release the issue claim")
+    result, _, calls = _run(body)
+    assert result.returncode == 0, result.stderr
+    assert "--remove-label agent-running" in calls
+    assert "Released the agent-running claim on #99." in result.stdout
+
+    result, _, calls = _run(body, gh_status=1)
+    assert result.returncode == 0, result.stderr
+    assert "--remove-label agent-running" in calls
+    assert "it stays claimed until unlabelled by hand" in result.stdout
+
+
+def test_standing_issue_manager_defers_pr_lookup_to_the_runner():
+    text = STANDING_MANAGER.read_text()
+    for phrase in (
+        "agent-running",
+        "The runner claims the issue and injects the open pull",
+        "never put a pull request URL or branch in the dispatch prompt",
+    ):
+        assert phrase in text, phrase
+    for removed in ("gh pr list -R <repo>", "highest number", "look up its open pull request"):
+        assert removed not in text, removed

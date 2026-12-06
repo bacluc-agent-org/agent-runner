@@ -30,6 +30,9 @@ status=0
 prettier_ignore=".prettierignore.completion-check"
 trap 'rm -f "$prettier_ignore"' EXIT
 cat .gitignore .prettierignore 2> /dev/null > "$prettier_ignore" || true
+# uv and OpenCode create these before or during the check. Keep them ignored
+# even when a checkout's ignore files are missing or stale.
+printf '%s\n' .venv/ .pytest_cache/ __pycache__/ .playwright-cli/ .opencode/.gitignore >> "$prettier_ignore"
 printf '%s\n' "$prettier_ignore" >> "$prettier_ignore"
 while IFS= read -r entry; do
   if [[ -e "${entry%/}/.git" ]]; then printf '%s\n' "${entry%/}/"; fi

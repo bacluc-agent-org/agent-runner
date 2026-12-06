@@ -11,13 +11,21 @@ from pathlib import Path
 
 
 def _total_jiffies(proc_root):
-    fields = (Path(proc_root) / "stat").read_text().splitlines()[0].split()[1:]
-    return sum(int(value) for value in fields)
+    try:
+        fields = (Path(proc_root) / "stat").read_text().splitlines()[0].split()[1:]
+        return sum(int(value) for value in fields)
+    except (OSError, IndexError, ValueError):
+        return 0
 
 
 def _processes(proc_root):
     processes = {}
-    for entry in Path(proc_root).iterdir():
+    try:
+        entries = list(Path(proc_root).iterdir())
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError):
+        return processes
+    for entry in entries:
         if not entry.name.isdigit():
             continue
         try:
@@ -25,7 +33,7 @@ def _processes(proc_root):
             closing = stat.rfind(")")
             fields = stat[closing + 2 :].split()
             name = (entry / "comm").read_text().strip()
-            rss = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+            rss = int(fields[21]) * page_size
             processes[int(entry.name)] = (name, int(fields[11]) + int(fields[12]), rss)
         except (OSError, IndexError, ValueError):
             continue
@@ -44,7 +52,10 @@ def snapshot(proc_root="/proc", previous=None, elapsed=1.0):
         if old and total_delta > 0:
             cpu_percent = round(max(0.0, (cpu - old[1]) / total_delta * 100), 2)
         top.append({"pid": pid, "name": name, "cpu_percent": cpu_percent, "rss_bytes": rss})
-    load = os.getloadavg()
+    try:
+        load = list(os.getloadavg())
+    except (OSError, AttributeError):
+        load = []
     memory = {}
     try:
         for line in (proc_root / "meminfo").read_text().splitlines():
@@ -55,7 +66,7 @@ def snapshot(proc_root="/proc", previous=None, elapsed=1.0):
     result = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "process_count": len(current),
-        "load": list(load),
+        "load": load,
         "memory_bytes": {key: memory[key] for key in ("MemTotal", "MemAvailable") if key in memory},
         "top_cpu": sorted(top, key=lambda item: item["cpu_percent"], reverse=True)[:10],
         "top_rss": sorted(top, key=lambda item: item["rss_bytes"], reverse=True)[:10],
@@ -67,17 +78,28 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=float, default=15.0)
     parser.add_argument("--output", default=os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "runner-diagnostics.jsonl"))
+    parser.add_argument("--termination-metadata", default="")
     args = parser.parse_args()
     stopping = threading.Event()
+    termination_signal = None
 
-    def stop(_signum, _frame):
+    def stop(signum, _frame):
+        nonlocal termination_signal
+        termination_signal = signum
         stopping.set()
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     previous = None
     output = Path(args.output)
+    if output.exists() and not output.is_file():
+        print(f"runner diagnostics output is not a regular file: {output}", file=sys.stderr, flush=True)
+        return
     output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists() and output.stat().st_size and not output.read_bytes().endswith(b"\n"):
+        with output.open("a", encoding="utf-8") as stream:
+            stream.write("\n")
+            stream.flush()
     with output.open("a", encoding="utf-8") as stream:
         print(f"runner diagnostics started at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}", flush=True)
 
@@ -92,7 +114,29 @@ def main():
         write_snapshot()
         while not stopping.wait(args.interval):
             write_snapshot()
-        write_snapshot()
+        if args.termination_metadata:
+            try:
+                metadata_path = Path(args.termination_metadata)
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+            except (OSError, json.JSONDecodeError):
+                metadata = {}
+            if not isinstance(metadata, dict):
+                metadata = {}
+            record = {
+                "type": "termination_metadata",
+                **metadata,
+                "signal": signal.Signals(termination_signal).name if termination_signal else None,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            stream.write(json.dumps(record, sort_keys=True) + "\n")
+            stream.flush()
+            result, previous = snapshot(previous=previous, elapsed=args.interval)
+            result["final"] = True
+            stream.write(json.dumps(result, sort_keys=True) + "\n")
+            stream.flush()
+            print(json.dumps(result, sort_keys=True), flush=True)
+        else:
+            write_snapshot()
 
 
 if __name__ == "__main__":

@@ -86,17 +86,53 @@ class RunnerDiagnosticsTests(unittest.TestCase):
                 return self.stopped
 
         signal_handlers = {}
-        samples = iter(((self._sample("00"), (1, {})), (self._sample("01"), (2, {}))))
+        samples = iter(((self._sample("00"), (1, {})), (self._sample("01"), (2, {})), (self._sample("02"), (3, {}))))
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            sys, "argv", ["runner_diagnostics.py", "--interval", "0", "--output", str(Path(directory) / "diagnostics.jsonl")]
+            sys, "argv", ["runner_diagnostics.py", "--interval", "0", "--output", str(Path(directory) / "diagnostics.jsonl"), "--termination-metadata", str(Path(directory) / "metadata.json")]
         ), patch("runner_diagnostics.threading.Event", FakeEvent), patch(
             "runner_diagnostics.signal.signal", side_effect=lambda number, handler: signal_handlers.__setitem__(number, handler)
         ), patch("runner_diagnostics.snapshot", side_effect=lambda **_kwargs: next(samples)), patch(
             "sys.stdout", new_callable=io.StringIO
         ):
+            (Path(directory) / "metadata.json").write_text('{"classification":"signal-143","original_run_url":"https://github.com/o/r/actions/runs/1"}')
             main()
             artifact = (Path(directory) / "diagnostics.jsonl").read_text().splitlines()
-        self.assertEqual(len(artifact), 2)
+        records = [json.loads(line) for line in artifact]
+        self.assertEqual(records[-2]["type"], "termination_metadata")
+        self.assertEqual(records[-2]["classification"], "signal-143")
+        self.assertEqual(records[-1]["final"], True)
+        self.assertEqual(len(records), 3)
+
+    def test_partial_jsonl_tail_is_separated_from_appended_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "diagnostics.jsonl"
+            output.write_text('{"partial":')
+            metadata = Path(directory) / "metadata.json"
+            metadata.write_text('{"partial":')
+            samples = iter(((self._sample("00"), (1, {})), (self._sample("01"), (2, {}))))
+            class FinishedEvent:
+                def set(self):
+                    return None
+
+                def wait(self, _interval):
+                    return True
+
+            with patch.object(sys, "argv", ["runner_diagnostics.py", "--interval", "0", "--output", str(output), "--termination-metadata", str(metadata)]), patch(
+                "runner_diagnostics.threading.Event", FinishedEvent
+            ), patch("runner_diagnostics.signal.signal"), patch("runner_diagnostics.snapshot", side_effect=lambda **_kwargs: next(samples)), patch("sys.stdout", new_callable=io.StringIO):
+                main()
+            appended = output.read_text().splitlines()[1:]
+            self.assertTrue(all(isinstance(json.loads(line), dict) for line in appended))
+            self.assertEqual(json.loads(appended[-2])["type"], "termination_metadata")
+
+    def test_unavailable_proc_resources_do_not_crash_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory, patch("runner_diagnostics.os.getloadavg", side_effect=OSError), patch(
+            "runner_diagnostics.os.sysconf", side_effect=ValueError
+        ):
+            result, _ = snapshot(directory)
+        self.assertEqual(result["process_count"], 0)
+        self.assertEqual(result["memory_bytes"], {})
+        self.assertEqual(result["load"], [])
 
     @staticmethod
     def _sample(seconds):
@@ -109,7 +145,7 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         contents = workflow.read_text()
         self.assertNotIn("- name: Start runner diagnostics", contents)
         start = contents.split("- name: Run coordinator", 1)[1].split("- name: Fatal guard", 1)[0]
-        stop = contents.split("- name: Stop runner diagnostics", 1)[1].split("- name: Upload runner diagnostics", 1)[0]
+        stop = contents.split("- name: Stop runner diagnostics", 1)[1].split("- name: Stage surviving run evidence", 1)[0]
         self.assertIn("mkfifo", start)
         self.assertIn("setsid bash -c", start)
         self.assertIn("printf '%s\\n' \"$tee_pid\"", start)
@@ -124,8 +160,8 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         self.assertIn('kill -KILL -- "-$pid"', stop)
         self.assertIn('runner-diagnostics.tee.pid', stop)
         self.assertIn('wait "$tee_pid"', stop)
-        self.assertIn('if kill -0 "$tee_pid" 2>/dev/null; then', stop)
-        self.assertIn('Runner diagnostics tee $tee_pid did not exit.', stop)
+        self.assertIn('read_pid()', stop)
+        self.assertIn('rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"', stop)
         coordinator = start.index('timeout "${COORDINATOR_TIMEOUT}m"')
         self.assertLess(start.index("tee -a"), coordinator)
         self.assertLess(start.index("setsid bash -c"), coordinator)
@@ -174,6 +210,25 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", checkout)
         self.assertIn("token: ${{ github.token }}", checkout)
         self.assertNotIn("secrets.BACLUC_AGENT_GITHUB_TOKEN", checkout)
+
+    def test_failure_evidence_steps_are_always_run_and_include_all_evidence(self):
+        workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
+        contents = workflow.read_text()
+        for name in ("Classify coordinator termination", "Stop runner diagnostics", "Stage surviving run evidence", "Upload run evidence", "Emit loop-termination metrics", "Reconcile durable work"):
+            step = contents.split(f"- name: {name}", 1)[1].split("- name:", 1)[0]
+            self.assertIn("if: always()", step)
+        artifact = contents.split("- name: Stage surviving run evidence", 1)[1].split("- name: Upload run evidence", 1)[0]
+        for evidence in ("runner-diagnostics.jsonl", "coordinator.out", "opencode-fatal.json", "loop-metrics.json", "termination-metadata.json", "transcripts"):
+            self.assertIn(evidence, artifact)
+
+    def test_recovery_push_never_resets_or_suppresses_failed_commits(self):
+        workflow = Path(__file__).parent.parent / ".github/workflows/opencode.yml"
+        push = workflow.read_text().split("- name: Ensure work is pushed", 1)[1].split("- name: Emit loop-termination metrics", 1)[0]
+        self.assertNotIn("git checkout -B", push)
+        self.assertNotIn('git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true', push)
+        self.assertIn("git checkout -b", push)
+        self.assertIn("git push -u origin", push)
+        self.assertNotIn("--force", push)
 
 
 if __name__ == "__main__":

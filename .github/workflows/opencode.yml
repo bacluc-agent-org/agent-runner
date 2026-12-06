@@ -515,6 +515,64 @@ jobs:
             --mode ensure \
             --github-output "$GITHUB_OUTPUT"
 
+      - name: Discover interrupted work
+        id: recovery
+        if: always() && steps.target-issue.outputs.issue_number != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
+        run: |
+          set -Eeuo pipefail
+          recovery=$(python3 "$RUNNER_TEMP/agent-runner/scripts/update_progress_comment.py" \
+            --issue "$ISSUE_NUMBER" --repo "$ISSUE_REPOSITORY" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --mode recovery)
+          branch=$(jq -r '.branch // empty' <<<"$recovery")
+          remote_commit=''
+          if [[ -n "$branch" && "$branch" =~ ^[A-Za-z0-9._/-]+$ && "$branch" != *..* ]]; then
+            remote_commit=$(git ls-remote origin "refs/heads/$branch" | awk 'NR == 1 {print $1}')
+            if [[ -n "$remote_commit" ]]; then
+              git fetch origin "$branch"
+              if git show-ref --verify --quiet "refs/heads/$branch"; then
+                git checkout "$branch"
+                git merge --ff-only FETCH_HEAD
+              else
+                git checkout -b "$branch" FETCH_HEAD
+              fi
+              recovery=$(jq -c --arg commit "$remote_commit" '. + {branch_commit:$commit}' <<<"$recovery")
+            else
+              branch=''
+            fi
+          else
+            branch=''
+          fi
+          recovery=$(jq -c --arg branch "$branch" '. + {branch:$branch}' <<<"$recovery")
+          pull_request_records='[]'
+          while IFS= read -r pr_url; do
+            [[ -n "$pr_url" ]] || continue
+            pr_repo=$(sed -nE 's#^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/[0-9]+$#\1#p' <<<"$pr_url")
+            [[ -n "$pr_repo" ]] || continue
+            pr_record=$(gh pr view "$pr_url" -R "$pr_repo" --json url,headRefName,headRefOid 2>/dev/null || echo '{}')
+            if [[ "$(jq -r '.url // empty' <<<"$pr_record")" == "$pr_url" ]]; then
+              pull_request_records=$(jq -c --argjson record "$pr_record" '. + [$record]' <<<"$pull_request_records")
+            fi
+          done < <(jq -r '.pull_requests[]?' <<<"$recovery")
+          if [[ -n "$branch" && -n "$remote_commit" ]]; then
+            matching_pr=$(gh pr list -R "$GITHUB_REPOSITORY" --state all --head "$branch" --json url,headRefName,headRefOid \
+              | jq -c --arg branch "$branch" --arg commit "$remote_commit" '[.[] | select(.headRefName == $branch and .headRefOid == $commit)] | first // {}')
+            if [[ "$(jq -r '.url // empty' <<<"$matching_pr")" != '' ]]; then
+              pull_request_records=$(jq -c --argjson record "$matching_pr" '. + [$record]' <<<"$pull_request_records")
+              recovery=$(jq -c --argjson pr "$matching_pr" '. + {pull_request:$pr}' <<<"$recovery")
+            fi
+          fi
+          recovery=$(jq -c --argjson records "$pull_request_records" '. + {pull_request_records:$records}' <<<"$recovery")
+          {
+            echo "context=$recovery"
+            echo "branch=$(jq -r '.branch // empty' <<<"$recovery")"
+            echo "original_run_url=$(jq -r '.original_run_url // empty' <<<"$recovery")"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Recovery context: %s\n' "$recovery"
+
       - name: Validate selected model
         if: steps.select-model.outcome == 'success'
         shell: bash
@@ -542,17 +600,28 @@ jobs:
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_TIMEOUT: ${{ inputs.timeout_minutes || 120 }}
+          RECOVERY_BRANCH: ${{ steps.recovery.outputs.branch }}
+          RECOVERY_CONTEXT: ${{ steps.recovery.outputs.context }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OPENCODE_FATAL_STAGE: coordinator
           AGENT: ${{ inputs.agent || 'coordinator' }}
         run: |
           set -Eeuo pipefail
+          for file in "$RUNNER_TEMP/runner-diagnostics.jsonl" "$RUNNER_TEMP/runner-diagnostics.stdout" "$RUNNER_TEMP/coordinator.out" "$RUNNER_TEMP/termination-metadata.json" "$RUNNER_TEMP/runner-diagnostics.pid" "$RUNNER_TEMP/runner-diagnostics.python.pid" "$RUNNER_TEMP/runner-diagnostics.tee.pid"; do
+            if [[ ( -e "$file" || -L "$file" ) && ( ! -f "$file" || -L "$file" ) ]]; then rm -f -- "$file"; fi
+          done
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
           printf 'coordinator_started_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
           coordinator_session_title='coordinator-run'
           PROMPT=$(printf 'model: %s \n%s\n\n%s' "$MODEL" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
+          recovery_context="${RECOVERY_CONTEXT:-}"
+          if [[ "$recovery_context" != '{}' ]]; then
+            PROMPT+=$'\n\n<surviving-recovery-context>\n'
+            PROMPT+="$recovery_context"
+            PROMPT+=$'\n</surviving-recovery-context>\nResume identifiable work and reuse its branch and pull request. Never reset an existing branch or duplicate a commit or pull request.'
+          fi
           coordinator_standalone_args=(--standalone)
           unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT
           stop_token="$(openssl rand -hex 32)"
@@ -560,45 +629,6 @@ jobs:
           printf '::stop-commands::%s\n' "$stop_token"
           printf 'Final coordinator command: opencode run %s --agent coordinator --model %q --title %q\n' "${coordinator_standalone_args[*]}" "$MODEL" "$coordinator_session_title"
           printf 'Coordinator prompt:\n%s\n' "$PROMPT"
-          # shellcheck disable=SC2329
-          stop_diagnostics() {
-            local tee_pid='' pid='' python_pid=''
-            if [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
-              python_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.python.pid")
-              kill -TERM "$python_pid" 2>/dev/null || true
-              for _ in {1..10}; do
-                kill -0 "$python_pid" 2>/dev/null || break
-                sleep 1
-              done
-            fi
-            if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
-              pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
-              kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-              for _ in {1..10}; do
-                kill -0 -- "-$pid" 2>/dev/null || break
-                sleep 1
-              done
-              kill -KILL -- "-$pid" 2>/dev/null || true
-              wait "$pid" 2>/dev/null || true
-            fi
-            if [[ -s "$RUNNER_TEMP/runner-diagnostics.tee.pid" ]]; then
-              tee_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.tee.pid")
-              for _ in {1..10}; do
-                kill -0 "$tee_pid" 2>/dev/null || break
-                sleep 1
-              done
-              kill -KILL "$tee_pid" 2>/dev/null || true
-              wait "$tee_pid" 2>/dev/null || true
-            fi
-            rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"
-          }
-          # shellcheck disable=SC2329
-          on_coordinator_exit() {
-            local status=$?
-            stop_diagnostics
-            exit "$status"
-          }
-          trap on_coordinator_exit EXIT
           diagnostics_fifo="$RUNNER_TEMP/runner-diagnostics.fifo"
           rm -f "$diagnostics_fifo"
           mkfifo "$diagnostics_fifo"
@@ -606,12 +636,13 @@ jobs:
           tee_pid=$!
           printf '%s\n' "$tee_pid" > "$RUNNER_TEMP/runner-diagnostics.tee.pid"
           # shellcheck disable=SC2016
-          setsid bash -c 'python3 "$1" --output "$2" < /dev/null 2>&1 &
+          setsid bash -c 'python3 "$1" --output "$2" --termination-metadata "$3" < /dev/null 2>&1 &
             python_pid=$!
-            printf "%s\\n" "$python_pid" > "$3"
+            printf "%s\\n" "$python_pid" > "$4"
             wait "$python_pid"' _ \
             "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" \
             "$RUNNER_TEMP/runner-diagnostics.jsonl" \
+            "$RUNNER_TEMP/termination-metadata.json" \
             "$RUNNER_TEMP/runner-diagnostics.python.pid" > "$diagnostics_fifo" 2>&1 &
           diagnostics_pid=$!
           printf '%s\n' "$diagnostics_pid" > "$RUNNER_TEMP/runner-diagnostics.pid"
@@ -661,8 +692,58 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Classify coordinator termination
+        id: termination
+        if: always()
+        shell: bash
+        env:
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}
+          COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}
+          COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}
+          RUN_CONCLUSION: ${{ job.status }}
+          IS_CANCELLED: ${{ steps.coordinator.outcome == 'cancelled' || job.status == 'cancelled' }}
+          FATAL_GUARD_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
+        run: |
+          set +e
+          status="${COORDINATOR_STATUS:-}"
+          status_arg=()
+          [[ "$status" =~ ^[0-9]+$ ]] && status_arg=(--status "$status")
+          runner_lost=false
+          resource_failure=false
+          infrastructure_failure=false
+          if [[ "${COORDINATOR_STATUS:-}" == 0 && ( "${COORDINATOR_TEE_STATUS:-0}" != 0 || "$COORDINATOR_OUTCOME" != success || "$RUN_CONCLUSION" == failure ) ]]; then infrastructure_failure=true; fi
+          if grep -Eiq 'runner (was )?lost|lost communication with the server|runner communication failure' "$RUNNER_TEMP/coordinator.out" "$RUNNER_TEMP/runner-diagnostics.stdout" 2>/dev/null; then
+            runner_lost=true
+          fi
+          if grep -Eiq 'out of memory|oom-kill|no space left on device|resource exhausted' "$RUNNER_TEMP/coordinator.out" 2>/dev/null; then
+            resource_failure=true
+          fi
+          context=$(jq -cn \
+            --arg conclusion "$RUN_CONCLUSION" \
+            --arg fatal_reason "$FATAL_GUARD_REASON" \
+            --arg outcome "$COORDINATOR_OUTCOME" \
+            --argjson cancelled "$IS_CANCELLED" \
+            --argjson runner_lost "$runner_lost" \
+            --argjson resource_failure "$resource_failure" \
+            --argjson infrastructure_failure "$infrastructure_failure" \
+            '{conclusion:$conclusion,fatal_reason:$fatal_reason,outcome:$outcome,cancelled:$cancelled,runner_lost:$runner_lost,resource_failure:$resource_failure,infrastructure_failure:$infrastructure_failure}')
+          classification=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \
+            --classify-only --fallback-branch unused "${status_arg[@]}" --evidence "$context")
+          original_run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          recovery_url='${{ steps.recovery.outputs.original_run_url || '' }}'
+          [[ -z "$recovery_url" ]] || original_run_url="$recovery_url"
+          jq -cn --arg classification "$classification" --arg original_run_url "$original_run_url" \
+            --arg coordinator_outcome "$COORDINATOR_OUTCOME" --arg coordinator_status "$status" \
+            '{classification:$classification,original_run_url:$original_run_url,coordinator_outcome:$coordinator_outcome,coordinator_status:$coordinator_status}' \
+            > "$RUNNER_TEMP/termination-metadata.json"
+          {
+            echo "classification=$classification"
+            echo "original-run-url=$original_run_url"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Termination classification: %s\n' "$classification"
+
       - name: Update cache on coordinator failure
-        if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
+        if: always() && (steps.fatal-guard.outputs.fatal-model != '' || (failure() && steps.termination.outputs.classification == 'provider')) && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
         shell: bash
         env:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
@@ -690,68 +771,47 @@ jobs:
         env:
           COORDINATOR_SESSION_TITLE: coordinator-run
         run: |
-          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
+          if [[ ( -e "$RUNNER_TEMP/transcripts.log" || -L "$RUNNER_TEMP/transcripts.log" ) && ( ! -f "$RUNNER_TEMP/transcripts.log" || -L "$RUNNER_TEMP/transcripts.log" ) ]]; then rm -f -- "$RUNNER_TEMP/transcripts.log"; fi
+          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" 2>&1 | tee -a "$RUNNER_TEMP/transcripts.log" || true
 
       - name: Stop runner diagnostics
         if: always()
         shell: bash
+        env:
+          CLASSIFICATION: ${{ steps.termination.outputs.classification || 'unknown' }}
         run: |
-          set -u
-          tee_pid=''
-          if [[ -s "$RUNNER_TEMP/runner-diagnostics.tee.pid" ]]; then
-            tee_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.tee.pid")
-          fi
-          pid=''
-          if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
-            pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
-          fi
-          python_pid=''
-          if [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
-            python_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.python.pid")
-            kill -TERM "$python_pid" 2>/dev/null || true
-            for _ in {1..10}; do
-              kill -0 "$python_pid" 2>/dev/null || break
-              sleep 1
-            done
-          fi
-          if [[ -n "$pid" ]]; then
-            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-            for _ in {1..10}; do
-              kill -0 -- "-$pid" 2>/dev/null || break
-              sleep 1
-            done
-            kill -KILL -- "-$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
-            if kill -0 -- "-$pid" 2>/dev/null; then
-              echo "Runner diagnostics process group $pid did not exit." >&2
-              exit 1
-            fi
-          fi
-          if [[ -n "$tee_pid" ]]; then
-            for _ in {1..10}; do
-              kill -0 "$tee_pid" 2>/dev/null || break
-              sleep 1
-            done
-            kill -KILL "$tee_pid" 2>/dev/null || true
-            wait "$tee_pid" 2>/dev/null || true
-            if kill -0 "$tee_pid" 2>/dev/null; then
-              echo "Runner diagnostics tee $tee_pid did not exit." >&2
-              exit 1
-            fi
-          fi
-          rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"
+          set +e
+          read_pid() {
+            [[ -f "$1" && ! -p "$1" ]] || return 0
+            local value
+            value=$(cat "$1" 2>/dev/null)
+            [[ "$value" =~ ^[0-9]+$ ]] && printf '%s' "$value"
+          }
+          tee_pid=$(read_pid "$RUNNER_TEMP/runner-diagnostics.tee.pid")
+          pid=$(read_pid "$RUNNER_TEMP/runner-diagnostics.pid")
+          python_pid=$(read_pid "$RUNNER_TEMP/runner-diagnostics.python.pid")
+          [[ -z "$python_pid" ]] || kill -TERM "$python_pid" 2>/dev/null || true
+          [[ -z "$pid" ]] || kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+          for _ in {1..10}; do
+            [[ -z "$python_pid" ]] || kill -0 "$python_pid" 2>/dev/null || break
+            [[ -z "$pid" ]] || kill -0 -- "-$pid" 2>/dev/null || break
+            sleep 1
+          done
+          [[ -z "$pid" ]] || kill -KILL -- "-$pid" 2>/dev/null || true
+          [[ -z "$python_pid" ]] || kill -KILL "$python_pid" 2>/dev/null || true
+          [[ -z "$tee_pid" ]] || kill -KILL "$tee_pid" 2>/dev/null || true
+          [[ -z "$pid" ]] || wait "$pid" 2>/dev/null || true
+          [[ -z "$tee_pid" ]] || wait "$tee_pid" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/runner-diagnostics.fifo" 2>/dev/null || true
           {
             echo '## Runner diagnostics (latest snapshot)'
-            tail -n 1 "$RUNNER_TEMP/runner-diagnostics.jsonl" 2>/dev/null || echo 'No diagnostics snapshot was recorded.'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload runner diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: runner-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/runner-diagnostics.jsonl
-          if-no-files-found: ignore
+            echo "Termination classification: ${CLASSIFICATION:-unknown}"
+            if [[ -f "$RUNNER_TEMP/runner-diagnostics.jsonl" && ! -p "$RUNNER_TEMP/runner-diagnostics.jsonl" ]]; then
+              tail -n 1 "$RUNNER_TEMP/runner-diagnostics.jsonl" 2>/dev/null || true
+            else
+              echo 'No diagnostics snapshot was recorded.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       - name: Dump debug output
         if: always()
@@ -759,7 +819,8 @@ jobs:
         env:
           COORDINATOR_SESSION_TITLE: model-discovery
         run: |
-          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
+          if [[ ( -e "$RUNNER_TEMP/transcripts.log" || -L "$RUNNER_TEMP/transcripts.log" ) && ( ! -f "$RUNNER_TEMP/transcripts.log" || -L "$RUNNER_TEMP/transcripts.log" ) ]]; then rm -f -- "$RUNNER_TEMP/transcripts.log"; fi
+          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" 2>&1 | tee -a "$RUNNER_TEMP/transcripts.log" || true
 
       - name: Reconcile durable work
         if: always() && steps.target-issue.outputs.issue_number != ''
@@ -768,13 +829,17 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
-          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}
           COORDINATOR_STARTED_AT: ${{ steps.coordinator.outputs.coordinator_started_at }}
+          TERMINATION_CLASSIFICATION: ${{ steps.termination.outputs.classification || 'unknown' }}
+          ORIGINAL_RUN_URL: ${{ steps.termination.outputs.original-run-url }}
+          RECOVERY_BRANCH: ${{ steps.recovery.outputs.branch }}
+          RECOVERY_CONTEXT: ${{ steps.recovery.outputs.context }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          fallback_branch="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
+          fallback_branch="${RECOVERY_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}"
           progress_updated_at=''
           progress_body=''
           records_file="$RUNNER_TEMP/reconciliation-records"
@@ -811,12 +876,26 @@ jobs:
                   '$record + {kind:"pr",repository:$repository,issue_number:$issue,run_id:$run}' >> "$records_file"
               done || true
 
-           evidence=$(python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "$GITHUB_RUN_ID" "$fallback_branch" "$COORDINATOR_STARTED_AT" "$progress_updated_at" "$progress_body" "$records_file" <<'PY'
+           evidence=$(python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "$GITHUB_RUN_ID" "$fallback_branch" "$COORDINATOR_STARTED_AT" "$progress_updated_at" "$progress_body" "$records_file" "$TERMINATION_CLASSIFICATION" "$ORIGINAL_RUN_URL" "$RECOVERY_CONTEXT" <<'PY'
           import json
           import sys
 
-          repository, issue, run, fallback, started, updated, body, records_file = sys.argv[1:]
+          repository, issue, run, fallback, started, updated, body, records_file, classification, original_run_url, recovery_context = sys.argv[1:]
           records = [json.loads(line) for line in open(records_file) if line.strip()]
+          recovery = json.loads(recovery_context or "{}")
+          pull_request = recovery.get("pull_request") or {}
+          recovery_records = []
+          if recovery.get("branch_commit"):
+              recovery_records.append({
+                  "branch": recovery.get("branch", ""),
+                  "repository": repository,
+                  "issue_number": issue,
+                  "attribution": "recovery",
+                  "original_run_url": recovery.get("original_run_url", ""),
+                  "branch_commit": recovery["branch_commit"],
+                  "pr_url": pull_request.get("url", ""),
+                  "pr_commit": pull_request.get("headRefOid", ""),
+              })
           print(json.dumps({
               "repository": repository,
               "issue_number": issue,
@@ -825,13 +904,18 @@ jobs:
               "coordinator_started_at": started,
               "progress_updated_at": updated,
               "progress_body": body,
+              "classification": classification,
+              "original_run_url": original_run_url,
+              "recovery_records": recovery_records,
               "work_records": [record for record in records if record["kind"] == "work"],
               "pr_records": [record for record in records if record["kind"] == "pr"],
           }))
           PY
           )
+          status_arg=()
+          [[ "$COORDINATOR_STATUS" =~ ^[0-9]+$ ]] && status_arg=(--status "$COORDINATOR_STATUS")
           result=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \
-            --status "$COORDINATOR_STATUS" --evidence "$evidence" --fallback-branch "$fallback_branch")
+            "${status_arg[@]}" --classification "$TERMINATION_CLASSIFICATION" --evidence "$evidence" --fallback-branch "$fallback_branch")
           {
             echo "status=$(jq -r .status <<<"$result")"
             echo "branch=$(jq -r .branch <<<"$result")"
@@ -847,14 +931,13 @@ jobs:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
-          RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
+          RECOVERY_BRANCH: ${{ steps.recovery.outputs.branch }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          BRANCH_NAME="${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}"
+          BRANCH_NAME="${RECOVERY_BRANCH:-${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
-          WORK_BRANCH=""
 
           repo_dir="$GITHUB_WORKSPACE"
           [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
@@ -870,26 +953,38 @@ jobs:
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
 
-          # Remember where the coordinator left its work, so the run-result
-          # comment can point at it even when there is nothing left to push.
           current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
-            WORK_BRANCH="$current_branch"
+          if [[ "$BRANCH_NAME" == agent-run/* && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" && "$current_branch" != "master" && "$current_branch" != "stability-v2" ]]; then
+            BRANCH_NAME="$current_branch"
           fi
-
-          # Check if there are any changes to commit
-          if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
-            printf 'No changes in %s\n' "$repo_dir"
-          else
-            git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
-            git add -A
-            git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true
-            git push -u origin "$BRANCH_NAME" 2>/dev/null || {
-              # If origin push fails, try with token
-              token_url="${remote_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
-              git remote set-url origin "$token_url"
-              git push -u origin "$BRANCH_NAME"
-            }
+          if [[ "$current_branch" != "$BRANCH_NAME" ]]; then
+            if git ls-remote --exit-code --heads origin "$BRANCH_NAME" >/dev/null 2>&1; then
+              git fetch origin "$BRANCH_NAME"
+              if git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
+                git checkout "$BRANCH_NAME"
+                git merge --ff-only FETCH_HEAD
+              else
+                git checkout -b "$BRANCH_NAME" FETCH_HEAD
+              fi
+            elif git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
+              git checkout "$BRANCH_NAME"
+            else
+              git switch -c "$BRANCH_NAME"
+            fi
+          fi
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})"
+          fi
+          if [[ "$BRANCH_NAME" != main && "$BRANCH_NAME" != master && "$BRANCH_NAME" != stability-v2 ]]; then
+            {
+              echo "branch_name=${BRANCH_NAME}"
+              echo "branch_commit=$(git rev-parse HEAD)"
+            } >> "$GITHUB_OUTPUT"
+            if ! git push -u origin "$BRANCH_NAME"; then
+              printf 'Push rejected; branch %s may have diverged. No force push was attempted.\n' "$BRANCH_NAME" >&2
+              exit 1
+            fi
             PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${BRANCH_NAME})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
             PUSHED_SLUGS="${PUSHED_SLUGS}$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')\n"
@@ -905,15 +1000,9 @@ jobs:
               echo "pushed_slugs<<EOF"
               printf '%b' "$PUSHED_SLUGS"
               echo "EOF"
-              echo "branch_name=${BRANCH_NAME}"
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No changes to push.\n'
-            if [[ "$RECONCILED_PRESERVE" == true ]]; then
-              echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
-            elif [[ -n "$WORK_BRANCH" ]]; then
-              echo "branch_name=${WORK_BRANCH}" >> "$GITHUB_OUTPUT"
-            fi
           fi
           printf '::%s::\n' "$stop_token"
 
@@ -924,15 +1013,44 @@ jobs:
         env:
           LOOP_STEPS: "${{ steps.coordinator.outputs.steps || '0' }}"
           LOOP_PROGRESS_DELTA: "${{ steps.coordinator.outputs.progress_delta || '1' }}"
-          LOOP_FAILURE_MODE: "${{ steps.fatal-guard.outputs.failure_mode || steps.coordinator.outputs.failure_mode || 'unknown' }}"
+          LOOP_FAILURE_MODE: "${{ steps.termination.outputs.classification || steps.coordinator.outputs.failure_mode || 'unknown' }}"
           LOOP_TOKEN_ESTIMATE: "${{ steps.coordinator.outputs.token_estimate || '' }}"
         run: |
           set -Eeuo pipefail
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
+          if [[ ( -e "$GITHUB_WORKSPACE/loop-metrics.json" || -L "$GITHUB_WORKSPACE/loop-metrics.json" ) && ( ! -f "$GITHUB_WORKSPACE/loop-metrics.json" || -L "$GITHUB_WORKSPACE/loop-metrics.json" ) ]]; then rm -f -- "$GITHUB_WORKSPACE/loop-metrics.json"; fi
           python3 "$RUNNER_TEMP/agent-runner/scripts/loop_metrics.py"
           printf '::%s::\n' "$stop_token"
+
+      - name: Stage surviving run evidence
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          destination="$RUNNER_TEMP/run-evidence"
+          mkdir -p "$destination"
+          for file in \
+            "$RUNNER_TEMP/runner-diagnostics.jsonl" \
+            "$RUNNER_TEMP/runner-diagnostics.stdout" \
+            "$RUNNER_TEMP/coordinator.out" \
+            "$RUNNER_TEMP/opencode-fatal.json" \
+            "$RUNNER_TEMP/termination-metadata.json" \
+            "$GITHUB_WORKSPACE/loop-metrics.json"; do
+            if [[ -f "$file" && ! -p "$file" && ! -L "$file" ]]; then cp -- "$file" "$destination/$(basename "$file")" || true; fi
+          done
+          if [[ -f "$RUNNER_TEMP/transcripts.log" && ! -p "$RUNNER_TEMP/transcripts.log" && ! -L "$RUNNER_TEMP/transcripts.log" ]]; then
+            cp -- "$RUNNER_TEMP/transcripts.log" "$destination/transcripts.log" || true
+          fi
+
+      - name: Upload run evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: run-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/run-evidence/*
+          if-no-files-found: ignore
 
       - name: Post run-result comment
         if: always() && steps.target-issue.outputs.issue_number != ''
@@ -945,9 +1063,12 @@ jobs:
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
-          RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
+          RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'unknown' }}
+          CLASSIFICATION: ${{ steps.termination.outputs.classification || 'unknown' }}
+          ORIGINAL_RUN_URL: ${{ steps.termination.outputs.original-run-url }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
+          BRANCH_COMMIT: ${{ steps.push-work.outputs.branch_commit }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
           PUSHED_SLUGS: ${{ steps.push-work.outputs.pushed_slugs }}
         run: |
@@ -957,17 +1078,17 @@ jobs:
           RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
           # Determine status
-          if [[ -n "${FATAL_REASON:-}" ]]; then
-            STATUS="❌ fatal error: $FATAL_REASON"
-          else
-            case "${RECONCILED_STATUS:-genuine-failure}" in
-              completed) STATUS="✅ completed" ;;
-              completed-with-warning) STATUS="⚠️ completed-with-warning (preserved durable work)" ;;
-              timeout) STATUS="⚠️ timeout (coordinator exit ${COORDINATOR_STATUS:-124})" ;;
-              external-shutdown) STATUS="⚠️ external shutdown (coordinator exit ${COORDINATOR_STATUS:-143})" ;;
-              *) STATUS="❌ failed (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
-            esac
-          fi
+          case "${CLASSIFICATION:-unknown}" in
+            success) STATUS="✅ completed" ;;
+            timeout) STATUS="⚠️ timeout (coordinator exit ${COORDINATOR_STATUS:-124})" ;;
+            cancellation) STATUS="⚠️ cancelled" ;;
+            signal-143) STATUS="⚠️ signal termination (143)" ;;
+            runner-loss) STATUS="⚠️ runner loss" ;;
+            provider) STATUS="❌ provider failure: ${FATAL_REASON:-unknown}" ;;
+            resource) STATUS="❌ resource termination" ;;
+            application) STATUS="❌ application failure (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
+            *) STATUS="❌ unknown interruption" ;;
+          esac
 
           # Check for an existing PR in the fixed target repository.
           PR_URL=""
@@ -976,7 +1097,7 @@ jobs:
           fi
 
           if [[ -n "${BRANCH:-}" ]]; then
-            RUN_SUMMARY="branch \`$BRANCH\`"
+            RUN_SUMMARY="branch \`$BRANCH\`; commit \`${BRANCH_COMMIT:-unknown}\`"
           else
             RUN_SUMMARY="no branch"
           fi
@@ -1009,6 +1130,8 @@ jobs:
             --run-summary "$RUN_SUMMARY" \
             --result "$STATUS" \
             --failure-reason "${FATAL_REASON:-}" \
+            --classification "$CLASSIFICATION" \
+            --original-run-url "$ORIGINAL_RUN_URL" \
             --pr-url "$PR_URL" \
             --mode finish \
             --github-output "$GITHUB_OUTPUT" \

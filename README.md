@@ -212,6 +212,17 @@ in Docker and exits non-zero if any check fails:
 `.github/workflows/ci.yml` runs the same script on every push to `main` and
 every pull request.
 
+## Hosted-runner interruption limits
+
+Hosted-runner loss can prevent cleanup and artifact publication. Repository
+code cannot repair a lost runner; recovery depends on GitHub state that survived
+the interruption and a later reconciliation run. See
+[standing issue #519](https://github.com/bacluc-agent-org/agent-runner/issues/519),
+[PR #18](https://github.com/bacluc-agent-org/agent-runner/pull/18), and
+[run 47557101778](https://github.com/bacluc-agent-org/agent-runner/actions/runs/47557101778/job/145789744802)
+(the issue and run were not independently verifiable via API at the time of
+writing; they likely refer to [bacluc-agent/agent-todo#519](https://github.com/bacluc-agent/agent-todo/issues/519)).
+
 ## Examples: from idea to merged change
 
 The examples below are text excerpts rendered from the real issue, pull

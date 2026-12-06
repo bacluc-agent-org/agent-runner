@@ -9,12 +9,65 @@ WORKFLOW = Path(__file__).parents[1] / ".github/workflows/opencode.yml"
 
 
 def test_status_classification_prefers_exit_code_over_durable_evidence():
-    assert reconcile_runner.classify(0, True) == "completed"
-    assert reconcile_runner.classify(1, True) == "completed-with-warning"
-    assert reconcile_runner.classify(1, False) == "genuine-failure"
-    assert reconcile_runner.classify(124, True) == "timeout"
-    assert reconcile_runner.classify(143, True) == "external-shutdown"
-    assert reconcile_runner.classify(2, True) == "genuine-failure"
+    assert reconcile_runner.classify(0, durable=True) == "success"
+    assert reconcile_runner.classify(1, durable=True) == "application"
+    assert reconcile_runner.classify(1, durable=False) == "application"
+    assert reconcile_runner.classify(124, durable=True) == "timeout"
+    assert reconcile_runner.classify(143, durable=True) == "signal-143"
+    assert reconcile_runner.classify(2, durable=True) == "application"
+
+
+def test_interruption_classification_precedence_and_no_false_success():
+    classify = reconcile_runner.classify
+    cases = (
+        (124, {"cancelled": True}, "timeout"),
+        (143, {"cancelled": True}, "cancellation"),
+        (143, {}, "signal-143"),
+        (2, {"runner_lost": True}, "runner-loss"),
+        (2, {"fatal_reason": "provider auth"}, "provider"),
+        (2, {"resource_failure": True}, "resource"),
+        (0, {"infrastructure_failure": True}, "unknown"),
+        (0, {"conclusion": "failure"}, "unknown"),
+        (2, {}, "application"),
+        (None, {}, "unknown"),
+        (0, {"fatal_reason": "provider auth"}, "provider"),
+    )
+    for status, context, expected in cases:
+        assert classify(status, **context) == expected
+
+
+def test_run_conclusion_and_ambiguous_runner_loss_are_classified_safely():
+    assert reconcile_runner.classify(None, conclusion="timed_out") == "timeout"
+    assert reconcile_runner.classify(None, conclusion="cancelled") == "cancellation"
+    assert reconcile_runner.classify(2, runner_lost=False) == "application"
+    assert reconcile_runner.classify(None) == "unknown"
+
+
+def test_durable_evidence_and_untrusted_success_override_never_hide_failure():
+    result = reconcile_runner.reconcile(143, {"branch_records": [{"branch": "work"}]}, "agent-run/1-2", "success")
+    assert result["status"] == "signal-143"
+    assert result["preserve"] is False
+
+
+def test_recovery_reuses_only_identity_and_commit_matched_branch_and_pr():
+    evidence = {
+        "repository": "owner/repo",
+        "issue_number": 12,
+        "original_run_url": "https://github.com/owner/repo/actions/runs/44",
+        "recovery_records": [{
+            "branch": "topic",
+            "repository": "owner/repo",
+            "issue_number": 12,
+            "attribution": "recovery",
+            "original_run_url": "https://github.com/owner/repo/actions/runs/44",
+            "branch_commit": "abc123",
+            "pr_url": "https://github.com/owner/repo/pull/9",
+            "pr_commit": "abc123",
+        }],
+    }
+    assert reconcile_runner.reconcile(1, evidence, "agent-run/12-55")["branch"] == "topic"
+    evidence["recovery_records"][0]["pr_commit"] = "different"
+    assert reconcile_runner.reconcile(1, evidence, "agent-run/12-55")["branch"] == "agent-run/12-55"
 
 
 def test_initial_progress_comment_is_not_durable_evidence():
@@ -45,7 +98,7 @@ def test_reconcile_reuses_existing_branch_and_does_not_retry():
         "agent-run/299-123",
     )
     assert result == {
-        "status": "completed-with-warning",
+        "status": "application",
         "branch": "feature",
         "retry": False,
         "preserve": True,
@@ -68,7 +121,7 @@ def test_unrelated_branches_and_prs_are_ignored():
         "agent-run/299-123",
     )
     assert result["branch"] == "agent-run/299-123"
-    assert result["status"] == "genuine-failure"
+    assert result["status"] == "application"
 
 
 def test_correlated_branch_only_record_is_reused_but_historical_issue_match_is_ignored():
@@ -86,7 +139,7 @@ def test_correlated_branch_only_record_is_reused_but_historical_issue_match_is_i
         "agent-run/299-123",
     )
     assert result["branch"] == "pushed-by-this-run"
-    assert result["status"] == "completed-with-warning"
+    assert result["status"] == "application"
 
 
 def test_exact_fallback_branch_correlation_is_reusable_without_run_attribution():
@@ -103,7 +156,7 @@ def test_exact_fallback_branch_correlation_is_reusable_without_run_attribution()
         "agent-run/299-123",
     )
     assert result["branch"] == "agent-run/299-123"
-    assert result["status"] == "completed-with-warning"
+    assert result["status"] == "application"
 
 
 def test_missing_repository_identity_is_not_attributable():
@@ -112,7 +165,7 @@ def test_missing_repository_identity_is_not_attributable():
         {"work_records": [{"branch": "attacker", "attribution": "run"}]},
         "agent-run/299-123",
     )
-    assert result["status"] == "genuine-failure"
+    assert result["status"] == "application"
     assert result["branch"] == "agent-run/299-123"
 
 
@@ -126,7 +179,7 @@ def test_missing_issue_identity_is_not_attributable():
         },
         "agent-run/299-123",
     )
-    assert result["status"] == "genuine-failure"
+    assert result["status"] == "application"
     assert result["branch"] == "agent-run/299-123"
 
 
@@ -140,7 +193,7 @@ def test_missing_run_identity_is_not_attributable():
         },
         "agent-run/299-123",
     )
-    assert result["status"] == "genuine-failure"
+    assert result["status"] == "application"
     assert result["branch"] == "agent-run/299-123"
 
 
@@ -155,7 +208,7 @@ def test_missing_fallback_identity_is_not_attributable():
         },
         "agent-run/299-123",
     )
-    assert result["status"] == "genuine-failure"
+    assert result["status"] == "application"
     assert result["branch"] == "agent-run/299-123"
 
 
@@ -171,7 +224,7 @@ def test_historical_progress_urls_are_not_durable():
 def test_reconcile_uses_fallback_only_without_durable_work():
     result = reconcile_runner.reconcile(1, {}, "agent-run/299-123")
     assert result == {
-        "status": "genuine-failure",
+        "status": "application",
         "branch": "agent-run/299-123",
         "retry": True,
         "preserve": False,
@@ -186,7 +239,7 @@ def test_cli_emits_json():
         capture_output=True,
         text=True,
     )
-    assert json.loads(completed.stdout)["status"] == "external-shutdown"
+    assert json.loads(completed.stdout)["status"] == "signal-143"
 
 
 def test_cli_treats_empty_or_malformed_evidence_as_no_durable_work():
@@ -199,7 +252,7 @@ def test_cli_treats_empty_or_malformed_evidence_as_no_durable_work():
             text=True,
         )
         assert json.loads(completed.stdout) == {
-            "status": "genuine-failure",
+            "status": "application",
             "branch": "agent-run/1-2",
             "retry": True,
             "preserve": False,
@@ -213,7 +266,7 @@ def test_malformed_record_fields_are_no_durable_work():
             {"work_records": field, "pr_records": field},
             "agent-run/1-2",
         ) == {
-            "status": "genuine-failure",
+            "status": "application",
             "branch": "agent-run/1-2",
             "retry": True,
             "preserve": False,

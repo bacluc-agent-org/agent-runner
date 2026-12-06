@@ -16,6 +16,10 @@ def test_progress_reporting_contains_coordinator_completion_contract():
     assert "state it plainly" in contract
     assert "AGENT_RESULT: NO_CODE_CHANGE" in contract
     assert "observable delivery" in contract
+    assert "Never silently skip or decline a reviewer-requested change as complicated or infeasible" in contract
+    assert "attempt it as far as reasonably possible" in contract
+    assert "concrete explanation" in contract
+    assert "progress comment or PR reply" in contract
 
 
 def test_opencode_workflow_injects_progress_reporting_contract():

@@ -147,6 +147,8 @@ firefox = {
     "enabled": True,
 }
 
+firefox_gmail = {"enabled": True}
+
 firefox_taskbar_tabs = {
     "enabled": True,
     "tabs": {

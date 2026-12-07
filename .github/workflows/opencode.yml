@@ -668,10 +668,7 @@ jobs:
         id: loop-metrics
         shell: bash
         env:
-          LOOP_STEPS: "${{ steps.coordinator.outputs.steps || '0' }}"
-          LOOP_PROGRESS_DELTA: "${{ steps.coordinator.outputs.progress_delta || '1' }}"
           LOOP_FAILURE_MODE: "${{ steps.fatal-guard.outputs.failure_mode || steps.coordinator.outputs.failure_mode || 'unknown' }}"
-          LOOP_TOKEN_ESTIMATE: "${{ steps.coordinator.outputs.token_estimate || '' }}"
         run: |
           set -Eeuo pipefail
           stop_token="$(openssl rand -hex 32)"

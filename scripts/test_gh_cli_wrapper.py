@@ -174,6 +174,41 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["pr", "view"], False, TEST_ALIAS_STATUS="1")
         self.call(["pr", "view"], TEST_ALIASES="co: pr checkout\n")
 
+    def test_removed_builtins_denied(self):
+        for argv in (
+            ["secret", "set", "OPENCODE_AUTH_JSON", "-R", "bacluc-agent-org/agent-runner", "--body", "x"],
+            ["variable", "set", "V", "-R", "BacLuc/r"],
+            ["auth", "token"],
+            ["config", "set", "editor", "vim"],
+            ["release", "create", "v1", "-R", "BacLuc/r"],
+            ["ssh-key", "add", "--file", "k.pub"],
+            ["gpg-key", "add", "k.asc"],
+            ["cache", "delete", "-R", "BacLuc/r"],
+            ["codespace", "create"],
+            ["org", "list"],
+            ["status"],
+            ["browse", "BacLuc/r"],
+            ["completion", "bash"],
+            ["gist", "create", "f.txt"],
+            ["ruleset", "check"],
+        ):
+            self.call(argv, False)
+
+    def test_agent_critical_builtins_still_allowed(self):
+        for argv in (
+            ["api", "repos/BacLuc/r/issues/1/comments", "-fbody=test"],
+            ["pr", "view", "1", "-R", "BaClUc-AgEnT/r"],
+            ["issue", "comment", "1", "-R", "BacLuc/r", "--body", "x"],
+            ["run", "list", "-R", "BacLuc/r"],
+            ["workflow", "run", "ci.yml", "--ref", "b", "-R", "bacluc-agent-org/agent-runner"],
+            ["label", "list", "-R", "BacLuc/r"],
+            ["project", "list", "--owner", "bacluc-agent-org"],
+            ["repo", "view", "BacLuc/r"],
+            ["version"],
+        ):
+            self.call(argv)
+        self.call(["pr", "create", "-R", "ecamp/ecamp3"], False)
+
     def test_subsequent_step_probe(self):
         result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--verify-installed"],
                                 env=self.env, capture_output=True, text=True)

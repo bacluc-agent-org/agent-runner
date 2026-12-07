@@ -181,9 +181,8 @@ def main():
         deny("real gh backend is missing or recursive; reinstall the guard")
     args = sys.argv[1:]
     if not args or args[0] not in {
-        "api", "auth", "browse", "cache", "codespace", "completion", "config", "gist", "gpg-key",
-        "help", "issue", "label", "org", "pr", "project", "release", "repo", "ruleset", "run",
-        "search", "secret", "ssh-key", "status", "variable", "workflow", "version", "--version", "--help",
+        "api", "help", "issue", "label", "pr", "project", "repo", "run", "search",
+        "version", "workflow", "--version", "--help",
     }:
         deny("only builtin commands are supported; aliases and extensions are disabled")
     aliases = subprocess.run([backend, "alias", "list"], capture_output=True, text=True)

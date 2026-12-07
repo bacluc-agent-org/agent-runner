@@ -18,6 +18,7 @@ fi
 : > "$output_file"
 setsid opencode run --agent "$agent" --model "$model" --title "$title" "$prompt" > "$output_file" 2>&1 &
 child_pid=$!
+process_group=$child_pid
 tail -n +1 -f "$output_file" &
 tail_pid=$!
 
@@ -35,7 +36,25 @@ storage_state() {
     printf 'none\n'
     return
   }
-  find "$storage_dir" -type f -printf '%p %T@ %s\n' 2> /dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+  mapfile -t session_ids < <(
+    while IFS= read -r -d '' session_file; do
+      jq -r --arg title "$title" 'select(.title == $title) | .id // empty' "$session_file" 2> /dev/null || true
+    done < <(find "$storage_dir/session" -type f -name '*.json' -print0 2> /dev/null)
+  )
+  ((${#session_ids[@]})) || {
+    printf 'none\n'
+    return
+  }
+  while IFS= read -r -d '' storage_file; do
+    for session_id in "${session_ids[@]}"; do
+      case "$storage_file" in
+        */"$session_id".json | */"$session_id"/*)
+          stat -c '%p %T@ %s' "$storage_file"
+          break
+          ;;
+      esac
+    done
+  done < <(find "$storage_dir" -type f -print0 2> /dev/null) | LC_ALL=C sort | sha256sum | cut -d' ' -f1
 }
 
 last_storage=$(storage_state)
@@ -43,12 +62,11 @@ cleanup_done=0
 cleanup() {
   ((cleanup_done)) && return
   cleanup_done=1
-  if kill -0 "$child_pid" 2> /dev/null; then
-    kill -TERM -- "-$child_pid" 2> /dev/null || true
-    sleep 1
-    kill -KILL -- "-$child_pid" 2> /dev/null || true
-    wait "$child_pid" 2> /dev/null || true
-  fi
+  # Kill the process group even after the leader exits, so background descendants cannot be orphaned.
+  kill -TERM -- "-$process_group" 2> /dev/null || true
+  sleep 1
+  kill -KILL -- "-$process_group" 2> /dev/null || true
+  wait "$child_pid" 2> /dev/null || true
   kill "$tail_pid" 2> /dev/null || true
   wait "$tail_pid" 2> /dev/null || true
 }
@@ -96,8 +114,15 @@ fi
 
 kill "$tail_pid" 2> /dev/null || true
 wait "$tail_pid" 2> /dev/null || true
-printf '%s\n' "$opencode_status" > "$status_file"
+status_write_failed=0
+if ! printf '%s\n' "$opencode_status" > "$status_file"; then
+  status_write_failed=1
+fi
 printf '%s\n' "$failure_mode" > "$RUNNER_TEMP/coordinator-failure-mode"
 if [[ -n "$failure_mode" ]]; then
   exit 124
 fi
+if ((status_write_failed)) && ((opencode_status == 0)); then
+  opencode_status=1
+fi
+exit "$opencode_status"

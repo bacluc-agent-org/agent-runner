@@ -60,20 +60,20 @@ on:
           - openai/gpt-5.6-luna
           - openai/gpt-4o-mini
       timeout_minutes:
-        description: Job timeout in minutes
+        description: Job timeout in positive integer minutes
         required: false
-        type: number
-        default: 120
+        type: string
+        default: "120"
       discovery_timeout_minutes:
         description: Model discovery timeout in minutes
         required: false
         type: number
         default: 5
       no_output_timeout_minutes:
-        description: Coordinator no-output timeout in minutes
+        description: Coordinator no-output timeout in positive integer minutes
         required: false
-        type: number
-        default: 15
+        type: string
+        default: "15"
       agent:
         description: OpenCode agent to run
         required: false
@@ -95,15 +95,15 @@ on:
         required: false
         type: string
       timeout_minutes:
-        description: Job timeout in minutes
+        description: Job timeout in positive integer minutes
         required: false
-        type: number
-        default: 120
+        type: string
+        default: "120"
       no_output_timeout_minutes:
-        description: Coordinator no-output timeout in minutes
+        description: Coordinator no-output timeout in positive integer minutes
         required: false
-        type: number
-        default: 15
+        type: string
+        default: "15"
       agent:
         description: OpenCode agent to run
         required: false

@@ -14,7 +14,9 @@ case "$FAKE_MODE" in
   silent) while :; do :; done ;;
   periodic) for i in {1..4}; do printf 'progress %s\\n' "$i"; sleep 1; done ;;
   child) (sleep 30) & printf '%s\\n' $! > "$FAKE_CHILD_FILE"; wait ;;
-  storage) while :; do mkdir -p "$HOME/.local/share/opencode/storage"; printf x >> "$HOME/.local/share/opencode/storage/session"; sleep 1; done ;;
+   storage) mkdir -p "$HOME/.local/share/opencode/storage/session" "$HOME/.local/share/opencode/storage/message/coordinator"; printf '%s\n' '{"id":"coordinator","title":"coordinator-run"}' > "$HOME/.local/share/opencode/storage/session/coordinator.json"; while :; do printf x >> "$HOME/.local/share/opencode/storage/message/coordinator/progress"; sleep 1; done ;;
+   unrelated-storage) mkdir -p "$HOME/.local/share/opencode/storage/session"; printf '%s\n' '{"id":"coordinator","title":"coordinator-run"}' > "$HOME/.local/share/opencode/storage/session/coordinator.json"; while :; do printf x >> "$HOME/.local/share/opencode/storage/unrelated"; done ;;
+   orphan) (sleep 30) & printf '%s\n' $! > "$FAKE_CHILD_FILE"; exit 0 ;;
 esac
 """
 
@@ -117,12 +119,60 @@ def test_silent_parent_with_live_child_is_spared(tmp_path):
     assert not _alive(int((tmp_path / "child").read_text()))
 
 
-def test_storage_activity_counts_as_progress(tmp_path):
+def test_coordinator_storage_activity_counts_as_progress(tmp_path):
     process, _, _, runner_temp = run_block(tmp_path, "storage")
     combined = process.stdout + process.stderr
     assert process.returncode == 124
     assert "zero-progress" not in combined
     assert (runner_temp / "coordinator-failure-mode").read_text().strip() == "timeout"
+
+
+def test_unrelated_storage_activity_does_not_count_as_progress(tmp_path):
+    process, _, elapsed, runner_temp = run_block(tmp_path, "unrelated-storage", total=10, idle=2)
+    combined = process.stdout + process.stderr
+    assert process.returncode == 124
+    assert "zero-progress" in combined
+    assert elapsed < 8
+    assert (runner_temp / "coordinator-failure-mode").read_text().strip() == "zero-progress"
+
+
+def test_early_exit_cleans_orphaned_process_group(tmp_path):
+    process, _, _, _ = run_block(tmp_path, "orphan")
+    assert process.returncode == 0
+    child_pid = int((tmp_path / "child").read_text())
+    for _ in range(20):
+        if not _alive(child_pid):
+            break
+        time.sleep(0.1)
+    assert not _alive(child_pid)
+
+
+def test_nonzero_opencode_status_survives_unavailable_status_file(tmp_path):
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "opencode"
+    stub.write_text("#!/usr/bin/env bash\nexit 7\n", encoding="utf-8")
+    stub.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            WATCHDOG,
+            str(tmp_path / "out"),
+            "1",
+            "1",
+            str(tmp_path / "missing" / "status"),
+            "agent",
+            "model",
+            "title",
+            "prompt",
+        ],
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": str(runner_temp), "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 7
 
 
 def test_invalid_timeout_is_rejected(tmp_path):
@@ -136,12 +186,23 @@ def test_invalid_timeout_is_rejected(tmp_path):
     assert not (tmp_path / "status").exists()
 
 
+def test_fractional_timeout_is_rejected(tmp_path):
+    result = subprocess.run(
+        ["bash", WATCHDOG, str(tmp_path / "out"), "1.5", "1", str(tmp_path / "status"), "agent", "model", "title", "prompt"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+
+
 def test_workflow_wires_watchdog_and_fences_diagnostic():
     workflow = open(WORKFLOW, encoding="utf-8").read()
     assert workflow.count("no_output_timeout_minutes:") == 2
     assert 'NO_OUTPUT_TIMEOUT_MINUTES: ${{ inputs.no_output_timeout_minutes || 15 }}' in workflow
     assert 'bash "$watchdog_script" "$RUNNER_TEMP/coordinator.out" "$COORDINATOR_TIMEOUT" "$NO_OUTPUT_TIMEOUT_MINUTES"' in workflow
     assert 'echo "failure_mode=$(cat "$RUNNER_TEMP/coordinator-failure-mode")" >> "$GITHUB_OUTPUT"' in workflow
+    assert "type: string\n        default: \"120\"" in workflow
+    assert "type: string\n        default: \"15\"" in workflow
     assert 'cat "$RUNNER_TEMP/coordinator-diagnostic"' in workflow
     coordinator = coordinator_block()
     assert "timeout \"${COORDINATOR_TIMEOUT}m\" opencode run" not in coordinator

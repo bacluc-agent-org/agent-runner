@@ -26,7 +26,20 @@ into `human review` and minimize the time items spend in `in progress`.
 
 Ensure open issues that are not standing tasks from the issue repository are on the project, and ensure
 pull requests created for those issues are on the project. Move items to the
-status that matches their current state. Do not close issues automatically.
+status that matches their current state.
+If, after freshly reading an item's issue, its sole `<!-- agent-progress -->`
+comment, and its linked pull requests, you conclude that no eligible agent
+action exists for the item under these rules — only a human can answer an open
+review question, unblock a dependency, or approve a direction — set the item's
+`Kanban Status` to `human review` and record the specific reason in that sole
+`<!-- agent-progress -->` comment. Never keep such an item in, or return it to,
+`refined` or `in progress`. Name the exact blocker with an absolute URL
+(unanswered review thread, missing review run, blocking dependency), never a
+vague phrase such as "no eligible item". Report the move as a `status
+transition` with the before/after statuses (`refined`/`in progress` → `human review`)
+and the recorded reason; where the blocker matches a skipped dispatch candidate, reuse the exact line format
+`skip #<n>: <absolute URL>: <blocking condition> (evidence: <absolute URL>)`.
+Do not close issues automatically.
 When a backlog item is ready for an agent, dispatch the `opencode.yml`
 workflow with the issue number, a precise task prompt, and the
 `coordinator` agent. Dispatch at most `MAX_AGENT_DISPATCHES` items, defaulting

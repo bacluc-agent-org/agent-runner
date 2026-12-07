@@ -159,8 +159,10 @@ def graphql_tokens(query):
 
 def has_update_field_mutation(query):
     tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|[{}():]", _graphql_clean(query))
+    if not tokens or tokens[0] != "mutation":
+        return False
     brace_depth = paren_depth = 0
-    operation = previous = None
+    previous = None
     for index, token in enumerate(tokens):
         if token == "{":
             brace_depth += 1
@@ -170,11 +172,9 @@ def has_update_field_mutation(query):
             paren_depth += 1
         elif token == ")":
             paren_depth -= 1
-        elif token in {"query", "mutation"} and brace_depth == 0:
-            operation = token
         elif token == "updateProjectV2ItemFieldValue":
             following = tokens[index + 1] if index + 1 < len(tokens) else None
-            if (operation == "mutation" and brace_depth == 1 and paren_depth == 0
+            if (brace_depth == 1 and paren_depth == 0
                     and previous != ":" and following != ":"):
                 return True
         previous = token

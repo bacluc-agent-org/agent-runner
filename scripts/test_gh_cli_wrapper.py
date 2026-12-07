@@ -142,6 +142,9 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "graphql", "-f", "query=mutation { updateProjectV2ItemFieldValue(input: {projectId: id, itemId: id, fieldId: id, value: {unsupportedField: id}}) { projectV2Item { id } } }"], False)
         self.call(["api", "graphql", "-f", "query=mutation { updateProjectV2ItemPosition(input: {projectId: id, itemId: id, afterId: null}) { projectV2Item { id } } }", "-f", "fieldId=id", "-f", "singleSelectOptionId=id"], False)
         self.call(["api", "graphql", "-f", "query=query { organization(login: owner) { projectV2(number: number) { id } } }", "-f", "fieldId=id", "-f", "singleSelectOptionId=id"], False)
+        # Denied: "mutation" as an operation/fragment name or nested mention must not authorize field variables.
+        self.call(["api", "graphql", "-f", "query=query mutation { updateProjectV2ItemFieldValue(input: {projectId: id, itemId: id, fieldId: id, value: {singleSelectOptionId: id}}) { projectV2Item { id } } }", "-f", "fieldId=id", "-f", "singleSelectOptionId=id"], False)
+        self.call(["api", "graphql", "-f", "query=mutation { updateProjectV2ItemPosition(input: {projectId: id, itemId: id, afterId: null}) { projectV2Item { updateProjectV2ItemFieldValue { id } } } }", "-f", "fieldId=id", "-f", "singleSelectOptionId=id"], False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
 
     def test_revert(self):

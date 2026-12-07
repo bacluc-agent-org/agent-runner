@@ -11,6 +11,12 @@ on:
           auto-generation).
         required: false
         type: string
+      pr:
+        description: >-
+          Restrict the run to a single PR (e.g. 136 or owner/repo#136).
+          Leave empty to sweep all PRs with review comments.
+        required: false
+        type: string
       model:
         description: Optional OpenCode model override (e.g. opencode-go-openai/glm-5.2)
         required: false
@@ -52,7 +58,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OVERRIDE_PROMPT: ${{ inputs.prompt }}
+          TARGET_PR: ${{ inputs.pr }}
           SEARCH_OWNER: ${{ vars.REVIEW_FIXES_OWNER || github.repository_owner }}
+          ISSUE_REPO: ${{ vars.ISSUE_REPOSITORY || github.repository }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -81,6 +89,38 @@ jobs:
 
           mapfile -t unique_prs < <(printf '%s\n' "${!seen[@]}" | sort -t'#' -k2,2n)
 
+          # A run should only touch the PR it was started for: the dispatched
+          # `pr` input, or the open PR of the pushed branch. Search results mix
+          # owner casing, so the lookup is case-insensitive.
+          target_pr=""
+          if [[ -n "${TARGET_PR:-}" ]]; then
+            target_pr="${TARGET_PR//[[:space:]]/}"
+            [[ "$target_pr" == *'#'* ]] || target_pr="${GITHUB_REPOSITORY}#${target_pr}"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            target_pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" \
+              --state open --json number --jq '.[0].number // empty' 2>/dev/null) || target_pr=""
+            if [[ -n "$target_pr" ]]; then
+              target_pr="${GITHUB_REPOSITORY}#${target_pr}"
+            else
+              printf 'No open PR found for pushed branch %s.\n' "$GITHUB_REF_NAME"
+              unique_prs=()
+            fi
+          fi
+
+          if [[ -n "$target_pr" ]]; then
+            selected=()
+            for pr_key in "${unique_prs[@]}"; do
+              if [[ "${pr_key,,}" == "${target_pr,,}" ]]; then
+                selected+=("$pr_key")
+              fi
+            done
+            if [[ ${#selected[@]} -eq 0 ]]; then
+              printf 'No open PR with review comments matches %s.\n' "$target_pr"
+            fi
+            unique_prs=("${selected[@]}")
+          fi
+
+          # count=0 keeps the process-prs matrix job skipped.
           if [[ ${#unique_prs[@]} -eq 0 || -z "${unique_prs[0]}" ]]; then
             printf '%s\n' 'No open PRs with review comments found.'
             {
@@ -95,10 +135,6 @@ jobs:
             exit 0
           fi
 
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            unique_prs=("${unique_prs[0]}")
-          fi
-
           printf 'Found %d open PR(s) with review comments: %s\n' \
             "${#unique_prs[@]}" "${unique_prs[*]}"
 
@@ -107,27 +143,52 @@ jobs:
           for pr_key in "${unique_prs[@]}"; do
             repo="${pr_key%#*}"
             pr_number="${pr_key##*#}"
-            pr_info=$(gh pr view "$pr_number" -R "$repo" --json number,title,headRefName,url 2>/dev/null) || {
+            pr_info=$(gh pr view "$pr_number" -R "$repo" --json number,title,headRefName,url,body 2>/dev/null) || {
               printf 'Skipping PR %s: gh pr view failed\n' "$pr_key" >&2
               continue
             }
             viewed_prs+=("$pr_key")
+            body=$(jq -r '.body // ""' <<<"$pr_info")
+            # shortcut: only refs naming ISSUE_REPO are trusted (bare/foreign #n -> no issue);
+            # identifier-boundary strictness is PR136's follow-up, not this pass.
+            issue_number=""
+            while IFS= read -r issue_ref; do
+              issue_ref_repo="${issue_ref#https://github.com/}"
+              issue_ref_repo="${issue_ref_repo%/issues/*}"
+              if [[ "${issue_ref_repo,,}" == "${ISSUE_REPO,,}" ]]; then
+                issue_number="${issue_ref##*/issues/}"
+                break
+              fi
+            done < <(printf '%s' "$body" | grep -oE "https://github.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+" || true)
+            if [[ -z "$issue_number" ]]; then
+              while IFS= read -r issue_ref; do
+                issue_ref_repo="${issue_ref%#*}"
+                if [[ "${issue_ref_repo,,}" == "${ISSUE_REPO,,}" ]]; then
+                  issue_number="${issue_ref##*#}"
+                  break
+                fi
+              done < <(printf '%s' "$body" | grep -oE "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+" || true)
+            fi
             if [[ -n "${OVERRIDE_PROMPT:-}" ]]; then
               prompt="$OVERRIDE_PROMPT"
             else
               title=$(jq -r '.title' <<<"$pr_info")
               head_ref=$(jq -r '.headRefName' <<<"$pr_info")
               url=$(jq -r '.url' <<<"$pr_info")
+              issue_line=""
+              [[ -z "$issue_number" ]] || issue_line="Issue: https://github.com/${ISSUE_REPO}/issues/${issue_number}"
               prompt=$(printf '%s\n' \
                 "PR #${pr_number}: ${title}" \
                 "Branch: ${head_ref}" \
                 "URL: ${url}" \
+                ${issue_line:+"$issue_line"} \
                 "" \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
                 "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
-            pr_info=$(jq --arg prompt "$prompt" '. + {prompt: $prompt}' <<<"$pr_info")
+            pr_info=$(jq --arg prompt "$prompt" --arg issue_number "$issue_number" \
+              '. + {prompt: $prompt, issue_number: $issue_number}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \
               '. + {($key): ($pr + {repository: $repo})}' <<<"$pr_metadata")
           done
@@ -171,5 +232,6 @@ jobs:
     uses: ./.github/workflows/opencode.yml
     with:
       prompt: ${{ fromJson(needs.find-prs.outputs.pr_metadata)[matrix.pr].prompt }}
+      issue_number: ${{ fromJson(needs.find-prs.outputs.pr_metadata)[matrix.pr].issue_number || '' }}
       model: ${{ inputs.model }}
     secrets: inherit

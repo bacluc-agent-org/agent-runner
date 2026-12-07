@@ -83,7 +83,7 @@ eligible item` instead of looping. Do not close issues, edit comments, or
 remove, re-add, archive, or delete project items.
 
 Move an item only by first acquiring the project id with the guarded query, then
-choosing `afterId`: for an ineligible top item use the current second item id,
+setting `after_id`: for an ineligible top item use the current second item id,
 and after a successful dispatch use the current last item id:
 
 `project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id')"`

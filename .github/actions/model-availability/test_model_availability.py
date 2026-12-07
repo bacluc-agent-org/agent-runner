@@ -28,6 +28,19 @@ def _provider_api_keys(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _clean_host_env(monkeypatch):
+    """Agent hosts export the AISIX proxy and a real token file; tests must not see them."""
+    for name in (
+        "AISIX_PROXY_URL",
+        "AISIX_CALLER_KEY",
+        "OPENAI_ACCESS_TOKEN",
+        "OPENAI_ACCESS_TOKEN_FILE",
+        "OPENCODE_CONFIG_CONTENT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _reset_discovery_timeout():
     model_availability.DISCOVERY_TIMED_OUT = False
     yield

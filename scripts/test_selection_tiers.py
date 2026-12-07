@@ -122,10 +122,96 @@ def test_pr_lookup_variables_are_initialised_before_the_pr_feedback_lookup():
 
 def test_workflow_uses_latest_commit_and_created_at_when_pr_has_no_commits():
     content = WORKFLOW.read_text()
-    assert "--json number,createdAt,updatedAt,headRefName,state,title" in content
+    assert 'repos/$repo/pulls?state=all&per_page=100&page=$page' in content
+    assert '\\(.created_at)' in content and '\\(.updated_at)' in content
     assert "sort -t'|' -k4 -r" in content
     assert 'gh api --paginate --slurp "repos/$pr_repo/pulls/$pr_number/commits" | jq -er --arg fallback "$pr_created"' in content
     assert '''pr_last_commit="$(gh api --paginate --slurp "repos/$pr_repo/pulls/$pr_number/commits" | jq -er --arg fallback "$pr_created" '([.[][] | .commit.committer.date] | max) // $fallback')" || pr_last_commit="$pr_created"''' in content
     assert '([.[][] | .commit.committer.date] | max) // $fallback' in content
     assert 'pr_last_commit_at:(' in content
     assert 'map(select(test("^[0-9]")))|max // null' in content
+
+
+def test_workflow_caps_repo_probes_after_filtering_noise():
+    content = WORKFLOW.read_text()
+    # Noise/path-like repos must not consume the probe cap before real repos.
+    assert "if ! page1=\"$(gh api " in content
+    assert "probed=$((probed + 1))" in content
+    assert "(( probed < 20 )) || break" in content
+    # The old pre-filter hard cap must not return.
+    assert 'repo_list=("${repo_list[@]:0:20}")' not in content
+
+    with TemporaryDirectory() as directory:
+        script = r"""
+set -Eeuo pipefail
+RUNNER_TEMP="$1"
+GITHUB_REPOSITORY="bacluc-agent-org/agent-runner"
+ISSUE_REPOSITORY="bacluc-agent/agent-todo"
+search_json="$RUNNER_TEMP/search.json"
+cat > "$search_json" <<'JSON'
+[{"number":1,"body":"see api/camps and also real/target-repo and noise/path tokens"}]
+JSON
+repo_list=("$GITHUB_REPOSITORY" "$ISSUE_REPOSITORY" bacluc/provision-machines bacluc-agent/ecamp3)
+mapfile -t body_repos < <(jq -r '.[].body // ""' "$search_json" \
+  | sed 's|https\?://[^/]*/||g; s|git@[^:]*:||g; s|github\.com/||g; s|\.git\b||g' \
+  | grep -oE '[A-Za-z0-9][A-Za-z0-9-]{2,}/[A-Za-z0-9][A-Za-z0-9_.-]{1,}' \
+  | grep -vE '^(github|www|http|https)\.com$' \
+  | sort -u)
+for repo in "${body_repos[@]}"; do
+  case " ${repo_list[*]} " in
+    *" $repo "*) ;;
+    *) repo_list+=("$repo") ;;
+  esac
+done
+# Add enough noise repos to exceed 20 total before the real target.
+for i in $(seq 1 16); do repo_list+=("noise/repo-$i"); done
+repo_list+=("real/target-repo")
+
+pr_lookup_dir="$RUNNER_TEMP/pr-lookup"
+mkdir -p "$pr_lookup_dir"
+pr_jq='.[] | "\(.head.ref // "")|#\(.number)|\(.created_at)|\(.updated_at)|\(if .state == "closed" and .merged_at then "MERGED" elif .state == "closed" then "CLOSED" else "OPEN" end)|\(.title)"'
+probed=0
+for repo in "${repo_list[@]}"; do
+  (( probed < 20 )) || break
+  key="$(echo "$repo" | tr '/' '_')"
+  if ! page1="$(gh api "repos/$repo/pulls?state=all&per_page=100&page=1" --jq "$pr_jq")"; then
+    continue
+  fi
+  probed=$((probed + 1))
+  {
+    if [[ -n "$page1" ]]; then printf '%s\n' "$page1"; fi
+  } | sort -t'|' -k4 -r > "$pr_lookup_dir/$key.lookup" || true
+done
+test -f "$pr_lookup_dir/real_target-repo.lookup"
+printf 'probed=%s\n' "$probed"
+"""
+        fakebin = Path(directory) / "bin"
+        fakebin.mkdir()
+        gh = fakebin / "gh"
+        gh.write_text(
+            """#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ "${1:-}" == "api" && "${2:-}" == repos/*/pulls* ]]; then
+  repo="${2#repos/}"
+  repo="${repo%%\\?*}"
+  case "$repo" in
+    noise/*|api/camps) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    real/target-repo) echo 'agent-run/1-1|#99|2026-01-01T00:00:00Z|2026-01-01T00:00:00Z|OPEN|test' ; exit 0 ;;
+    *) echo ''; exit 0 ;;
+  esac
+fi
+echo "unexpected gh call: $*" >&2
+exit 2
+"""
+        )
+        gh.chmod(0o755)
+        result = run(
+            ["bash", "-c", script, "test", directory],
+            capture_output=True,
+            text=True,
+            env={**__import__("os").environ, "PATH": f"{fakebin}:{__import__('os').environ['PATH']}"},
+        )
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert "probed=" in result.stdout
+        # The real target must have been probed despite 16+ noise repos before it.
+        assert (Path(directory) / "pr-lookup" / "real_target-repo.lookup").exists()

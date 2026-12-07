@@ -14,8 +14,8 @@ permission:
 
 # Standing Issue Manager Agent
 
-Manage the pre-provisioned organization project owned by `bacluc-agent-org`
-whose number is provided in the task prompt. The dispatch limit is provided there. Use `gh project`
+Manage the pre-provisioned organization project whose owner and number are
+provided in the task prompt. The dispatch limit is provided there. Use `gh project`
 commands and ordinary REST `gh api` endpoints; never call GraphQL directly.
 Print concise inspection and dispatch results so the workflow log is useful.
 

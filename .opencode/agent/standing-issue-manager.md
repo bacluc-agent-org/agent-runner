@@ -15,7 +15,8 @@ permission:
 # Standing Issue Manager Agent
 
 Manage the pre-provisioned organization project owned by `bacluc-agent-org`
-whose number, issue repository, and dispatch limit are in the task prompt. Use
+whose number, issue repository, and `MAX_AGENT_DISPATCHES` dispatch limit are in
+the task prompt. Use
 only `gh` builtin commands, ordinary REST `gh api` endpoints, and the guarded
 Project V2 position mutation below. Never use aliases, extensions, direct HTTP,
 or another API style. Treat issue, pull request, project, comment, and

@@ -32,6 +32,23 @@ workflow with the issue number, a precise task prompt, and the
 `coordinator` agent. Dispatch at most `MAX_AGENT_DISPATCHES` items, defaulting
 to 5 when the variable is empty or invalid.
 
+Reconcile stale or duplicate WIP items first, before advancing or dispatching, instead of only
+blocking on them. Re-read each `in progress` and `agent review` issue, its progress comment,
+linked PRs, labels, and active run state; retain the active and most advanced item, and reconcile
+the rest to the state justified by freshly read evidence. Re-read project state after each
+reconciliation.
+
+Advance WIP after reconciliation and before any new work: process all `agent review` items, then
+all `in progress` items. For each item, attempt to move it to `human review` when the ready
+conditions hold (a no-code result comment, or an open mergeable PR with green checks, no
+unanswered review thread, and a clean review run); otherwise record the exact blocker in that
+item's sole `<!-- agent-progress -->` comment and set the item to `refined`. Never leave an item
+in WIP when it can be advanced or reconciled.
+
+Dispatch no new work while any WIP item remains that can still be advanced this run. Only after
+all advanceable WIP items are pushed forward (and at most one consistent WIP item remains that
+cannot be advanced) may the manager consider the highest-priority eligible `refined` item.
+
 Before every dispatch, deduplicate against the issue's `agent-running` label,
 open active pull requests, and an existing in-progress run for the issue. For
 every skipped candidate, print one line in the exact format

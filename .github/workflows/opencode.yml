@@ -663,6 +663,32 @@ jobs:
           fi
           printf '::%s::\n' "$stop_token"
 
+      - name: Check pushed git history
+        if: always() && steps.push-work.outputs.pushed_repos != ''
+        shell: bash
+        env:
+          PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
+        run: |
+          set -Eeuo pipefail
+          status=0
+          while IFS= read -r pushed_repo; do
+            [[ -z "$pushed_repo" ]] && continue
+            dir="${pushed_repo% (*}"
+            branch="${pushed_repo##* (}"
+            branch="${branch%)}"
+            violations=$(python3 "$RUNNER_TEMP/agent-runner/scripts/check_git_history.py" --repo "$dir" --head "$branch" 2>&1) || result=$?
+            result="${result:-0}"
+            while IFS= read -r violation; do
+              [[ -z "$violation" ]] && continue
+              printf '::error file=%s,title=Invalid git history::%s\n' "$dir" "$violation"
+            done <<< "$violations"
+            if [[ "$result" -ne 0 ]]; then
+              status=1
+            fi
+            unset result
+          done <<< "$PUSHED_REPOS"
+          exit "$status"
+
       - name: Emit loop-termination metrics
         if: always()
         id: loop-metrics

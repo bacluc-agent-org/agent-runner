@@ -3,5 +3,6 @@ Each candidate line is "number: title [labels] [created] [PR: none|open|merged|c
 Candidate order is random and carries no priority.
 The supplied list is already filtered to one tier; do not rerank, extend, or de-prioritize it. Choose the strongest argument regardless of difficulty. A task needing no code change is delivered as a comment on the target issue with no branch and no PR.
 Reply with ONLY the final implementation prompt for the chosen issue.
+Git history: keep one concern per commit; make a refactor commit green before the behavior commit; amend instead of adding a follow-up fix; never make merge commits; never use a catch-all git add -A commit.
 End with the exact final line: SELECTED_ISSUE: <number>
 Use digits only for the issue number. No text may follow that line.

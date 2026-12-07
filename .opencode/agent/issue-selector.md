@@ -53,6 +53,8 @@ and improve the existing PR.
 Check for existing PR comments and review threads before starting new work on an issue.
 Push a branch and open a pull request only when the task changes code, and record the branch name on the target issue; a task that changes no code (a report or analysis, or any other no-code-change task) delivers its result as a comment on the target issue, pushing no branch and opening no pull request.
 
+When a reviewer asks to remove a test, delete the named test; never rewrite it, substitute a different test, or argue to keep it; keep production code unchanged unless the review asks otherwise.
+
 ## Selection
 
 Each candidate line includes issue number, title, labels, creation date, body excerpt, attempts, and recent attempts. Select only among the supplied candidates and use the strongest argument for implementation; difficulty is not a reason to avoid a task. The excerpt is enough to make the selection; do not delay selection to fetch the full issue.

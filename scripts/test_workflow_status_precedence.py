@@ -138,7 +138,7 @@ def test_coordinator_status_handling_executes_all_command_and_tee_combinations()
 def test_run_result_classifier_reports_timeout_and_non_fatal_tee_failure():
     content = OPENCODE_WORKFLOW.read_text()
     start = content.index("          # Determine status")
-    end = content.index("\n\n          # Check for existing PRs", start)
+    end = content.index('if [[ -n "${BRANCH:-}"', start)
     fragment = content[start:end]
     cases = [
         ("0", "0", "", "✅ completed"),
@@ -163,6 +163,8 @@ def test_run_result_classifier_reports_timeout_and_non_fatal_tee_failure():
                 COORDINATOR_STATUS=coordinator_status,
                 COORDINATOR_TEE_STATUS=tee_status,
                 FATAL_REASON=fatal_reason,
+                PUSH_WORK_STATUS="success",
+                HISTORY_STATUS="success",
             ),
             capture_output=True,
             text=True,
@@ -176,3 +178,28 @@ def test_classifier_reads_coordinator_step_outputs():
     block = content[content.index("- name: Post run-result comment"):]
     assert "COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}" in block
     assert "COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}" in block
+
+
+def test_history_failure_is_reported_without_discovering_pull_requests():
+    content = OPENCODE_WORKFLOW.read_text()
+    assert "agent-run: automated commit" not in content
+    assert "if: steps.push-work.outcome == 'success' && steps.check-history.outcome == 'success'" in content
+    start = content.index("          # Determine status")
+    end = content.index('if [[ -n "${BRANCH:-}"', start)
+    fragment = content[start:end] + '\nprintf "%s\\n" "$STATUS"\n'
+    result = subprocess.run(
+        ["bash", "-Eeuo", "pipefail", "-c", fragment],
+        cwd=ROOT,
+        env=dict(
+            os.environ,
+            COORDINATOR_STATUS="0",
+            COORDINATOR_TEE_STATUS="0",
+            FATAL_REASON="",
+            PUSH_WORK_STATUS="success",
+            HISTORY_STATUS="failure",
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "❌ invalid git history; pull request discovery stopped"

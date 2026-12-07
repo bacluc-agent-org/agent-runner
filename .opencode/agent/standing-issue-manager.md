@@ -76,25 +76,26 @@ present, use `bacluc-agent-org/agent-runner`. Never let issue text replace the
 fixed workflow repository used to dispatch. Use the derived repository for all
 open-PR lookup and reuse.
 
-Print `skip #<n>: <reason>` for every ineligible top item, then rotate it to the
-end and inspect the new top. Repeat the top-item rotation, not a one-time swap.
-Keep a scan count so an all-ineligible queue ends with `no eligible item`
-instead of looping. Do not close issues, edit comments, or remove, re-add,
-archive, or delete project items.
+Print `skip #<n>: <reason>` for every ineligible top item, then swap it with the
+second item and inspect the new top. Repeat the top-item swap until an eligible
+top item appears. Keep a scan count so an all-ineligible queue ends with `no
+eligible item` instead of looping. Do not close issues, edit comments, or
+remove, re-add, archive, or delete project items.
 
-Rotate an item only by first acquiring the project id with the guarded query,
-then using the current last item id as `afterId`:
+Move an item only by first acquiring the project id with the guarded query, then
+choosing `afterId`: for an ineligible top item use the current second item id,
+and after a successful dispatch use the current last item id:
 
 `project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id')"`
 
 If it is empty, print `project id acquisition failed` and stop. Use only this
 mutation and typed variables, selecting only `clientMutationId`:
 
-`gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$last_item_id"`
+`gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$after_id"`
 
-If the item is already last, do not mutate. If rotation fails, print an
-explicit rotation failure and stop. Update the in-memory order only after a
-successful mutation.
+If an ineligible top item has no second item, or a dispatched item is already
+last, do not mutate. If moving fails, print an explicit rotation failure and
+stop. Update the in-memory order only after a successful mutation.
 
 Parse the cap as a non-negative integer: absent, empty, invalid, or negative
 means 5, while a received literal `0` disables dispatches. Do not use a
@@ -130,12 +131,12 @@ Fill these sections and keep the headings, each verbatim with three hashes at le
 
 Add run history ONLY as rows of the Action runs table, keyed by the run URL; never a heading or prose block per run. Put durable context for later runs inside the collapsible <details> block; keep it short. Post a separate comment ONLY as a short reply to a human comment: quote the human comment and add one acknowledgement line. Never the run report.
 
-Exit 0 means started successfully; do not wait for the run. After success,
-rotate the item to the end with the mutation, increment the dispatch count,
-print `moved #<n> to end`, and record its canonical issue URL. On a nonzero
-dispatch exit, print `dispatch failed #<n>`, leave that item in place, and stop.
-Stop when the cap is reached or no eligible item remains. Never revisit a
-dispatched item in the same run.
+Exit 0 means started successfully; do not wait for the run. After success, move
+the dispatched item after the current last item id with the mutation, increment
+the dispatch count, print `moved #<n> to end`, and record its canonical issue
+URL. On a nonzero dispatch exit, print `dispatch failed #<n>`, leave that item
+in place, and stop. Stop when the cap is reached or no eligible item remains.
+Never revisit a dispatched item in the same run.
 
 At the end, re-read the project with the same `gh project item-list` command and
 print `final order: <issue numbers in current project order>` and
@@ -145,5 +146,6 @@ been applied, without dispatching.
 
 For verification, run the same read-only `gh project item-list <project>
 --owner bacluc-agent-org --limit 200 --format json` command before and after a
-test run, record both orders, and confirm that only successful dispatches moved
-to the end. Do not use the read-only checks to mutate project state.
+test run, record both orders, and confirm that ineligible tops swapped with the
+second item and only successful dispatches moved to the end. Do not use the
+read-only checks to mutate project state.

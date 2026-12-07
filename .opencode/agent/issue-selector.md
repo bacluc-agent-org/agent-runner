@@ -51,6 +51,7 @@ Branch and pull-request handling below applies only to code-change tasks, and th
 If previous runs produced review feedback, incorporate that feedback into the implementation prompt
 and improve the existing PR.
 Check for existing PR comments and review threads before starting new work on an issue.
+When a human reviewer explicitly asks to squash commits, rewrite that PR branch into the requested number of commits (one unless the reviewer says otherwise) with git reset --soft plus one new commit, push with git push --force-with-lease, verify that git diff against the pre-rewrite head prints nothing, then reply on the review thread; that request authorizes the rewrite, and without it no history rewrite or force-push happens.
 Push a branch and open a pull request only when the task changes code, and record the branch name on the target issue; a task that changes no code (a report or analysis, or any other no-code-change task) delivers its result as a comment on the target issue, pushing no branch and opening no pull request.
 
 ## Selection

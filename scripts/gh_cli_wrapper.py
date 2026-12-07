@@ -149,18 +149,50 @@ def validate_api(args):
             owned_repo("/".join(parts[1:3]))
 
 
+def _graphql_clean(query):
+    return re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*', " ", query)
+
+
+def graphql_tokens(query):
+    return re.findall(r"[A-Za-z_][A-Za-z0-9_]*", _graphql_clean(query))
+
+
+def has_update_field_mutation(query):
+    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|[{}():]", _graphql_clean(query))
+    brace_depth = paren_depth = 0
+    operation = previous = None
+    for index, token in enumerate(tokens):
+        if token == "{":
+            brace_depth += 1
+        elif token == "}":
+            brace_depth -= 1
+        elif token == "(":
+            paren_depth += 1
+        elif token == ")":
+            paren_depth -= 1
+        elif token in {"query", "mutation"} and brace_depth == 0:
+            operation = token
+        elif token == "updateProjectV2ItemFieldValue":
+            following = tokens[index + 1] if index + 1 < len(tokens) else None
+            if (operation == "mutation" and brace_depth == 1 and paren_depth == 0
+                    and previous != ":" and following != ":"):
+                return True
+        previous = token
+    return False
+
+
 def validate_graphql(parsed):
     fields = parsed.get("body", [])
     queries = [field.partition("=")[2] for field in fields if field.startswith("query=")]
-    if len(queries) != 1 or any(
-        not field.partition("=")[0] in {
-            "query", "owner", "login", "number", "projectId", "itemId", "fieldId",
-            "afterId", "singleSelectOptionId",
-        }
-        for field in fields
-    ):
-        deny("GraphQL requires a project-v2 query")
-    tokens = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", queries[0]))
+    if len(queries) != 1:
+        deny("GraphQL requires exactly one query field")
+    query = queries[0]
+    allowed_fields = {"query", "owner", "login", "number", "projectId", "itemId", "afterId"}
+    if has_update_field_mutation(query):
+        allowed_fields |= {"fieldId", "singleSelectOptionId"}
+    if any(field.partition("=")[0] not in allowed_fields for field in fields):
+        deny("unsupported GraphQL form field")
+    tokens = set(graphql_tokens(query))
     allowed = {
         "ProjectV2", "ProjectV2FieldConfiguration", "ProjectV2Item",
         "ProjectV2SingleSelectField", "organization", "projectV2", "projectV2Items",

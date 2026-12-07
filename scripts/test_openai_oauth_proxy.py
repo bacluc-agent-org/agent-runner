@@ -52,6 +52,15 @@ def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=Non
         "OPENAI_OAUTH_REFRESH_SKEW_MS": "600000",
         "OPENAI_OAUTH_CALLER_KEY": caller,
     }
+    # Live runner jobs export the real proxy's settings via GITHUB_ENV; without
+    # this the proxy's fallback chain ignores the test values below.
+    for name in (
+        "OPENAI_PROXY_CALLER_KEY",
+        "OPENAI_ACCESS_TOKEN_EXPIRES_AT",
+        "OPENAI_OAUTH_CLIENT_ID",
+        "OPENCODE_VERSION",
+    ):
+        env.pop(name, None)
     env.update(extra_env or {})
     return subprocess.Popen(
         ["node", "--experimental-strip-types", str(PROXY)],

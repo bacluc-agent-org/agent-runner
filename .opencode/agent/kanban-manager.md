@@ -53,8 +53,19 @@ preserve a human-set `prioritized` status. Before dispatching or changing an in-
 the issue body and comments, the sole `<!-- agent-progress -->` comment, and linked PRs. Move an
 item to `human review` only when a no-code task has delivered its result comment, or a code task
 has an open mergeable PR against the correct base (`devel` for `bacluc/provision-machines`) with
-green checks, no unanswered review thread, and a review run that found no issues. Otherwise keep
-the existing progress comment, record what remains there, and set the item to `refined`.
+green checks, no unanswered review thread, and a review run that found no issues. Otherwise, only when an eligible agent action still exists, keep the existing progress comment, record what remains there, and set the item to refined.
+
+If the freshly read issue, its sole `<!-- agent-progress -->` comment, and its
+linked pull requests show that the manager has no eligible agent action for the
+item — only a human can answer an open review question, unblock a dependency,
+or approve a direction — set its `Kanban Status` to `human review` and record
+the specific blocker with its absolute URL (unanswered review thread, missing
+review run, blocking dependency) in that sole `<!-- agent-progress -->` comment,
+never a vague phrase such as "no eligible item". Such an item is never kept in
+or returned to `refined` or `in progress`. Report the move as a `status
+transition` with before/after statuses (`refined`/`in progress` → `human review`)
+and the recorded reason; where the blocker matches a skipped dispatch candidate, reuse the exact line format
+`skip #<n>: <absolute URL>: <blocking condition> (evidence: <absolute URL>)`.
 
 When project-v2 ordering is available through the approved guarded path, rank actionable items
 deterministically by urgency, expected value, current state, readiness, age in that order. Use explicit normalized buckets and a stable final issue-number tie-breaker.

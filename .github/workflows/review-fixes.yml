@@ -60,6 +60,7 @@ jobs:
           OVERRIDE_PROMPT: ${{ inputs.prompt }}
           TARGET_PR: ${{ inputs.pr }}
           SEARCH_OWNER: ${{ vars.REVIEW_FIXES_OWNER || github.repository_owner }}
+          ISSUE_REPO: ${{ vars.ISSUE_REPOSITORY || github.repository }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -142,27 +143,36 @@ jobs:
           for pr_key in "${unique_prs[@]}"; do
             repo="${pr_key%#*}"
             pr_number="${pr_key##*#}"
-            pr_info=$(gh pr view "$pr_number" -R "$repo" --json number,title,headRefName,url 2>/dev/null) || {
+            pr_info=$(gh pr view "$pr_number" -R "$repo" --json number,title,headRefName,url,body 2>/dev/null) || {
               printf 'Skipping PR %s: gh pr view failed\n' "$pr_key" >&2
               continue
             }
             viewed_prs+=("$pr_key")
+            body=$(jq -r '.body // ""' <<<"$pr_info")
+            issue_number=$(printf '%s' "$body" | grep -oE "issues/[0-9]+" | head -n1 | grep -oE '[0-9]+' || true)
+            if [[ -z "$issue_number" ]]; then
+              issue_number=$(printf '%s' "$body" | grep -oE "#[0-9]+" | head -n1 | grep -oE '[0-9]+' || true)
+            fi
             if [[ -n "${OVERRIDE_PROMPT:-}" ]]; then
               prompt="$OVERRIDE_PROMPT"
             else
               title=$(jq -r '.title' <<<"$pr_info")
               head_ref=$(jq -r '.headRefName' <<<"$pr_info")
               url=$(jq -r '.url' <<<"$pr_info")
+              issue_line=""
+              [[ -z "$issue_number" ]] || issue_line="Issue: https://github.com/${ISSUE_REPO}/issues/${issue_number}"
               prompt=$(printf '%s\n' \
                 "PR #${pr_number}: ${title}" \
                 "Branch: ${head_ref}" \
                 "URL: ${url}" \
+                ${issue_line:+"$issue_line"} \
                 "" \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
                 "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
-            pr_info=$(jq --arg prompt "$prompt" '. + {prompt: $prompt}' <<<"$pr_info")
+            pr_info=$(jq --arg prompt "$prompt" --arg issue_number "$issue_number" \
+              '. + {prompt: $prompt, issue_number: $issue_number}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \
               '. + {($key): ($pr + {repository: $repo})}' <<<"$pr_metadata")
           done
@@ -206,5 +216,6 @@ jobs:
     uses: ./.github/workflows/opencode.yml
     with:
       prompt: ${{ fromJson(needs.find-prs.outputs.pr_metadata)[matrix.pr].prompt }}
+      issue_number: ${{ fromJson(needs.find-prs.outputs.pr_metadata)[matrix.pr].issue_number || '' }}
       model: ${{ inputs.model }}
     secrets: inherit

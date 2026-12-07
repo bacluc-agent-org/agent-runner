@@ -29,5 +29,5 @@ jobs:
         ${{ vars.STANDING_PROJECT_NUMBER || '1' }}, the issue repository is
         ${{ vars.ISSUE_REPOSITORY || github.repository }}, and the maximum
         number of new agent dispatches for this run is
-        ${{ vars.MAX_AGENT_DISPATCHES || '5' }}.
+        ${{ vars.MAX_AGENT_DISPATCHES }}.
     secrets: inherit

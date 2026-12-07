@@ -125,7 +125,9 @@ jobs:
                 "" \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
-                "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
+                "the changes work." \
+                "Never wait with a fixed timeout. Wait for the concrete condition or event that proves the action completed, such as a response, a rendered state, or a navigation. A fixed timeout either flakes on slow environments or hides the real missing signal." \
+                "Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
             pr_info=$(jq --arg prompt "$prompt" '. + {prompt: $prompt}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \

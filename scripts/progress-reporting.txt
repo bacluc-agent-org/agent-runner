@@ -8,3 +8,5 @@ Pass these rules verbatim into every subagent prompt.
 Pull request body: a description of the change that opens with the absolute link to the issue, then Management summary, then Verification evidence, then the same five-column Action runs table.
 
 Generated Markdown report, evidence, and analysis files must not be created in the repository. For target-issue runs, put reports and evidence in the single issue progress comment; for no-target runs, put results in run output. Genuine tracked documentation changes remain allowed when they are actually requested.
+
+Never wait with a fixed timeout. Wait for the concrete condition or event that proves the action completed, such as a response, a rendered state, or a navigation. A fixed timeout either flakes on slow environments or hides the real missing signal.

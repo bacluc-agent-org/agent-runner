@@ -19,6 +19,8 @@ Do not create generated Markdown report, evidence, or analysis files in the repo
 
 ## Testing
 
+Never wait with a fixed timeout. Wait for the concrete condition or event that proves the action completed, such as a response, a rendered state, or a navigation. A fixed timeout either flakes on slow environments or hides the real missing signal.
+
 ALL PULL REQUEST DESCRIPTIONS HAVE TO CONTAIN LINKS TO ACTION RUNS WITH THE PROBLEMS THEY FIX IF THEY FIX A BUG.
 Features don't need that.
 

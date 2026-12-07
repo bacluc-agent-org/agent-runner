@@ -1484,6 +1484,91 @@ class TestRefineIssuesNoCandidates:
         )
 
 
+class TestRefineIssuesTimeoutDraftAcceptance:
+    WORKFLOW = Path(__file__).parents[3] / ".github/workflows/refine-issues.yml"
+    VALIDATOR = Path(__file__).parents[3] / "scripts/validate_refined_issue.py"
+    VALID_BODY = (
+        "## Goal\n"
+        "Accept a validated draft after a timeout.\n"
+        "\n"
+        "## How to implement\n"
+        "1. Reorder the status checks.\n"
+    )
+
+    @classmethod
+    def _status_block(cls):
+        lines = cls.WORKFLOW.read_text().splitlines()
+        start = next(
+            i
+            for i, line in enumerate(lines)
+            if line.strip() == "if (( tee_status != 0 )); then"
+        )
+        end = next(
+            i
+            for i in range(start + 1, len(lines))
+            if lines[i].strip().startswith('reason="${validation_out')
+        )
+        return "\n".join(lines[start:end])
+
+    def _run(self, tmp_path, body, opencode_status):
+        out = tmp_path / "refine-out.txt"
+        out.write_text(body)
+        gh_log = tmp_path / "gh.log"
+        gh_log.write_text("")
+        script = "\n".join(
+            [
+                "number=458",
+                "ISSUE_REPOSITORY=owner/repo",
+                f"out={str(out)!r}",
+                "tee_status=0",
+                f"opencode_status={opencode_status}",
+                "set +e",
+                f'validation_out="$(python3 {str(self.VALIDATOR)!r} --file "$out" 2>&1)"',
+                "validation_status=$?",
+                "set -e",
+                "refined=0",
+                "failed=0",
+                f"gh_log={str(gh_log)!r}",
+                'gh() { printf \'%s\\n\' "$*" >> "$gh_log"; }',
+                "for number in 458; do",
+                self._status_block(),
+                "done",
+                "printf 'refined=%s failed=%s\\n' \"$refined\" \"$failed\"",
+            ]
+        )
+        result = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", script],
+            capture_output=True,
+            text=True,
+        )
+        return result, gh_log.read_text()
+
+    def test_timeout_with_valid_draft_is_accepted(self, tmp_path):
+        result, gh_calls = self._run(tmp_path, self.VALID_BODY, 124)
+        assert result.returncode == 0
+        assert "timed out (opencode=124)" in result.stderr
+        assert "issue edit 458 --body-file" in gh_calls
+        assert "refined=1 failed=0" in result.stdout
+
+    @pytest.mark.parametrize("body", ["", "## Goal\n\n## How to implement\n"])
+    def test_timeout_with_invalid_draft_fails(self, tmp_path, body):
+        result, gh_calls = self._run(tmp_path, body, 124)
+        assert result.returncode == 0
+        assert (
+            "Refinement failed for issue #458 (opencode=124); skipping."
+            in result.stderr
+        )
+        assert gh_calls == ""
+        assert "refined=0 failed=1" in result.stdout
+
+    def test_success_with_valid_draft_is_accepted(self, tmp_path):
+        result, gh_calls = self._run(tmp_path, self.VALID_BODY, 0)
+        assert result.returncode == 0
+        assert "timed out" not in result.stderr
+        assert "issue edit 458 --body-file" in gh_calls
+        assert "refined=1 failed=0" in result.stdout
+
+
 class TestWorkflowOpenRouterSelection:
     WORKFLOWS = [
         ".github/workflows/opencode.yml",

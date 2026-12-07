@@ -206,16 +206,19 @@ jobs:
                 (( failed++ )) || true
                 break
               fi
-              if (( opencode_status != 0 )); then
-                printf 'Refinement failed for issue #%s (opencode=%s); skipping.\n' "$number" "$opencode_status" >&2
-                (( failed++ )) || true
-                break
-              fi
-              if (( validation_status == 0 )); then
+              if (( validation_status == 0 )) && (( opencode_status == 0 || opencode_status == 124 )); then
+                if (( opencode_status == 124 )); then
+                  printf 'Issue #%s timed out (opencode=124) but the captured draft passed validation (reason=%s); accepted.\n' "$number" "${validation_out##*REFINE_VALIDATION: }" >&2
+                fi
                 gh issue edit "$number" --body-file "$out" -R "$ISSUE_REPOSITORY"
                 gh issue edit "$number" --add-label "agent-refined" -R "$ISSUE_REPOSITORY"
                 printf 'Issue #%s refined and labeled.\n' "$number"
                 (( refined++ )) || true
+                break
+              fi
+              if (( opencode_status != 0 )); then
+                printf 'Refinement failed for issue #%s (opencode=%s); skipping.\n' "$number" "$opencode_status" >&2
+                (( failed++ )) || true
                 break
               fi
 

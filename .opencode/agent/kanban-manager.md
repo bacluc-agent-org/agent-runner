@@ -104,9 +104,17 @@ comment must name the action type (reconciliation, status transition, dispatch, 
 identify the affected issue or project item by absolute URL or `#number`, and give the evidence or
 reason — before/after `Kanban Status` for reconciliations and transitions, target agent plus dispatch
 exit result for dispatches, and the specific blocking reason for each skip or block. Use the forms
-`dispatched <absolute issue URL>`, `moved <absolute issue URL> to Kanban Status=in progress`,
+`dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`,
+`moved <absolute issue URL> to Kanban Status=in progress`,
 `added <absolute PR URL> with Kanban Status=<option>`, and
-`reconciled <absolute item URL> from <old> to <new> because <evidence URL>`. Enumerate every decision,
+`reconciled <absolute item URL> from <old> to <new> because <evidence URL>`. Every dispatch in the
+final output and the sole `<!-- agent-progress -->` comment must appear as exactly such a dispatched
+line carrying a concrete numeric or conclusion exit code and the dispatched run's absolute URL. After
+dispatching, resolve the dispatched workflow run's absolute URL and record its exit code; before this
+run ends, wait for or re-check every dispatched run by polling `gh run list` or
+`gh run view --json conclusion,url` (or `gh run watch`), and replace the entry with the final concrete
+exit code and absolute run URL. Never emit `exit pending`, `exit unknown`, `exit -`, or any other
+non-numeric or non-conclusion placeholder for the exit field. Enumerate every decision,
 every item kept back with its exact blocker, and every dispatch result in the Management summary and
 Design decisions; copy every canonical skip line literally into the Management summary, Design decisions,
 and final report, without cross-references or paraphrase, preserving its absolute URLs, exact blocker

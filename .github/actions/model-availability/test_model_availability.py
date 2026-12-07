@@ -1637,32 +1637,16 @@ class TestHourlyAvailabilityHandoff:
     STANDING_MANAGER = ROOT / ".github/workflows/standing-issue-manager.yml"
 
     @staticmethod
-    def _probe_decision(available_models, cache_issue):
-        result = subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                'if [[ -z "$AVAILABLE_MODELS" || -z "$CACHE_ISSUE" ]]; then printf probe; else printf skip; fi',
-            ],
-            env={
-                **os.environ,
-                "AVAILABLE_MODELS": available_models,
-                "CACHE_ISSUE": cache_issue,
-            },
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0
-        return result.stdout
+    def _step(content, name):
+        return content.split(f"- name: {name}", 1)[1].split("      - name:", 1)[0]
 
     def test_hourly_wires_both_outputs_to_reusable_workflow(self):
         content = self.HOURLY.read_text()
         assert "available_models: ${{ steps.model-availability.outputs.available-models }}" in content
         assert "cache_issue: ${{ steps.model-availability.outputs.cache-issue }}" in content
-        assert "available_models:" in content
-        assert "cache_issue:" in content
+        dispatch = content.split("uses: ./.github/workflows/opencode.yml", 1)[1]
+        assert "available_models: ${{ needs.select.outputs.available_models }}" in dispatch
+        assert "cache_issue: ${{ needs.select.outputs.cache_issue }}" in dispatch
 
     @staticmethod
     def _workflow_inputs(section):
@@ -1695,24 +1679,25 @@ class TestHourlyAvailabilityHandoff:
 
     def test_complete_handoff_skips_probe(self):
         assert "if: inputs.available_models == '' || inputs.cache_issue == ''" in self.OPENCODE.read_text()
-        assert self._probe_decision("opencode/big-pickle", "429") == "skip"
-
-    @pytest.mark.parametrize(
-        ("available_models", "cache_issue"),
-        [("", "429"), ("opencode/big-pickle", ""), ("", "")],
-    )
-    def test_missing_or_empty_handoff_probes(self, available_models, cache_issue):
-        assert self._probe_decision(available_models, cache_issue) == "probe"
 
     def test_incomplete_handoff_uses_action_output_fallbacks(self):
         content = self.OPENCODE.read_text()
-        assert "inputs.available_models || steps.model-availability.outputs.available-models" in content
-        assert "inputs.cache_issue || steps.model-availability.outputs.cache-issue" in content
-        assert "(inputs.cache_issue || steps.model-availability.outputs.cache-issue) != ''" in content
+        select_model = self._step(content, "Select model")
+        assert "AVAILABLE_MODELS: ${{ inputs.available_models || steps.model-availability.outputs.available-models }}" in select_model
+        update_cache = self._step(content, "Update cache on coordinator failure")
+        assert "CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue }}" in update_cache
+        assert "(inputs.cache_issue || steps.model-availability.outputs.cache-issue) != ''" in update_cache
+
+    def test_cache_issue_input_verified_before_body_overwrite(self):
+        step = self._step(self.OPENCODE.read_text(), "Update cache on coordinator failure")
+        before_write = step.split('gh issue edit "$CACHE_ISSUE"', 1)[0]
+        assert "CACHE_ISSUE_INPUT: ${{ inputs.cache_issue }}" in before_write
+        assert "--json title" in before_write
+        assert "model-discovery cache" in before_write
 
     def test_run_coordinator_receives_handoff_env(self):
         content = self.OPENCODE.read_text()
-        step = content.split("- name: Run coordinator", 1)[1].split("      - name:", 1)[0]
+        step = self._step(content, "Run coordinator")
         assert "AVAILABLE_MODELS: ${{ inputs.available_models || steps.model-availability.outputs.available-models }}" in step
         assert (
             "MODEL_AVAILABILITY_CACHE_ISSUE: ${{ inputs.cache_issue || "
@@ -1744,6 +1729,8 @@ class TestHourlyAvailabilityHandoff:
     )
     def test_manager_agents_pass_determined_availability(self, agent_file):
         content = (self.ROOT / ".opencode/agent" / agent_file).read_text()
-        assert "gh workflow run opencode.yml" in content
-        assert '-f available_models="$AVAILABLE_MODELS"' in content
-        assert '-f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"' in content
+        command = (
+            'gh workflow run opencode.yml -f available_models="$AVAILABLE_MODELS"'
+            ' -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"'
+        )
+        assert command in content

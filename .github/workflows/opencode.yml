@@ -583,9 +583,19 @@ jobs:
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           FATAL_PROVIDER: ${{ steps.fatal-guard.outputs.fatal-provider }}
           CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue }}
+          CACHE_ISSUE_INPUT: ${{ inputs.cache_issue }}
+          # mirrors CACHE_ISSUE_TITLE in .github/actions/model-availability/model_availability.py
+          CACHE_ISSUE_TITLE: model-discovery cache
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
+          if [[ -n "$CACHE_ISSUE_INPUT" ]]; then
+            title=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json title --jq '.title' 2>/dev/null || echo '')
+            if [[ "$title" != *"$CACHE_ISSUE_TITLE"* ]]; then
+              printf '::warning::skipping cache update: the requested issue in %s is not titled "%s"\n' "$ISSUE_REPOSITORY" "$CACHE_ISSUE_TITLE"
+              exit 0
+            fi
+          fi
           cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
           checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           if [[ "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ]]; then

@@ -147,7 +147,7 @@ class CliWrapperTest(unittest.TestCase):
         probe_time = Path(self.env["TEST_LOG"] + ".probes").stat().st_mtime
         match = re.search(r"in ([0-9.]+)s \(attempt 1/3, search primary limit\)", result.stderr)
         self.assertIsNotNone(match, result.stderr)
-        self.assertAlmostEqual(float(match.group(1)), reset - probe_time, delta=1.0)
+        self.assertAlmostEqual(float(match.group(1)), reset - probe_time + 2, delta=1.0)
 
     def test_graphql_bucket_for_issue_view(self):
         reset = int(time.time()) + 12
@@ -163,7 +163,7 @@ class CliWrapperTest(unittest.TestCase):
         probe_time = Path(self.env["TEST_LOG"] + ".probes").stat().st_mtime
         match = re.search(r"in ([0-9.]+)s \(attempt 1/3, graphql primary limit\)", result.stderr)
         self.assertIsNotNone(match, result.stderr)
-        self.assertAlmostEqual(float(match.group(1)), reset - probe_time, delta=1.0)
+        self.assertAlmostEqual(float(match.group(1)), reset - probe_time + 2, delta=1.0)
 
     def test_secondary_limit_403_retried_without_probe(self):
         result = self.run_gh(["issue", "view", "1", "-R", "bacluc-agent-org/agent-runner"],
@@ -196,6 +196,24 @@ class CliWrapperTest(unittest.TestCase):
         self.assertFalse(Path(self.env["TEST_LOG"] + ".probes").exists())
         self.assertEqual(len(Path(self.env["TEST_LOG"]).read_text().splitlines()), 1)
 
+    def test_non_rate_limit_404_not_retried(self):
+        result = self.run_gh(["api", "repos/noise/repo/pulls?state=all&per_page=100&page=1"],
+                             TEST_FAIL_COUNT="9", TEST_FAIL_STATUS="1",
+                             TEST_FAIL_STDERR="gh: Not Found (HTTP 404)\n")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("::notice::", result.stderr)
+        self.assertFalse(Path(self.env["TEST_LOG"] + ".probes").exists())
+        self.assertEqual(len(Path(self.env["TEST_LOG"]).read_text().splitlines()), 1)
+
+    def test_non_rate_limit_5xx_not_retried(self):
+        result = self.run_gh(["api", "repos/bacluc-agent-org/agent-runner/pulls"],
+                             TEST_FAIL_COUNT="9", TEST_FAIL_STATUS="1",
+                             TEST_FAIL_STDERR="HTTP 502: Bad Gateway\n")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("::notice::", result.stderr)
+        self.assertFalse(Path(self.env["TEST_LOG"] + ".probes").exists())
+        self.assertEqual(len(Path(self.env["TEST_LOG"]).read_text().splitlines()), 1)
+
     def test_gives_up_after_max_attempts_and_preserves_exit_code(self):
         result = self.run_gh(["issue", "view", "1", "-R", "bacluc-agent-org/agent-runner"],
                              TEST_FAIL_COUNT="99", TEST_FAIL_STATUS="17",
@@ -215,6 +233,19 @@ class CliWrapperTest(unittest.TestCase):
                              TEST_PROBE="not json")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("cannot read the GitHub rate limit", result.stderr)
+        self.assertIn("in 5s (attempt 1/3, graphql primary limit)", result.stderr)
+
+    def test_primary_limit_remaining_positive_falls_back_to_backoff(self):
+        reset = int(time.time()) + 30
+        result = self.run_gh(["issue", "view", "1", "-R", "bacluc-agent-org/agent-runner"],
+                             TEST_FAIL_COUNT="1",
+                             TEST_FAIL_STDERR="HTTP 403: API rate limit exceeded\n",
+                             TEST_PROBE=self.probe(
+                                 graphql={"remaining": 5, "reset": reset},
+                                 core={"remaining": 5000, "reset": reset},
+                                 search={"remaining": 5000, "reset": reset},
+                             ))
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("in 5s (attempt 1/3, graphql primary limit)", result.stderr)
 
     def test_reset_beyond_cap_fails_fast(self):

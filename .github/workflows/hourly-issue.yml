@@ -196,16 +196,18 @@ jobs:
               *) repo_list+=("$repo") ;;
             esac
           done
-          if (( ${#repo_list[@]} > 20 )); then
-            repo_list=("${repo_list[@]:0:20}")
-          fi
 
           pr_lookup_dir="$RUNNER_TEMP/pr-lookup"
           mkdir -p "$pr_lookup_dir"
           pr_jq='.[] | "\(.head.ref // "")|#\(.number)|\(.created_at)|\(.updated_at)|\(if .state == "closed" and .merged_at then "MERGED" elif .state == "closed" then "CLOSED" else "OPEN" end)|\(.title)"'
+          probed=0
           for repo in "${repo_list[@]}"; do
+            (( probed < 20 )) || break
             key="$(echo "$repo" | tr '/' '_')"
-            page1="$(gh api "repos/$repo/pulls?state=all&per_page=100&page=1" --jq "$pr_jq" || true)"
+            if ! page1="$(gh api "repos/$repo/pulls?state=all&per_page=100&page=1" --jq "$pr_jq")"; then
+              continue
+            fi
+            probed=$((probed + 1))
             {
               if [[ -n "$page1" ]]; then printf '%s\n' "$page1"; fi
               if (( $(printf '%s\n' "$page1" | grep -c .) == 100 )); then

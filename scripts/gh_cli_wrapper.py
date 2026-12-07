@@ -255,7 +255,7 @@ def backoff(attempt, cap):
 
 
 def reset_wait(resources):
-    return max(0, max((resource.get("reset", 0) for resource in resources), default=0) - time.time())
+    return max(0, max((resource.get("reset", 0) for resource in resources), default=0) - time.time() + 2)
 
 
 def retry_delay(backend, bucket, kind, attempt, cap, retry_after=None):

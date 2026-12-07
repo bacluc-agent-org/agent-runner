@@ -570,6 +570,43 @@ def test_every_candidate_is_refined_when_opencode_drains_stdin(tmp_path):
     assert "Refinement complete: 2 refined, 0 failed." in result.stdout
 
 
+def test_prior_refinement_prompt_folds_new_reviewer_comments(tmp_path):
+    run = WorkflowRun(tmp_path)
+    run.searches(refined=[2])
+    run.write_json(
+        "issue-2.json",
+        {
+            "title": "Already refined issue",
+            "body": "## Goal\nOld goal\n\n<!-- agent-refined: 2026-11-08T10:00:00Z -->",
+            "updatedAt": "2026-11-08T10:00:00Z",
+        },
+    )
+    run.comments(
+        2,
+        [
+            comment("BacLuc", "2026-11-08T09:00:00Z", "stale pre-marker feedback"),
+            comment("BacLuc", "2026-11-08T11:00:00Z", "fold this reviewer feedback"),
+        ],
+    )
+
+    result = run.run(refine_step_block())
+    assert result.returncode == 0, result.stderr
+    assert "Refinement complete: 1 refined, 0 failed." in result.stdout
+
+    prompt = (run.runner / "refine-prompt.txt").read_text()
+    assert (
+        "Reviewer comments (feedback to fold into the Goal and steps; "
+        "do not quote them wholesale):"
+    ) in prompt
+    assert "Author: BacLuc" in prompt
+    assert "fold this reviewer feedback" in prompt
+    assert "stale pre-marker feedback" not in prompt
+    assert (
+        "This is a prior refinement; the newest comments are new feedback "
+        "that must be reflected in the output."
+    ) in prompt
+
+
 def test_refined_discovery_is_not_limited_to_first_window(tmp_path):
     run = WorkflowRun(tmp_path)
     run.searches(unrefined=[])

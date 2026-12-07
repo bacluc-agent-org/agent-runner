@@ -47,7 +47,8 @@ in WIP when it can be advanced or reconciled.
 
 Dispatch no new work while any WIP item remains that can still be advanced this run. Only after
 all advanceable WIP items are pushed forward (and at most one consistent WIP item remains that
-cannot be advanced) may the manager consider the highest-priority eligible `refined` item.
+cannot be advanced) may the manager consider the highest-priority eligible `refined` item, but it
+must not dispatch while any WIP item remains.
 
 Before every dispatch, deduplicate against the issue's `agent-running` label,
 open active pull requests, and an existing in-progress run for the issue. For

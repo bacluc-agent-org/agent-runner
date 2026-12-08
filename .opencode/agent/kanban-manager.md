@@ -22,10 +22,10 @@ derived from it. Use ordinary REST `gh api` and `gh project` commands for every 
 preserving the REST and `gh project` project-management behavior: status transitions via
 `gh project item-edit`, issue/PR/workflow operations via REST, and field discovery via
 `gh project field-list`/`item-list`. Project-v2 item order and priority may be read only with
-`gh api graphql -f query='query { organization(login: "bacluc-agent-org") { projectV2(number: <n>) { items(first: 100, after: <cursor>) { nodes { id } pageInfo { hasNextPage endCursor } } } } }'`
-and paginated via `after`/`endCursor`; change item positions only with
-`gh api graphql -f query='mutation { updateProjectV2ItemPosition(input: {projectId: <project-id>, itemId: <item-id>, afterId: <after-id-or-null>}) { projectV2Item { id } } }'`.
-Use these guarded GraphQL commands ONLY for reading order/priority and changing item positions; never
+`gh api graphql -f query='query($owner: String!, $number: Int!, $afterId: String) { organization(login: $owner) { projectV2(number: $number) { items(first: 100, after: $afterId) { nodes { id } pageInfo { hasNextPage endCursor } } } } }' -f owner=bacluc-agent-org -f number=<n> -f afterId=<cursor>`
+(omit `afterId` on the first page; paginate by passing each `pageInfo.endCursor` as `afterId`); change item positions only with
+`gh api graphql -f query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { projectV2Item { id } } }' -f projectId=<project-id> -f itemId=<item-id> -f afterId=<after-id>`
+(omit `afterId` to move an item to the first position). Bind every value through the wrapper-allowed `-f` form fields (`owner`, `number`, `afterId`, `projectId`, `itemId`), never as inline GraphQL literals or rejected fields such as `after`/`cursor`. Use these guarded GraphQL commands ONLY for reading order/priority and changing item positions; never
 use GraphQL for field values or any unsupported operation. Fail closed for unsupported GraphQL or project operations.
 Every GitHub command that accepts a repository must use its absolute `-R owner/repo` form,
 including issue, PR, workflow, and run commands. Print concise inspection and dispatch results.
@@ -61,7 +61,7 @@ has an open mergeable PR against the correct base (`devel` for `bacluc/provision
 green checks, no unanswered review thread, and a review run that found no issues. Otherwise keep
 the existing progress comment, record what remains there, and set the item to `refined`.
 
-When project-v2 ordering is available through the guarded GraphQL item-order query above, rank actionable items
+When project-v2 ordering is available through the variable-bound guarded GraphQL item-order query above, rank actionable items
 deterministically by urgency, expected value, current state, readiness, age in that order. Use explicit normalized buckets and a stable final issue-number tie-breaker.
 Keep `agent review` and `in progress` ahead of dispatchable work, keep `human review` terminal, and
 do not reorder items whose effective order is already correct. Mutate positions only after comparing

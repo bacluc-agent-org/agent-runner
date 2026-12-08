@@ -129,6 +129,9 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "graphql", "-XGET"], False)
         self.call(["api", "graphql", "-f", "query=query { organization(login: owner) { projectV2(number: number) { id } } }"])
         self.call(["api", "graphql", "-f", "query=mutation { updateProjectV2ItemPosition(input: {projectId: id, itemId: id, afterId: null}) { projectV2Item { id } } }"])
+        # Allowed: variable-bound project-v2 read (project id + item order) and position mutation as documented.
+        self.call(["api", "graphql", "-f", "query=query($owner: String!, $number: Int!, $afterId: String) { organization(login: $owner) { projectV2(number: $number) { id items(first: 100, after: $afterId) { nodes { id } pageInfo { hasNextPage endCursor } } } } }", "-f", "owner=bacluc-agent-org", "-f", "number=2", "-f", "afterId=cursor"])
+        self.call(["api", "graphql", "-f", "query=mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { projectV2Item { id } } }", "-f", "projectId=project", "-f", "itemId=item", "-f", "afterId=previous"])
         self.call(["api", "graphql", "-f", "query=query { repository(owner: owner, name: name) { id } }"] , False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
 

@@ -257,6 +257,28 @@ def test_refusal_verdict_overrides_apparent_delivery(tmp_path):
     assert result.returncode == 1
 
 
+def test_multiple_verdict_lines_fail_closed(tmp_path):
+    workspace = make_repo(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    output = tmp_path / "coordinator.out"
+    verdict = tmp_path / "verdict.txt"
+    snapshot(workspace, baseline)
+    (workspace / "tracked.txt").write_text("delivered\n")
+    output.write_text("completed\n")
+
+    verdict.write_text("VERDICT: REFUSAL\nVERDICT: OK\n")
+    result = run_check(workspace, output, baseline, "--verdict", str(verdict))
+
+    assert result.returncode == 1
+    assert "failing closed" in result.stdout.lower()
+
+    verdict.write_text("VERDICT: OK\nVERDICT: OK\n")
+    result = run_check(workspace, output, baseline, "--verdict", str(verdict))
+
+    assert result.returncode == 1
+    assert "failing closed" in result.stdout.lower()
+
+
 def test_missing_verdict_file_fails_closed(tmp_path):
     workspace = make_repo(tmp_path)
     baseline = tmp_path / "baseline.json"

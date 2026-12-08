@@ -562,7 +562,7 @@ jobs:
             local fence_token
             audit_prompt="$(printf '%s\n' \
               'Inspect the coordinator output below. Decide whether the agent refused, blocked, or stopped early instead of doing the requested task. Fuzzy-match excuses such as "repository mismatch", "not present in this repository", "I could not", or "no changes needed" when work was requested.' \
-              'Output exactly one line: VERDICT: OK if the agent attempted the task, or VERDICT: REFUSAL if it chickened out. No other text; do not use tools. An exact standalone AGENT_RESULT: NO_CODE_CHANGE line is a legitimate result — return VERDICT: OK.' \
+              'Output exactly one line: VERDICT: OK if the agent attempted the task, or VERDICT: REFUSAL if it chickened out. No other text; do not use tools. An exact standalone AGENT_RESULT: NO_CODE_CHANGE line returns VERDICT: OK only when the task genuinely requires no code change; otherwise it is a refusal.' \
               '<user-task>' \
               "$task_prompt" \
               '</user-task>' \

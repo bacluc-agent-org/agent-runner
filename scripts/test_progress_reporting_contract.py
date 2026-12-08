@@ -105,6 +105,7 @@ def test_opencode_workflow_audits_output_and_fails_closed():
     assert workflow.count('--verdict "$RUNNER_TEMP/coordinator-verdict.txt"') == 2
     assert "OK_VERDICT" in checker
     assert "failing closed" in checker
+    assert "only when the task genuinely requires no code change; otherwise it is a refusal" in workflow
 
     step = workflow[workflow.index("      - name: Run coordinator") : workflow.index("      - name: Fatal guard")]
     assert step.count("failure_mode=completion-gate-error") == 2

@@ -318,6 +318,14 @@ def provider_probeable(model_id: str, provider_config: dict, env: dict) -> bool:
         return True
     if provider == "openai":
         return True
+    if provider == "opencode":
+        model_name = model_id.split("/", 1)[1] if "/" in model_id else ""
+        if is_whitelisted(model_name, FREE_PATTERNS) or model_name == "big-pickle":
+            pass
+        elif model_name == "gpt-5.6-luna" or model_name.startswith("glm") or model_name.startswith("qwen") or model_name.startswith("kimi"):
+            pass
+        else:
+            return False
     if provider not in provider_config:
         return True
     info = provider_config[provider]

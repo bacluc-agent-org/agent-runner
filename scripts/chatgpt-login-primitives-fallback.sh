@@ -454,6 +454,8 @@ EOF
 }
 
 attempt=0
+no_progress_count=0
+no_progress_limit=3
 while ((SECONDS < login_deadline)); do
   ((attempt += 1))
   if ! kill -0 "$start_pid" 2> /dev/null; then
@@ -486,6 +488,7 @@ while ((SECONDS < login_deadline)); do
     "$(jq -r '.step // "?"' <<< "$status_json")" \
     "$(jq -r '.blocking // "none"' <<< "$status_json")" \
     "$(jq -r '.code_ready // false' <<< "$status_json")" >&2
+  status_signature=$(jq -c '[.step, (.url // ""), (.blocking // ""), (.code_ready // false)]' <<< "$status_json")
   if [[ -n "$(jq -r '.blocking // empty' <<< "$status_json")" ]]; then
     if [[ "$recovery_attempted" == true ]]; then
       printf 'Primitive login remained blocked after Playwright recovery\n' >&2
@@ -497,6 +500,7 @@ while ((SECONDS < login_deadline)); do
       printf 'Primitive login failed closed after Playwright recovery; no auth token stored\n' >&2
       exit 1
     fi
+    no_progress_count=0
     sleep 5
     continue
   fi
@@ -520,6 +524,7 @@ while ((SECONDS < login_deadline)); do
         printf 'Primitive login failed closed after Playwright recovery; no auth token stored\n' >&2
         exit 1
       fi
+      no_progress_count=0
       sleep 5
       continue
     fi
@@ -530,6 +535,27 @@ while ((SECONDS < login_deadline)); do
     printf 'Primitive login step returned invalid status\n' >&2
     exit 1
   }
+  step_signature=$(jq -c '[.step, (.url // ""), (.blocking // ""), (.code_ready // false)]' <<< "$step_json")
+  if [[ "$step_signature" == "$status_signature" ]]; then
+    ((no_progress_count += 1))
+  else
+    no_progress_count=0
+  fi
+  if ((no_progress_count >= no_progress_limit)); then
+    if [[ "$recovery_attempted" == true ]]; then
+      printf 'Primitive login made no progress after Playwright recovery\n' >&2
+      exit 1
+    fi
+    recovery_attempted=true
+    printf 'Primitive login made no progress; invoking Playwright recovery agent\n' >&2
+    if ! recover_blocking_login; then
+      printf 'Primitive login failed closed after Playwright recovery; no auth token stored\n' >&2
+      exit 1
+    fi
+    no_progress_count=0
+    sleep 5
+    continue
+  fi
   sleep 5
 done
 

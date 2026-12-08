@@ -487,7 +487,10 @@ def test_start_keeps_browser_session_alive_when_authorize_page_is_blocked(monkey
     assert chatgpt_login.cmd_start() == 1
     assert browser.closed
     assert callback.closed
-    assert "Login blocked: cloudflare challenge" in capsys.readouterr().err
+    stderr = capsys.readouterr().err
+    assert "Login blocked: cloudflare challenge" in stderr
+    assert "recovery agent" in stderr
+    assert "playwright-cli attach" not in stderr
 
 
 class _RecordingLocator:
@@ -740,6 +743,12 @@ def test_primitives_fallback_steps_after_a_blocking_status():
     assert "recovery_attempted=true" in step_block
     assert "if ! recover_blocking_login; then" in step_block
     assert "Primitive login could not progress after Playwright recovery" in helper
+    assert "no_progress_count=0" in helper
+    assert "no_progress_limit=3" in helper
+    assert "Primitive login made no progress; invoking Playwright recovery agent" in helper
+    assert "Primitive login made no progress after Playwright recovery" in helper
+    assert "recovery agent" in chatgpt_login.__doc__
+    assert "playwright-cli attach" not in chatgpt_login.__doc__
 
 
 _OPENAI_ERROR_BODY = "<html><body><h1>Oops, an error occurred!</h1></body></html>"
@@ -861,9 +870,13 @@ def test_cmd_step_emits_status_json_when_a_step_makes_no_progress(monkeypatch, c
     _stub_auth_env(monkeypatch)
     monkeypatch.setattr(chatgpt_login, "_do_current_step", lambda *a, **k: False)
     assert chatgpt_login.cmd_step() == 1
-    payload = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
     assert payload["step"] == "email"
     assert payload["code_ready"] is False
+    assert "no progress at step email" in captured.err
+    assert "recovery agent" in captured.err
+    assert "playwright-cli attach" not in captured.err
 
 
 def test_full_login_retries_the_password_error_page_before_treating_it_as_blocking():
@@ -888,7 +901,7 @@ case "${3:-}" in
     ;;
   start)
     trap 'touch "$RUNNER_TEMP/stopped"; exit 143' TERM INT
-    if [[ "$FAKE_MODE" == success || "$FAKE_MODE" == recovered || "$FAKE_MODE" == step-failure || "$FAKE_MODE" == status-step || "$FAKE_MODE" == broadened-commands || "$FAKE_MODE" == custom-command ]]; then
+    if [[ "$FAKE_MODE" == success || "$FAKE_MODE" == recovered || "$FAKE_MODE" == step-failure || "$FAKE_MODE" == status-step || "$FAKE_MODE" == broadened-commands || "$FAKE_MODE" == custom-command || "$FAKE_MODE" == silent-stall ]]; then
       printf '%s\\n' '{"openai":{"type":"oauth","access":"test-access","refresh":"test-refresh","expires":123}}'
     elif [[ "$FAKE_MODE" == float-expires ]]; then
       printf '%s\\n' '{"openai":{"type":"oauth","access":"test-access","refresh":"test-refresh","expires":123.5}}'
@@ -914,6 +927,13 @@ case "${3:-}" in
       printf '%s\\n' '{"step":"email","blocking":null,"code_ready":false}'
     elif [[ "$FAKE_MODE" =~ ^(step-failure|broadened-commands|custom-command)$ ]]; then
       printf '%s\\n' '{"step":"email","blocking":null,"code_ready":false}'
+    elif [[ "$FAKE_MODE" == silent-stall ]]; then
+      if [[ -e "$RUNNER_TEMP/recovered" ]]; then
+        touch "$RUNNER_TEMP/release-start"
+        printf '%s\\n' '{"step":"done","blocking":null,"code_ready":true}'
+      else
+        printf '%s\\n' '{"step":"email","blocking":null,"code_ready":false}'
+      fi
     elif [[ "$FAKE_MODE" == changing-snapshot ]]; then
       touch "$RUNNER_TEMP/release-start"
       count_file="$RUNNER_TEMP/status-count"
@@ -1043,7 +1063,7 @@ if [[ "$FAKE_MODE" == snapshot-failure && "${2:-}" == snapshot ]]; then
   printf '%s\\n' 'secret-password snapshot failure' >&2
   exit 1
 fi
-if [[ "$FAKE_MODE" == recovered || "$FAKE_MODE" == detach-failure || "$FAKE_MODE" == detach-hang || "$FAKE_MODE" == handoff-write-failure || "$FAKE_MODE" == agent-timeout-retry || "$FAKE_MODE" == provider-error || "$FAKE_MODE" == global-deadline || "$FAKE_MODE" == status-step || "$FAKE_MODE" == off-domain ]] && [[ "${2:-}" == snapshot ]]; then
+if [[ "$FAKE_MODE" == recovered || "$FAKE_MODE" == detach-failure || "$FAKE_MODE" == detach-hang || "$FAKE_MODE" == handoff-write-failure || "$FAKE_MODE" == agent-timeout-retry || "$FAKE_MODE" == provider-error || "$FAKE_MODE" == global-deadline || "$FAKE_MODE" == status-step || "$FAKE_MODE" == off-domain || "$FAKE_MODE" == silent-stall ]] && [[ "${2:-}" == snapshot ]]; then
   touch "$RUNNER_TEMP/recovered"
   printf '%s\\n' 'inspectable snapshot'
 fi
@@ -1521,6 +1541,22 @@ exec /bin/mv "$@"
     assert time.monotonic() - started < 6
     assert "Playwright handoff timed out" in global_deadline.stderr
     assert not (tmp_path / "gh-call").exists()
+
+    for path in tmp_path.iterdir():
+        if path.is_file():
+            path.unlink()
+    silent_stall = subprocess.run(
+        ["bash", str(helper)],
+        env={**env, "FAKE_MODE": "silent-stall", "PLAYWRIGHT_HANDOFF_TIMEOUT_SECONDS": "10"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert silent_stall.returncode == 0
+    assert "Primitive login made no progress; invoking Playwright recovery agent" in silent_stall.stderr
+    assert "test-access" in (tmp_path / "auth.json").read_text()
+    assert "secret set OPENCODE_AUTH_JSON" in (tmp_path / "gh-call").read_text()
+    assert (tmp_path / "uv-calls").read_text().splitlines().count("step") >= 3
 
 
 def test_primitives_fallback_executes_status_and_preserves_recoverable_step():

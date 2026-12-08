@@ -18,10 +18,12 @@ Subcommands (agent-usable primitives):
 
 Fallback protocol (when automation is stuck):
   start & -> status -> step -> repeat
-  STUCK -> playwright-cli attach --cdp=http://localhost:${OPENAI_CDP_PORT:-9222}
-           -> snapshot/fill/click -> detach -> step
+  When automation stalls, the primitives fallback driver invokes an isolated
+  recovery agent that drives the login through the allowlisted primitives
+  (snapshot/click/fill/otp/goto/status/step/...) and can adapt when OpenAI
+  changes the flow. Agents must not call playwright-cli directly; the driver
+  owns the session.
   The CDP port defaults to 9222; override it with OPENAI_CDP_PORT.
-  or steer manually until the callback fires -> start exchanges and exits 0.
   Sessions are sequential: only one start may run at a time.
   Abort = scripts/chatgpt-login.py stop.
 
@@ -686,8 +688,8 @@ def cmd_start() -> int:
             _capture_debug(page, "start", "authorize", blocking, page_errors)
             print(f"Login blocked: {blocking}", file=sys.stderr)
         print(
-            f"[chatgpt-login] attach: playwright-cli attach --cdp=http://localhost:{cdp_port}; "
-            f"drive: scripts/chatgpt-login.py status|step",
+            f"[chatgpt-login] drive: scripts/chatgpt-login.py status|step; "
+            f"the recovery agent attaches to http://localhost:{cdp_port} when automation stalls",
             file=sys.stderr,
         )
 
@@ -844,7 +846,7 @@ def cmd_step() -> int:
             step_name = _step_for_path(_page_path(page)) or "unknown"
             _capture_debug(page, "primitives", step_name, "automation step made no progress", page_errors)
             print(
-                f"[chatgpt-login] no progress at step {step_name} — attach with playwright-cli attach --cdp=http://localhost:{state.get('cdp_port', 9222)}",
+                f"[chatgpt-login] no progress at step {step_name} — the primitives fallback hands off to the recovery agent, which adapts with status/step/goto/snapshot primitives",
                 file=sys.stderr,
             )
         try:

@@ -125,7 +125,8 @@ jobs:
                 "" \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
-                "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
+                "the changes work. Before implementing a dependency or config change requested in review, re-check the current upstream devel branch to confirm the change is still needed and record the result in the progress comment's durable context." \
+                "Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
             pr_info=$(jq --arg prompt "$prompt" '. + {prompt: $prompt}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \

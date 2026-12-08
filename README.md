@@ -44,6 +44,12 @@ anything.
    structured progress comment on the issue. When the work changes code, the
    coordinator pushes the work to its own branch; the workflow pushes
    `agent-run/<issue-number>-<run-id>` only as a fallback for uncommitted work.
+
+   Standing dispatches claim the issue with `agent-running` for the run too, so the
+   project manager never starts a second run for the same issue, and the runner
+   injects the issue's open pull requests into the prompt so an existing branch is
+   reused instead of a duplicate pull request.
+
 5. **A pull request is opened, when code changed.** The coordinator agent opens
    the pull request itself. Its description links the GitHub Actions runs that
    prove the change works.

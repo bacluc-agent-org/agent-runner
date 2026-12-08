@@ -254,7 +254,10 @@ class TestFinish:
 
 class TestEnsure:
     def test_never_duplicates_an_existing_marker_comment(self, fake_gh, tmp_path):
-        mine = _comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))
+        mine = _comment(
+            333,
+            _body_with_rows(f"| {OLD_URL} | opencode/big-pickle | no branch | ✅ completed |  |"),
+        )
         foreign = _comment(
             111,
             "<!-- agent-progress -->\n\nnot mine",
@@ -269,8 +272,62 @@ class TestEnsure:
 
         assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 0
 
-        assert gh.written == []
+        assert [call[:4] for call in gh.mutating_calls] == [
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333")
+        ]
         assert len(gh.list_calls) == 1
+        body = gh.written[0]
+        assert _without_rows(body) == _without_rows(mine["body"])
+        assert [_cells(row) for row in _rows(body)] == [
+            [OLD_URL, "opencode/big-pickle", "no branch", "✅ completed", ""],
+            [RUN_URL, "opencode/big-pickle", "run started", "pending", ""],
+        ]
+        assert len(gh.comments) == 3
+        assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
+
+    def test_pending_row_of_the_same_run_is_replaced_not_duplicated(self, fake_gh):
+        mine = _comment(
+            333,
+            _body_with_rows(f"| {RUN_URL} | opencode/older-model | run started | pending |  |"),
+        )
+        gh = fake_gh([mine])
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        assert [call[2] for call in gh.mutating_calls] == ["PATCH"]
+        rows = [_cells(row) for row in _rows(gh.written[0])]
+        assert [row[0] for row in rows] == [RUN_URL]
+        assert rows[0] == [RUN_URL, "opencode/big-pickle", "run started", "pending", ""]
+
+    def test_empty_model_ensure_row_is_replaced_by_the_finish_step(self, fake_gh):
+        gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
+        args = ["--issue", "287", "--repo", REPO, "--run-url", RUN_URL]
+
+        assert upc.main([*args, "--model", "", "--mode", "ensure"]) == 0
+        assert [_cells(row) for row in _rows(gh.written[0])] == [
+            [RUN_URL, "", "run started", "pending", ""]
+        ]
+
+        assert (
+            upc.main([*args, "--model", "opencode/big-pickle", "--result", "✅ completed", "--mode", "finish"])
+            == 0
+        )
+        assert [_cells(row) for row in _rows(gh.written[-1])] == [
+            [RUN_URL, "opencode/big-pickle", "run started", "✅ completed", ""]
+        ]
+
+    def test_writes_nothing_when_the_run_row_is_already_recorded(self, fake_gh, tmp_path):
+        mine = _comment(
+            333,
+            _body_with_rows(upc._row(RUN_URL, "opencode/big-pickle", "", "", "")),
+        )
+        gh = fake_gh([mine])
+        output = tmp_path / "github-output.txt"
+
+        assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 0
+
+        assert gh.mutating_calls == []
+        assert gh.written == []
         assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
 
     def test_creates_from_template_when_no_marker_comment(self, fake_gh, tmp_path):

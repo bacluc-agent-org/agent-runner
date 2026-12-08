@@ -56,13 +56,24 @@ has an open mergeable PR against the correct base (`devel` for `bacluc/provision
 green checks, no unanswered review thread, and a review run that found no issues. Otherwise keep
 the existing progress comment, record what remains there, and set the item to `refined`.
 
-When project-v2 ordering is available through the approved guarded path, rank actionable items
-deterministically by urgency, expected value, current state, readiness, age in that order. Use explicit normalized buckets and a stable final issue-number tie-breaker.
-Keep `agent review` and `in progress` ahead of dispatchable work, keep `human review` terminal, and
-do not reorder items whose effective order is already correct. Mutate positions only after comparing
-the complete desired sequence with the current sequence, and re-read project state after any
-mutation. If ordering or priority cannot be read or safely mutated, preserve the existing order and
-continue fail closed without changing a default field.
+When project-v2 ordering is available through the approved guarded path, rank all actionable
+items deterministically by applying these normalized buckets in strict priority order: (1)
+urgency — `blocked`/`overdue` before `ready-now` before `normal` before `low`; (2) expected value —
+`high` before `medium` before `low`, derived from issue labels or an explicitly stated value, with
+unlabeled items in the `low` bucket; (3) current state — `agent review` and `in progress` before
+dispatchable `refined`/`prioritized`/`backlog`; (4) readiness — `ready-for-implementation` before
+not-ready; (5) age — older before newer by issue creation timestamp; and (6) a final stable
+issue-number tie-breaker by ascending issue number. Keep `agent review` and `in progress` ahead of
+dispatchable work, keep `human review` terminal, and leave items whose effective order is already
+correct unmoved. Read the complete current sequence through the guarded GraphQL path, compute the
+complete desired sequence, compare them element by element, and call `updateProjectV2ItemPosition`
+only for items whose position changes; re-read project state after any mutation, and make no
+mutation when the sequences already match. If order or priority cannot be read or safely mutated —
+guarded GraphQL denied or errored, or a token outside the wrapper's allowed project-v2 set —
+preserve the existing order and continue fail closed without changing any default field; never
+retry via direct GraphQL, alternate endpoints, or REST workarounds. Keep all status transitions and
+other operations on ordinary REST `gh api` and `gh project` commands; use the guarded GraphQL path
+only to read order/priority and mutate positions.
 
 Reconcile stale or multiple WIP items before dispatch instead of only blocking on them. Re-read
 each `in progress` and `agent review` issue, its progress comment, linked PRs, labels, and active

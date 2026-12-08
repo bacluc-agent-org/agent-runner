@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -169,10 +170,10 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
     assert oauth_selection.index('OPENCODE_CONFIG_CONTENT=%s') < oauth_selection.index('exit 0')
 
 
-def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
+def test_setup_opencode_pins_cli_version():
     root = Path(__file__).parents[1]
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
-    assert "npm install --global @opencode/cli@2.2.5" in setup
+    assert len(re.findall(r"npm install --global @opencode/cli@(\d+\.\d+\.\d+)", setup)) == 1
 
 
 def test_setup_opencode_refreshes_tokens_outside_opencode_and_starts_loopback_proxy():

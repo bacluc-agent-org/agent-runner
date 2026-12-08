@@ -44,7 +44,8 @@ conditions hold (a no-code result comment, or an open mergeable PR with green ch
 unanswered review thread, and a clean review run); otherwise record the exact blocker in that
 item's sole `<!-- agent-progress -->` comment and set the item to `refined`. If the agent
 genuinely believes it cannot advance the item itself, it must move the item to `human review`
-instead and state the reason. Never leave an item in WIP when it can be advanced or reconciled.
+instead and state the reason in that item's `<!-- agent-progress -->` comment. Never leave an
+item in WIP when it can be advanced or reconciled.
 
 Dispatch no new work while any WIP item remains that can still be advanced this run. Only after
 all advanceable WIP items are pushed forward (and at most one consistent WIP item remains that

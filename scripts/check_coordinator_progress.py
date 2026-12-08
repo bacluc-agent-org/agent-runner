@@ -7,6 +7,7 @@ from pathlib import Path
 
 NO_CODE_CHANGE = "AGENT_RESULT: NO_CODE_CHANGE"
 OK_VERDICT = "VERDICT: OK"
+REFUSAL_VERDICT = "VERDICT: REFUSAL"
 
 
 def repository_roots(workspace):
@@ -104,11 +105,15 @@ def check(workspace, output, baseline_path, verdict_path=None):
     current = snapshot(workspace)
     if verdict_path is not None:
         try:
-            verdict_ok = OK_VERDICT in _normalize_lines(Path(verdict_path).read_text())
+            verdicts = [
+                line
+                for line in _normalize_lines(Path(verdict_path).read_text())
+                if line in {OK_VERDICT, REFUSAL_VERDICT}
+            ]
         except OSError:
-            verdict_ok = False
-        if not verdict_ok:
-            print("output audit did not return VERDICT: OK; failing closed")
+            verdicts = []
+        if verdicts != [OK_VERDICT]:
+            print("output audit did not return exactly one VERDICT: OK; failing closed")
             return 1
     if has_delivery(baseline, current):
         print("observable delivery detected")

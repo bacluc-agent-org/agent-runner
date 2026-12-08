@@ -78,3 +78,27 @@ def test_denies_recursive_flint_v1_0_and_keeps_neighboring_models():
         "openrouter/other/flint-v1.0:free",
     ]:
         assert not is_denied(model), f"{model} must be kept"
+
+
+def test_denies_deepseek_v4_1_flash_free_variants():
+    for model in [
+        "opencode/deepseek-v4.1-flash-free",
+        "openrouter/deepseek-v4.1-flash-free:free",
+    ]:
+        assert is_denied(model), f"{model} must be deny-listed"
+
+
+def test_denies_flint_40b_free_variants():
+    for model in [
+        "opencode/flint-40b-free",
+        "openrouter/flint-40b-free:free",
+    ]:
+        assert is_denied(model), f"{model} must be deny-listed"
+
+
+def test_keeps_gpt_5_6_luna_and_qwen3_8_flash():
+    for model in [
+        "openai/gpt-5.6-luna",
+        "opencode/qwen3.8-flash",
+    ]:
+        assert not is_denied(model), f"{model} must be kept"

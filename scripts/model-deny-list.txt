@@ -47,3 +47,7 @@
 # recursive/flint-v1.0:free: rate limit exceeded in runs 42705855400 and 42699870656.
 /recursive/flint-v1\.0:
 /recursive/flint-v1\.0$
+# deepseek-v4.1-flash-free: deny listed per issue 519.
+/deepseek-v4\.1-flash-free
+# flint-40b-free: free-tier balance limit hit in run 47741215204 (FreeUsageLimitError); deny per issue 519.
+/flint-40b-free

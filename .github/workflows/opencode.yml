@@ -177,6 +177,69 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
+      - name: Extract target issue number
+        id: target-issue
+        continue-on-error: true
+        shell: bash
+        env:
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: |
+          issue_num="$INPUT_ISSUE_NUMBER"
+          if [[ -z "$issue_num" ]]; then
+            issue_num=$(printf '%s' "$PROMPT" | grep -oE 'issues/[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)
+          fi
+          if [[ -n "$issue_num" ]]; then
+            if gh issue view "$issue_num" -R "$ISSUE_REPOSITORY" >/dev/null 2>&1; then
+              echo "issue_number=${issue_num}" >> "$GITHUB_OUTPUT"
+              printf 'Target issue: #%s\n' "$issue_num"
+            else
+              printf 'Target issue #%s does not exist in %s; skipping progress-tracking steps.\n' "$issue_num" "$ISSUE_REPOSITORY"
+            fi
+          else
+            printf 'No target issue found in prompt; skipping progress-tracking steps.\n'
+          fi
+
+      - name: Claim the issue for this run
+        id: claim-issue
+        if: inputs.issue_number != '' && steps.target-issue.outputs.issue_number != '' && github.event_name == 'workflow_dispatch' && env.AGENT == 'coordinator'
+        continue-on-error: true
+        shell: bash
+        env:
+          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
+        run: |
+          set -Eeuo pipefail
+          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
+          # The standing manager skips labelled issues: this label is the dedup
+          # signal the standing dispatch path never had (only hourly set it).
+          if ! gh label create agent-running -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Selected by the hourly issue runner' --force >/dev/null 2>&1; then
+            printf '::warning::could not ensure the agent-running label exists; the claim may not apply\n'
+          fi
+          if gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --add-label agent-running; then
+            printf 'Claimed issue #%s with agent-running.\n' "$ISSUE_NUMBER"
+            echo "claimed=true" >> "$GITHUB_OUTPUT"
+          else
+            printf '::warning::could not claim issue #%s; running unclaimed\n' "$ISSUE_NUMBER"
+          fi
+
+      - name: Ensure progress comment
+        if: steps.target-issue.outputs.issue_number != ''
+        continue-on-error: true
+        id: run-start-comment
+        shell: bash
+        env:
+          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
+          GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
+          MODEL: ""
+        run: |
+          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
+          python3 "$RUNNER_TEMP/agent-runner/scripts/update_progress_comment.py" \
+            --issue "$ISSUE_NUMBER" \
+            --repo "$ISSUE_REPOSITORY" \
+            --model "$MODEL" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --mode ensure \
+            --github-output "$GITHUB_OUTPUT"
+
       - name: Check model availability
         id: model-availability
         timeout-minutes: 10
@@ -449,70 +512,6 @@ jobs:
 
           echo "model=${model}" >> "$GITHUB_OUTPUT"
 
-      - name: Extract target issue number
-        id: target-issue
-        if: steps.select-model.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        env:
-          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
-        run: |
-          issue_num="$INPUT_ISSUE_NUMBER"
-          if [[ -z "$issue_num" ]]; then
-            issue_num=$(printf '%s' "$PROMPT" | grep -oE 'issues/[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)
-          fi
-          if [[ -n "$issue_num" ]]; then
-            if gh issue view "$issue_num" -R "$ISSUE_REPOSITORY" >/dev/null 2>&1; then
-              echo "issue_number=${issue_num}" >> "$GITHUB_OUTPUT"
-              printf 'Target issue: #%s\n' "$issue_num"
-            else
-              printf 'Target issue #%s does not exist in %s; skipping progress-tracking steps.\n' "$issue_num" "$ISSUE_REPOSITORY"
-            fi
-          else
-            printf 'No target issue found in prompt; skipping progress-tracking steps.\n'
-          fi
-
-      - name: Claim the issue for this run
-        id: claim-issue
-        if: steps.target-issue.outputs.issue_number != '' && github.event_name == 'workflow_dispatch' && env.AGENT == 'coordinator'
-        continue-on-error: true
-        shell: bash
-        env:
-          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
-        run: |
-          set -Eeuo pipefail
-          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          # The standing manager skips labelled issues: this label is the dedup
-          # signal the standing dispatch path never had (only hourly set it).
-          if ! gh label create agent-running -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Selected by the hourly issue runner' --force >/dev/null 2>&1; then
-            printf '::warning::could not ensure the agent-running label exists; the claim may not apply\n'
-          fi
-          if gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --add-label agent-running; then
-            printf 'Claimed issue #%s with agent-running.\n' "$ISSUE_NUMBER"
-            echo "claimed=true" >> "$GITHUB_OUTPUT"
-          else
-            printf '::warning::could not claim issue #%s; running unclaimed\n' "$ISSUE_NUMBER"
-          fi
-
-      - name: Ensure progress comment
-        if: steps.target-issue.outputs.issue_number != ''
-        continue-on-error: true
-        id: run-start-comment
-        shell: bash
-        env:
-          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
-          GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-          MODEL: ${{ steps.select-model.outputs.model }}
-        run: |
-          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          python3 "$RUNNER_TEMP/agent-runner/scripts/update_progress_comment.py" \
-            --issue "$ISSUE_NUMBER" \
-            --repo "$ISSUE_REPOSITORY" \
-            --model "$MODEL" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --mode ensure \
-            --github-output "$GITHUB_OUTPUT"
-
       - name: Find open PRs for the target issue
         id: open-prs
         if: steps.target-issue.outputs.issue_number != ''
@@ -525,14 +524,54 @@ jobs:
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
           # Same matcher as hourly-issue.yml:225, plus the agent-run/ fallback branches.
           pattern="issue-${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|${ISSUE_REPOSITORY}#${ISSUE_NUMBER}([^0-9]|$)|${ISSUE_REPOSITORY}/issues/${ISSUE_NUMBER}([^0-9]|$)|agent-run/${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)"
-          # shortcut: only the working repository is scanned; for issue bodies that name
-          # another repo see hourly-issue.yml:186-208.
-          rows="$(gh pr list -R "$GITHUB_REPOSITORY" --state open --limit 200 \
-            --json number,url,headRefName,title,body \
-            --jq '.[] | [.headRefName, .url, (((.title // "") + " " + (.body // "")) | gsub("[\n\r\t|]"; " "))] | join("|")' 2>/dev/null \
-            | grep -E "$pattern" \
-            | awk -F'|' 'NF > 1 {print "- " $2 " (branch " $1 ")"}' \
-            | sort -u || true)"
+          lookup_failed=false
+          repo_list=("$GITHUB_REPOSITORY" "$ISSUE_REPOSITORY" bacluc/provision-machines bacluc-agent/ecamp3)
+          body=""
+          if ! body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json body --jq '.body // ""' 2>/dev/null); then
+            lookup_failed=true
+            printf '::warning::could not read the body of issue #%s; the open-PR list may be incomplete\n' "$ISSUE_NUMBER"
+            body=""
+          fi
+          # Repos named in the issue body or prompt, cleaned like hourly-issue.yml:187-191.
+          mapfile -t candidate_repos < <(printf '%s\n%s\n' "$body" "${PROMPT:-}" \
+            | sed 's|https\?://[^/]*/||g; s|git@[^:]*:||g; s|github\.com/||g; s|\.git\b||g' \
+            | grep -oE '[A-Za-z0-9][A-Za-z0-9-]{2,}/[A-Za-z0-9][A-Za-z0-9_.-]{1,}' \
+            | grep -vE '^(github|www|http|https)\.com$' \
+            | sort -u)
+          for repo in "${candidate_repos[@]}"; do
+            gh repo view "$repo" --json nameWithOwner --jq .nameWithOwner >/dev/null 2>&1 || continue
+            case " ${repo_list[*]} " in
+              *" $repo "*) ;;
+              *) repo_list+=("$repo") ;;
+            esac
+          done
+          mapfile -t repo_list < <(printf '%s\n' "${repo_list[@]}" | awk '!seen[$0]++')
+          if (( ${#repo_list[@]} > 20 )); then
+            repo_list=("${repo_list[@]:0:20}")
+          fi
+
+          rows=""
+          for repo in "${repo_list[@]}"; do
+            if ! pr_rows=$(gh pr list -R "$repo" --state open --limit 200 \
+              --json number,url,headRefName,title,body \
+              --jq '.[] | [.headRefName, .url, (((.title // "") + " " + (.body // "")) | gsub("[\n\r\t|]"; " "))] | join("|")' 2>/dev/null); then
+              lookup_failed=true
+              printf '::warning::could not look up open PRs in %s; the open-PR list may be incomplete\n' "$repo"
+              continue
+            fi
+            repo_rows=$(printf '%s\n' "$pr_rows" \
+              | grep -E "$pattern" \
+              | awk -F'|' 'NF > 1 {print "- " $2 " (branch " $1 ")"}' \
+              | sort -u || true)
+            if [[ -n "$repo_rows" ]]; then
+              rows="${rows:+$rows$'\n'}$repo_rows"
+            fi
+          done
+          rows="$(printf '%s' "$rows" | sort -u)"
+
+          if [[ "$lookup_failed" == "true" ]]; then
+            echo "lookup_failed=true" >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$rows" ]]; then
             printf 'Open PRs for issue #%s:\n%s\n' "$ISSUE_NUMBER" "$rows"
             {
@@ -540,6 +579,8 @@ jobs:
               printf '%s\n' "$rows"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
+          elif [[ "$lookup_failed" == "true" ]]; then
+            printf '::warning::open PR lookup for issue #%s was incomplete; no complete result is available\n' "$ISSUE_NUMBER"
           else
             printf 'No open PRs found for issue #%s.\n' "$ISSUE_NUMBER"
           fi
@@ -555,16 +596,21 @@ jobs:
           OPENCODE_FATAL_STAGE: coordinator
           AGENT: ${{ inputs.agent || 'coordinator' }}
           OPEN_PRS: ${{ steps.open-prs.outputs.pr_lines }}
+          PR_LOOKUP_FAILED: ${{ steps.open-prs.outputs.lookup_failed }}
         run: |
           set -Eeuo pipefail
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
 
           coordinator_session_title='coordinator-run'
+          lookup_warning=""
+          if [[ "${PR_LOOKUP_FAILED:-}" == "true" ]]; then
+            lookup_warning="WARNING: the open pull request lookup failed, so this list may be incomplete. Check for an existing pull request before opening one."$'\n\n'
+          fi
           pr_block=""
           if [[ -n "${OPEN_PRS:-}" ]]; then
             pr_block="Open pull requests for this issue:"$'\n'"${OPEN_PRS}"$'\n'"Reuse the pull request whose branch covers the item you are working on: check it out, push to it, update it. Never open a duplicate pull request for the same item."$'\n\n'
           fi
-          PROMPT=$(printf 'model: %s \n%s%s\n\n%s' "$MODEL" "$pr_block" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
+          PROMPT=$(printf 'model: %s \n%s%s%s\n\n%s' "$MODEL" "$lookup_warning" "$pr_block" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"

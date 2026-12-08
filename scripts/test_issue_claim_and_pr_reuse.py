@@ -22,7 +22,8 @@ STANDING_MANAGER = ROOT / ".opencode/agent/standing-issue-manager.md"
 INDENT = " " * 10
 
 CLAIM_GATE = (
-    "steps.target-issue.outputs.issue_number != ''"
+    "inputs.issue_number != ''"
+    " && steps.target-issue.outputs.issue_number != ''"
     " && github.event_name == 'workflow_dispatch'"
     " && env.AGENT == 'coordinator'"
 )
@@ -50,16 +51,42 @@ def _step_body(name):
 
 GH_SHIM = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$GH_CALLS"
-if [[ -n "${GH_STDOUT:-}" ]]; then printf '%s\\n' "$GH_STDOUT"; fi
 if [[ "${GH_STATUS:-0}" != 0 ]]; then exit "$GH_STATUS"; fi
+repo=""
+filter=""
+previous=""
+for arg in "$@"; do
+  if [[ "$previous" == "-R" || "$previous" == "--repo" ]]; then repo="$arg"; fi
+  if [[ "$previous" == "--jq" ]]; then filter="$arg"; fi
+  previous="$arg"
+done
+if [[ -n "${GH_STDOUT:-}" ]]; then printf '%s\\n' "$GH_STDOUT"; fi
+if [[ "${1:-}" == issue && "${2:-}" == view ]]; then
+  if [[ "${GH_ISSUE_VIEW_FAIL:-0}" != 0 ]]; then exit "$GH_ISSUE_VIEW_FAIL"; fi
+  printf '%s\\n' "${GH_ISSUE_BODY:-}"
+  exit 0
+fi
+if [[ "${1:-}" == repo && "${2:-}" == view ]]; then
+  [[ -n "$repo" ]] || repo="${3:-}"
+  case " ${GH_REPO_VIEW_FAIL:-} " in
+    *" $repo "*) exit 1 ;;
+  esac
+  if [[ -n "$filter" ]]; then
+    printf '{"nameWithOwner":"%s"}' "$repo" | jq -r "$filter"
+  else
+    printf '%s\\n' "$repo"
+  fi
+  exit 0
+fi
 if [[ "${1:-}" == pr && "${2:-}" == list ]]; then
-  filter=""
-  previous=""
-  for arg in "$@"; do
-    if [[ "$previous" == --jq ]]; then filter="$arg"; fi
-    previous="$arg"
-  done
-  printf '%s' "${GH_PR_JSON:-[]}" | jq -r "$filter"
+  case " ${GH_PR_FAIL_REPOS:-} " in
+    *" $repo "*) exit 1 ;;
+  esac
+  json="${GH_PR_JSON:-[]}"
+  if [[ -n "${GH_PR_JSON_BY_REPO:-}" ]]; then
+    json=$(printf '%s' "$GH_PR_JSON_BY_REPO" | jq -c --arg repo "$repo" '.[$repo] // []')
+  fi
+  printf '%s' "$json" | jq -r "$filter"
 fi
 exit 0
 """
@@ -90,6 +117,7 @@ def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
             ISSUE_NUMBER="99",
             ISSUE_REPOSITORY=ISSUE_REPOSITORY,
             GITHUB_REPOSITORY=GITHUB_REPOSITORY,
+            PROMPT="",
         )
         environment.update(extra_env or {})
         result = subprocess.run(
@@ -138,6 +166,16 @@ def test_claim_and_reuse_gates_are_pinned():
     assert "continue-on-error: true" in release
 
 
+def test_claim_and_early_progress_comment_precede_the_slow_model_probe():
+    names = re.findall(r"^      - name: (.+)$", OPENCODE_WORKFLOW.read_text(), re.M)
+    probe = names.index("Check model availability")
+    for name in ("Extract target issue number", "Claim the issue for this run", "Ensure progress comment"):
+        assert names.index(name) < probe, name
+    extraction = _step_block("Extract target issue number")
+    assert "select-model.outcome" not in extraction
+    assert 'MODEL: ""' in _step_block("Ensure progress comment")
+
+
 def test_release_step_runs_last_in_the_job():
     names = re.findall(r"^      - name: (.+)$", OPENCODE_WORKFLOW.read_text(), re.M)
     assert names[-1] == "Release the issue claim"
@@ -180,12 +218,48 @@ def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue()
     assert set(lines[1:-1]) == expected
 
 
-def test_open_pr_matcher_fails_open_when_gh_rejects():
+def test_open_pr_matcher_records_lookup_failure_without_claiming_no_prs():
     result, outputs, calls = _run(_step_body("Find open PRs for the target issue"), gh_status=1)
     assert result.returncode == 0, result.stderr
-    assert "No open PRs found for issue #99." in result.stdout
+    assert "lookup_failed=true" in outputs.splitlines()
+    assert "could not read the body of issue #99" in result.stdout
+    assert "No open PRs found" not in result.stdout
     assert "pr_lines" not in outputs
     assert "pr list" in calls
+
+
+def test_open_pr_matcher_scans_repositories_named_in_the_issue_body():
+    upstream_pr = {
+        "number": 42,
+        "url": "https://github.com/example/upstream/pull/42",
+        "headRefName": "issue-99-upstream-fix",
+        "title": "fix the upstream thing",
+        "body": "",
+    }
+    result, outputs, calls = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={
+            "GH_ISSUE_BODY": "Upstream bug: example/upstream#99",
+            "GH_PR_JSON_BY_REPO": json.dumps({"example/upstream": [upstream_pr]}),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"- {upstream_pr['url']} (branch {upstream_pr['headRefName']})" in outputs
+    assert "-R example/upstream" in calls
+    assert "lookup_failed" not in outputs
+
+
+def test_open_pr_matcher_ignores_slugs_that_are_not_repositories():
+    result, outputs, calls = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={
+            "GH_ISSUE_BODY": "Path-like noise: example/upstream#99",
+            "GH_REPO_VIEW_FAIL": "example/upstream",
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert "-R example/upstream" not in calls
+    assert "lookup_failed" not in outputs
 
 
 def _prompt_assembly_fragment():
@@ -211,9 +285,23 @@ def test_prompt_injects_open_prs_before_the_task():
 
 
 def test_prompt_without_open_prs_keeps_the_previous_shape():
-    result, _, _ = _run(_prompt_assembly_fragment(), extra_env={"MODEL": "M", "PROMPT": "TASK", "OPEN_PRS": ""})
+    result, _, _ = _run(
+        _prompt_assembly_fragment(),
+        extra_env={"MODEL": "M", "PROMPT": "TASK", "OPEN_PRS": "", "PR_LOOKUP_FAILED": "false"},
+    )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "model: M \nTASK\n\nREPORTING-BLOCK"
+
+
+def test_prompt_warns_when_the_open_pr_lookup_failed():
+    result, _, _ = _run(
+        _prompt_assembly_fragment(),
+        extra_env={"MODEL": "M", "PROMPT": "TASK", "OPEN_PRS": "", "PR_LOOKUP_FAILED": "true"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("model: M \nWARNING: the open pull request lookup failed")
+    assert "Check for an existing pull request before opening one." in result.stdout
+    assert result.stdout.endswith("TASK\n\nREPORTING-BLOCK")
 
 
 def test_release_removes_the_claim_and_fails_open():
@@ -233,8 +321,14 @@ def test_standing_issue_manager_defers_pr_lookup_to_the_runner():
     text = STANDING_MANAGER.read_text()
     for phrase in (
         "agent-running",
-        "The runner claims the issue and injects the open pull",
-        "never put a pull request URL or branch in the dispatch prompt",
+        "even when the label is missing",
+        "-f issue_number=",
+        "the `bacluc-agent` fork for",
+        "outsider repositories",
+        "The runner claims the issue",
+        "injects the open pull",
+        "never put a pull request URL or branch",
+        "dispatch prompt",
     ):
         assert phrase in text, phrase
     for removed in ("gh pr list -R <repo>", "highest number", "look up its open pull request"):

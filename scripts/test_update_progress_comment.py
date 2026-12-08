@@ -299,6 +299,23 @@ class TestEnsure:
         assert [row[0] for row in rows] == [RUN_URL]
         assert rows[0] == [RUN_URL, "opencode/big-pickle", "run started", "pending", ""]
 
+    def test_empty_model_ensure_row_is_replaced_by_the_finish_step(self, fake_gh):
+        gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
+        args = ["--issue", "287", "--repo", REPO, "--run-url", RUN_URL]
+
+        assert upc.main([*args, "--model", "", "--mode", "ensure"]) == 0
+        assert [_cells(row) for row in _rows(gh.written[0])] == [
+            [RUN_URL, "", "run started", "pending", ""]
+        ]
+
+        assert (
+            upc.main([*args, "--model", "opencode/big-pickle", "--result", "✅ completed", "--mode", "finish"])
+            == 0
+        )
+        assert [_cells(row) for row in _rows(gh.written[-1])] == [
+            [RUN_URL, "opencode/big-pickle", "run started", "✅ completed", ""]
+        ]
+
     def test_writes_nothing_when_the_run_row_is_already_recorded(self, fake_gh, tmp_path):
         mine = _comment(
             333,

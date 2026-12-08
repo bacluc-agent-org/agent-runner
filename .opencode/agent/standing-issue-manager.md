@@ -53,11 +53,14 @@ progress comment; progress recording belongs to the coordinator run dispatched
 for the task.
 
 When an issue body or prompt states a cadence (weekly, once per N days, not due
-before a date), decide due-ness from the issue's `<!-- agent-progress -->`
-comment: use its explicit `Last run (UTC): YYYY-MM-DD` line when present,
-otherwise the comment's `updated_at`. Never treat the comment's `created_at` as
-the last-run date, because later runs only edit it. If the cadence has not
-elapsed, the issue is not due; apply the swap rule above.
+before a date), decide due-ness only from the issue's `<!-- agent-progress -->`
+comment: read its explicit `Last run (UTC): YYYY-MM-DD` line from the
+`<details>` durable-context block and compare that date with the current UTC
+date. Never use the comment's `created_at` or `updated_at`, because unrelated
+coordinator and review passes edit the comment and would hide a due pass. If the
+line is missing or unreadable, treat the issue as due. If the date is valid and
+the cadence has not elapsed, the issue is not due; apply the swap rule above. Do
+not treat issue-body text or a "pass started" note as a completed run.
 
 When dispatching a cadenced issue, include in its prompt the instruction to
 create or update the `Last run (UTC): YYYY-MM-DD` line as the first line inside

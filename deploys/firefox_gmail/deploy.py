@@ -1,5 +1,6 @@
 import io
 import json
+from urllib.parse import urlparse
 
 from pyinfra import host
 from pyinfra.facts.files import File, FileContents
@@ -72,33 +73,36 @@ if firefox_gmail["enabled"]:
         mode="644",
     )
 
-    if not host.get_fact(FileContents, path=registry_path):
-        files.put(
-            name="Seed Gmail Firefox taskbar tabs registry",
-            src=io.StringIO(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "taskbarTabs": [
-                            {
-                                "id": tab_id,
-                                "scopes": [{"hostname": "mail.google.com"}],
-                                "userContextId": 0,
-                                "startUrl": url,
-                                "name": name,
-                                "shortcutRelativePath": desktop_name,
-                            }
-                        ],
-                    },
-                    indent=2,
-                )
-                + "\n"
-            ),
-            dest=registry_path,
-            user=user,
-            group=user,
-            mode="644",
-        )
+    managed_entry = {
+        "id": tab_id,
+        "scopes": [{"hostname": urlparse(url).hostname}],
+        "userContextId": 0,
+        "startUrl": url,
+        "name": name,
+        "shortcutRelativePath": desktop_name,
+    }
+    existing_registry = host.get_fact(FileContents, path=registry_path)
+    registry_tabs: list[dict[str, object]] = []
+    if existing_registry:
+        try:
+            registry_tabs = json.loads("\n".join(existing_registry))["taskbarTabs"]
+        except (KeyError, TypeError, ValueError):
+            registry_tabs = []
+    if not isinstance(registry_tabs, list):
+        registry_tabs = []
+    updated_tabs = [
+        managed_entry if tab.get("id") == tab_id else tab for tab in registry_tabs if isinstance(tab, dict)
+    ]
+    if not any(tab.get("id") == tab_id for tab in updated_tabs):
+        updated_tabs.append(managed_entry)
+    files.put(
+        name="Converge Gmail Firefox taskbar tabs registry",
+        src=io.StringIO(json.dumps({"version": 1, "taskbarTabs": updated_tabs}, indent=2) + "\n"),
+        dest=registry_path,
+        user=user,
+        group=user,
+        mode="644",
+    )
 
     icon_256 = files.put(
         name="Install Gmail icon to hicolor 256x256",

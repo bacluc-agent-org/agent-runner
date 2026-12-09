@@ -34,11 +34,10 @@ anything.
 2. **The issue is refined** (hourly, at minute 7). The _issue-refiner_ agent
    rewrites the issue body into two clear sections — `## Goal` and
    `## How to implement` — and labels it `ready-for-implementation`.
-3. **An issue is selected** (hourly, at minute 24). The _issue-selector_
-   agent picks one ready issue, claims it with `agent-running` for the run, and
-   writes the implementation prompt for the next step. The claim is removed
-   when the run ends.
-4. **The issue is implemented** (right after selection). The _coordinator_
+3. **An issue is dispatched** (hourly). The `kanban-manager` and
+   `standing-issue-manager` workflows pick ready issues from the configured
+   organization projects and start the implementation.
+4. **The issue is implemented** (right after dispatch). The _coordinator_
    agent checks which AI models are currently available (using a cache so it
    stays fast), picks a model, and implements the issue. It keeps a single
    structured progress comment on the issue. When the work changes code, the
@@ -47,19 +46,15 @@ anything.
 5. **A pull request is opened, when code changed.** The coordinator agent opens
    the pull request itself. Its description links the GitHub Actions runs that
    prove the change works.
-6. **Review comments are applied** (every 4 hours, at minute 32). The
-   _review-fixes_ workflow finds open pull requests with review comments and
-   sends the agent back to apply them.
-7. **A human merges.** A person reviews the pull request and merges it. Every
+6. **A human merges.** A person reviews the pull request and merges it. Every
    push and pull request is checked by the CI workflow first.
 
 ```text
 idea (issue in agent-todo)
   → refine (hourly :07)
-  → select (hourly :24)
+  → dispatch (project managers, hourly)
   → implement (coordinator agent)
   → pull request (opened by the agent, when code changed)
-  → review comments → fixes (every 4 h)
   → merge (human)
 ```
 
@@ -71,9 +66,9 @@ idea (issue in agent-todo)
 | ------------------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ci.yml`                       | every push to `main` and every pull request | Quality gate: runs the completion check (formatting, workflow lint, tests). Nothing merges if this fails.                                                                                               |
 | `refine-issues.yml`            | hourly at minute 7                          | Rewrites vague issues into `## Goal` + `## How to implement` and labels them `ready-for-implementation`.                                                                                                |
-| `hourly-issue.yml`             | hourly at minute 24                         | Picks one ready issue, claims it with `agent-running` for the run, and starts the implementation.                                                                                                       |
+| `kanban-manager.yml`           | hourly at minute 32                         | Dispatches ready issues from the configured Kanban project to the implementation workflow.                                                                                                              |
+| `standing-issue-manager.yml`   | hourly at minute 42                         | Dispatches ready standing issues from the configured project to the implementation workflow.                                                                                                            |
 | `opencode.yml`                 | called by the other workflows               | The core runner: checks model availability, selects a model, runs the coordinator agent, pushes the work, keeps one structured progress comment on the issue, and only short replies to human comments. |
-| `review-fixes.yml`             | every 4 hours at minute 32                  | Finds open pull requests with review comments and re-dispatches the agent to apply them.                                                                                                                |
 | `refresh-chatgpt-auth.yml`     | 1st and 15th of each month                  | Keeps the OpenAI login working by refreshing the OAuth token (browser login as fallback).                                                                                                               |
 | `invite-owner.yml`             | daily at minute 23 after 04:00 UTC          | Invites the `FORK_INVITE_USER` GitHub user with `push` permission to every `bacluc-agent` repository that does not already have them as collaborator.                                                   |
 | `renew-interaction-limits.yml` | 1st of each month                           | Renews the repository interaction limit so collaborators can keep working.                                                                                                                              |
@@ -89,15 +84,12 @@ idea (issue in agent-todo)
   Probing every model on every run would be slow and expensive; the cache makes
   it cheap.
 
-Selectors prefer models outside the shared `scripts/model-deny-list.txt`. If
-none are available, the hourly issue selector makes one last-resort attempt
-with an available free model from that list; it still validates the selector
-output before dispatching.
+`opencode.yml` and `refine-issues.yml` prefer models outside the shared
+`scripts/model-deny-list.txt` and filter that list out of every automatic
+choice, even the last resort; the selected model is still validated before
+dispatching.
 
 ### Agents (the AI personas)
-
-- `issue-selector` — reads all eligible candidate issues in random order and
-  picks one while avoiding recent repeats.
 
 - `issue-refiner` — a technical writer that rewrites issue bodies into
   `## Goal` and `## How to implement`, keeping at most 4000 visible
@@ -119,8 +111,6 @@ output before dispatching.
   debugging.
 - `refresh-token.py` / `chatgpt-login.py` — refresh the ChatGPT OAuth bearer
   token without OpenCode, or fall back to a browser login.
-- `issue-selection-tail.txt` — the default selection instructions appended to
-  the issue-selector prompt.
 
 ## GitHub CLI wrapper
 
@@ -167,7 +157,6 @@ Set these in Settings → Secrets and variables → Actions → Variables:
 | `ISSUE_REPOSITORY`               | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `github.repository`                 |
 | `MODEL_AVAILABILITY_CACHE_ISSUE` | Issue number used as the model-availability cache                                                                                          | auto-detected                       |
 | `FORK_INVITE_USER`               | GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; empty disables) | unset (skill no-op)                 |
-| `REVIEW_FIXES_OWNER`             | GitHub account (organization or user) whose authored pull requests the _review-fixes_ workflow searches for review comments                | `github.repository_owner`           |
 | `KANBAN_PROJECT_NUMBER`          | Organization project number for the implementation Kanban manager                                                                          | unset (Kanban manager skips work)   |
 | `STANDING_PROJECT_NUMBER`        | Organization project number for the standing-issues manager                                                                                | unset (standing manager skips work) |
 | `MAX_AGENT_DISPATCHES`           | Maximum new coordinator dispatches per project-manager run                                                                                 | `5`                                 |

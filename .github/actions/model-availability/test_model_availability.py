@@ -1823,45 +1823,6 @@ class TestWorkflowOpenRouterSelection:
             assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
             assert "model-deny-list.txt" in content
 
-    def test_hourly_issue_prefers_qwen_before_free_fallbacks(self):
-        if not Path(".github/workflows/hourly-issue.yml").exists():
-            return
-        content = Path(".github/workflows/hourly-issue.yml").read_text()
-        start = content.index("for candidate in \\")
-        end = content.index("; do", start)
-        candidates = content[start:end]
-        assert candidates.index("'opencode-go-openai/qwen3.8-flash'") < candidates.index(
-            '"${free_models[@]}"'
-        )
-        assert candidates.index("'opencode-go-openai-2/qwen3.8-flash'") < candidates.index(
-            '"${free_models[@]}"'
-        )
-        assert candidates.index("'opencode-go-openai/qwen3.8-flash'") < candidates.index(
-            "'opencode-go-openai-2/qwen3.8-flash'"
-        )
-
-    def test_hourly_issue_retries_nonzero_selector_invocations_on_other_eligible_models(self):
-        if not Path(".github/workflows/hourly-issue.yml").exists():
-            return
-        content = Path(".github/workflows/hourly-issue.yml").read_text()
-        assert 'selection_retry_count < 2' in content
-        assert '"${free_models[@]}"' in content
-        assert "while (( selection_status != 0 && selection_retry_count < 2 ))" in content
-        assert '[[ "$candidate" == "$selection_model" ]] && continue' in content
-        assert '[[ " ${attempted_selection_models[*]} " == *" $candidate "* ]] && continue' in content
-        assert '[[ -n "$OPENCODE_GO_API_KEY" ]] || continue' in content
-        assert '[[ -n "$OPENCODE_GO_2_API_KEY" ]] || continue' in content
-        assert '[[ -n "$OPENROUTER_API_KEY" ]] || continue' in content
-        assert "mapfile -t allowed_models < <(grep -Ev -f scripts/model-deny-list.txt" in content
-
-    def test_hourly_issue_uses_weak_free_model_only_as_last_resort(self):
-        if not Path(".github/workflows/hourly-issue.yml").exists():
-            return
-        content = Path(".github/workflows/hourly-issue.yml").read_text()
-        assert "mapfile -t all_free_models" in content
-        assert '"${all_free_models[@]}"' in content
-        assert "last resort (known-weak free)" in content
-
     def test_last_resort_filters_deny_list_before_free_fallback(self):
         for path in self.WORKFLOWS:
             content = Path(path).read_text()

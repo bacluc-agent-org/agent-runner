@@ -2,7 +2,7 @@
 
 This repository runs an automated software agent that turns ideas into merged
 pull requests. You write an idea as a GitHub issue, and the agent implements
-it and reacts to review comments — all on its own. A branch and pull request
+it and replies to follow-up comments on the issue. A branch and pull request
 follow when the work changes code; a no-code-change task delivers its result
 on the issue instead.
 

@@ -59,7 +59,8 @@ then, for either new or existing issues, select only the newest comment authored
 repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>` on every run so the durable
 `review-feedback-cursor` survives between runs; the 7-day cadence limits only how often the
 standing issue itself is worked, not this durable-state write, and each refresh must preserve the
-standing issue's recorded last run date. Never create a replacement or duplicate progress
+standing issue's recorded last run date unless that issue was created or worked this run, in
+which case set it to the current UTC date (`YYYY-MM-DD`). Never create a replacement or duplicate progress
 comment. Only a newly added project #1 standing-issue item may set the default `Status` field to
 `Backlog`; this exception is separate from the implementation-project `Kanban Status` contract.
 Standing issues are excluded from all ordinary implementation-project reconciliation, dispatch,
@@ -87,9 +88,13 @@ List open issues from the supplied issue repository with
 omit issues with `agent-ignore` and the two exact-title standing tasks, add each missing issue to
 the supplied implementation project with `gh project item-add "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --url <issue-url>`,
 and reconcile identity by canonical URL and issue number. Preserve every valid existing issue or
-linked-PR item; remove only confirmed same-issue/same-PR duplicate project items. Add open
-`bacluc-agent/*` PRs and open `bacluc/provision-machines` PRs whose title, body, or branch names a listed issue number or canonical URL, also
-deduplicating by URL, and give each PR that listed issue's `Kanban Status`. Do not close issues,
+linked-PR item; remove only confirmed same-issue/same-PR duplicate project items. Enumerate open PRs with `gh pr list -R bacluc/provision-machines --state open --limit 1000 --json number,title,body,headRefName,url`
+and `gh search prs --owner bacluc-agent --state open --limit 1000 --json number,title,body,url,repository`.
+Add PRs whose title/body (or `headRefName` where available) contains a standalone `#<n>`,
+`$ISSUE_REPOSITORY#<n>`, `$ISSUE_REPOSITORY/issues/<n>`, the issue's canonical URL, or a branch like
+`issue-<n>`, deduplicating by canonical URL. If a PR matches multiple listed issues, assign it to the
+lowest matching issue number; if multiple PRs match one issue, add all of them. Give each newly added
+PR item that issue's `Kanban Status`; already-boarded PR items keep their current status. Do not close issues,
 remove valid items, or set `Done`. Immediately after adding every newly added issue item,
 assign the mapped `backlog` option ID on the selected `Kanban Status` field. For every newly
 added matching PR item, assign the linked issue's inherited `Kanban Status` instead; never
@@ -119,7 +124,7 @@ the issue body and comments, the sole `<!-- agent-progress -->` comment, and lin
 item to `human review` only when a no-code task has delivered its result comment, or a code task
 has an open mergeable PR against the correct base (`devel` for `bacluc/provision-machines`) with
 green checks, no unanswered review thread, and a review run that found no issues. Otherwise update
-that same `<!-- agent-progress -->` comment with what remains, and set the item to `refined`. Never add
+that same `<!-- agent-progress -->` comment with what remains, and set the item to `refined` unless it is the single retained active WIP item above, in which case leave its WIP status unchanged. Items demoted to `refined` in this run are left for a later run and must not be dispatched in this run. Never add
 a second status comment.
 
 When project-v2 ordering is available through the approved guarded path, rank actionable items
@@ -166,13 +171,13 @@ review threads on PRs naming a listed issue, including merged or closed PRs, who
 `(created_at, id, canonical URL)` is greater than that cursor; sort by
 that tuple; process them in that order and do not advance the cursor until every selected feedback
 item has been processed successfully. If any processing, issue creation, labeling, or project
-mutation fails, retain the old cursor and leave remaining feedback for the next run. On the first run use the issue's creation timestamp as
+mutation fails, retain the old cursor and leave remaining feedback for the next run. After every selected item is processed successfully, PATCH the sole standing-issue progress comment in place again with `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`, replacing the cursor line with `review-feedback-cursor: <created_at> <numeric id> <canonical URL>` for the last processed tuple; on PATCH failure retain the old cursor. On the first run use the issue's creation timestamp as
 the boundary, so pre-existing feedback is not silently treated as new. Normalize each actionable
 rule deterministically by Unicode NFKC, lowercasing, canonicalizing URLs (HTTPS, no fragment,
 no trailing slash), replacing Markdown quote/backtick markers with spaces, collapsing whitespace,
 and trimming. Ignore a suggestion whose normalized result is empty; do not create a rule, issue, or
 project item for it. For non-empty rules, compare that normalized string against the same normalized
-rule in any open issue in `$ISSUE_REPOSITORY` before creating one. A prevention issue must
+rule in any open issue in `$ISSUE_REPOSITORY` before creating one, using `gh issue list -R "$ISSUE_REPOSITORY" --state open --limit 1000 --json number,title,body,url` and rechecking immediately before creation, including issues created earlier this run. A prevention issue must
 include the comment URL, quoted rule, affected repository, normalized-rule key, and required behavior,
 then be added to the implementation project in `backlog`; never file the same rule twice.
 

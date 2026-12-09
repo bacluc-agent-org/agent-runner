@@ -47,7 +47,7 @@ anything.
 5. **A pull request is opened, when code changed.** The coordinator agent opens
    the pull request itself. Its description links the GitHub Actions runs that
    prove the change works.
-6. **Review comments are applied** (every 4 hours, at minute 32). The
+6. **Review comments are applied** (every 4 hours at :32). The
    _review-fixes_ workflow finds open pull requests with review comments and
    sends the agent back to apply them.
 7. **A human merges.** A person reviews the pull request and merges it. Every
@@ -72,10 +72,13 @@ idea (issue in agent-todo)
 | `ci.yml`                       | every push to `main` and every pull request | Quality gate: runs the completion check (formatting, workflow lint, tests). Nothing merges if this fails.                                                                                               |
 | `refine-issues.yml`            | every 4 hours at :07                        | Rewrites vague issues into `## Goal` + `## How to implement` and labels them `ready-for-implementation`.                                                                                                |
 | `hourly-issue.yml`             | hourly at :37                               | Picks one ready issue, claims it with `agent-running` for the run, and starts the implementation.                                                                                                       |
+| `invite-owner.yml`             | daily at 04:23 UTC                          | Invites the configured user as a `push` collaborator on every repository the token owns.                                                                                                                |
+| `kanban-manager.yml`           | hourly at :32                               | Reconciles the implementation Kanban project and dispatches eligible work.                                                                                                                              |
 | `opencode.yml`                 | called by the other workflows               | The core runner: checks model availability, selects a model, runs the coordinator agent, pushes the work, keeps one structured progress comment on the issue, and only short replies to human comments. |
-| `review-fixes.yml`             | every 4 hours at minute 32                  | Finds open pull requests with review comments and re-dispatches the agent to apply them.                                                                                                                |
+| `review-fixes.yml`             | every 4 hours at :32                        | Finds open pull requests with review comments and re-dispatches the agent to apply them.                                                                                                                |
 | `refresh-chatgpt-auth.yml`     | 1st and 15th of each month                  | Keeps the OpenAI login working by refreshing the OAuth token (browser login as fallback).                                                                                                               |
 | `renew-interaction-limits.yml` | 1st of each month                           | Renews the repository interaction limit so collaborators can keep working.                                                                                                                              |
+| `standing-issue-manager.yml`   | hourly at :42                               | Reconciles standing issues and dispatches eligible maintenance work.                                                                                                                                    |
 
 ### Actions (reusable building blocks)
 

@@ -42,8 +42,6 @@ def run_gh(*args: str) -> str:
 
 
 def _preserve(text: str, start: int, end: int) -> bool:
-    if re.match(r"[/\-#\w]", text[end : end + 1]):
-        return True
     before = text[:start]
     if before.endswith(PRESERVE_PREFIXES):
         return True

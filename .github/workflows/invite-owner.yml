@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 10
     env:
       GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-      INVITE_USER: ${{ vars.FORK_INVITE_USER }}
+      INVITE_USER: ${{ vars.FORK_INVITE_USER || secrets.FORK_INVITE_USER }}
     steps:
       - name: Sweep repositories for the owner collaborator invitation
         run: |

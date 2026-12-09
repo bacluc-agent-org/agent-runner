@@ -165,6 +165,26 @@ def test_apply_edits_only_changed_issues_and_is_idempotent(fake_gh, capsys):
     assert "SCANNED=3 CHANGED=0" in capsys.readouterr().out
 
 
+def test_skips_progress_report_bodies(fake_gh, capsys):
+    report = "<!-- agent-progress -->\n### Management summary\n"
+    gh = fake_gh(
+        [
+            _issue(1, f"title {OLD}", f"body mentions {OLD}\n{report}"),
+            _issue(2, "plain title", f"body mentions {OLD}"),
+        ]
+    )
+
+    assert rir.main(["--repo", REPO, "--apply"]) == 0
+
+    output = capsys.readouterr().out
+    assert "SCANNED=2 CHANGED=1" in output
+    assert "#1 skipped: progress report body" in output
+    assert [call[2] for call in gh.mutating_calls] == ["2"]
+    assert gh.issues[0]["title"] == f"title {OLD}"
+    assert gh.issues[0]["body"] == f"body mentions {OLD}\n{report}"
+    assert gh.issues[1]["body"] == f"body mentions {NEW}"
+
+
 def test_issue_option_views_one_issue(fake_gh, capsys):
     gh = fake_gh([_issue(7, "t", f"body {OLD}"), _issue(8, "t", f"body {OLD}")])
 

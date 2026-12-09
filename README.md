@@ -138,6 +138,14 @@ The installer saves the real CLI's absolute path before changing PATH.
   `--input`. Ambiguous options, noncanonical paths and routing overrides fail
   closed. Ordinary REST reads, issue comments, PATCH, forks and dispatches remain
   available; accepted calls preserve arguments, stdin, output and exit status.
+- Issue bodies must not carry an agent progress report. `gh issue edit`, `create`
+  and `new`, and mutating `gh api` calls on `repos/OWNER/REPO/issues[/N]`, are
+  denied when the body has a bare `<!-- agent-progress -->` line, a
+  `<!-- agent-progress:` line, or a `### Management summary` heading in the
+  first 10 non-empty lines. Inline code mentions and comment endpoints stay
+  allowed. Update progress with
+  `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`,
+  and edit an issue body only when the task asks for it.
 - Direct non-project-v2 `gh api graphql`, configured alias execution, alias management and
   extension commands are denied. Project-v2 GraphQL queries and mutations are limited to the
   supported project fields and operations; use builtin CLI commands or canonical REST endpoints

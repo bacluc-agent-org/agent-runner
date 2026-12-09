@@ -43,6 +43,20 @@ def verify_installed():
             assert json.loads(result.stdout) == {"argv": argv, "stdin": "body from stdin"}
             assert result.stderr == "backend stderr\n"
             log.unlink()
+        marker = Path(directory) / "marker.md"
+        marker.write_text("<!-- agent-progress -->\n")
+        result = subprocess.run(
+            ["bash", "-c", 'gh issue edit 1 -R bacluc-agent-org/r --body-file "$0"', str(marker)],
+            cwd=directory, env=env, input="", capture_output=True, text=True)
+        assert result.returncode != 0
+        assert "gh cli wrapper:" in result.stderr
+        assert not log.exists()
+        argv = ["issue", "edit", "1", "-R", "bacluc-agent-org/r", "--body", "## Goal\nship"]
+        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                                cwd=directory, env=env, input="", capture_output=True, text=True)
+        assert result.returncode == 23, result.stderr
+        assert json.loads(result.stdout) == {"argv": argv, "stdin": ""}
+        log.unlink()
         result = subprocess.run(["bash", "-c", 'gh pr create -R ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci'],
                                 cwd=directory, env=env, capture_output=True, text=True)
         assert result.returncode != 0
@@ -74,21 +88,22 @@ class CliWrapperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.env["PATH"] = f"{(self.directory / 'path').read_text().strip()}:{self.env['PATH']}"
 
-    def call(self, argv, allowed=True, **env):
+    def call(self, argv, allowed=True, stdin="payload\n", **env):
         log = Path(self.env["TEST_LOG"])
         log.unlink(missing_ok=True)
         result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                cwd="/tmp", env=dict(self.env, **env), input="payload\n",
+                                cwd="/tmp", env=dict(self.env, **env), input=stdin,
                                 capture_output=True, text=True)
         if allowed:
             self.assertEqual(result.returncode, int(env.get("TEST_STATUS", "0")), result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": "payload\n"})
+            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": stdin})
             self.assertEqual(result.stderr, "backend stderr\n")
             self.assertEqual(log.read_text().splitlines(), [json.dumps(argv)])
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("gh cli wrapper:", result.stderr)
             self.assertFalse(log.exists(), result.stdout)
+        return result
 
     def test_creation(self):
         self.call(["pr", "create", "-R", "ecamp/ecamp3", "--base", "devel", "--head",
@@ -173,6 +188,80 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["pr", "view"], False, TEST_ALIASES="pr: !echo bypass\n")
         self.call(["pr", "view"], False, TEST_ALIAS_STATUS="1")
         self.call(["pr", "view"], TEST_ALIASES="co: pr checkout\n")
+
+    def test_progress_report_issue_body(self):
+        directory = self.directory
+        report = directory / "report.md"
+        report.write_text("<!-- agent-progress -->\n### Management summary\n")
+        heading = directory / "heading.md"
+        heading.write_text("### Management summary\nprogress\n")
+        tenth = directory / "tenth.md"
+        tenth.write_text("\n".join(["line"] * 9 + ["### Management summary"]))
+        eleventh = directory / "eleventh.md"
+        eleventh.write_text("\n".join(["line"] * 10 + ["### Management summary"]))
+        clean = directory / "clean.md"
+        clean.write_text("## Goal\nship it\n")
+        bom_heading = directory / "bom-heading.md"
+        bom_heading.write_text("\ufeff### Management summary\nprogress\n")
+        report_input = directory / "report.json"
+        report_input.write_text(json.dumps({"body": report.read_text()}))
+        clean_input = directory / "clean.json"
+        clean_input.write_text(json.dumps({"body": clean.read_text()}))
+        array_input = directory / "array.json"
+        array_input.write_text("[]")
+        number_input = directory / "number.json"
+        number_input.write_text('{"body": 1}')
+        invalid_input = directory / "invalid.json"
+        invalid_input.write_text("{")
+
+        denied = (
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body", report.read_text()], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(report)], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", "-"], report.read_text()),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "-F-"], report.read_text()),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body", heading.read_text()], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body", tenth.read_text()], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body", "<!-- agent-progress: x -->\n"], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body", "\ufeff<!-- agent-progress -->\n"], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(bom_heading)], "payload\n"),
+            (["issue", "create", "-R", "BacLuc/r", "--body-file", str(report)], "payload\n"),
+            (["issue", "new", "-R", "BacLuc/r", "--body", report.read_text()], "payload\n"),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", f"body=@{report}"], "payload\n"),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-f", f"body=@{report}"], "payload\n"),
+            (["api", "repos/BacLuc/r/issues", "-f", f"body={report.read_text()}"], "payload\n"),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(report_input)], "payload\n"),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", "-"], report_input.read_text()),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", "body=@-"], report.read_text()),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(invalid_input)], "payload\n"),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(array_input)], "payload\n"),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(number_input)], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(directory / "missing.md")], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(directory)], "payload\n"),
+            (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", "body=@"], "payload\n"),
+        )
+        for index, (argv, stdin) in enumerate(denied):
+            result = self.call(argv, False, stdin=stdin)
+            if index == 0:
+                self.assertIn("gh cli wrapper:", result.stderr)
+                self.assertIn("repos/<owner>/<repo>/issues/comments/<id>", result.stderr)
+                self.assertIn("only when the task asks", result.stderr)
+
+        self.call(["api", "-XPATCH", "repos/BacLuc/r/issues/comments/1", "-F", f"body=@{report}"])
+        self.call(["api", "repos/BacLuc/r/issues/1/comments", "-XPOST", "-f", f"body=@{report}"])
+        self.call(["issue", "comment", "1", "-R", "BacLuc/r", "--body-file", str(report)])
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body", clean.read_text()])
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body", "\ufeff## Goal\nship it\n"])
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body",
+                   "inline `<!-- agent-progress -->` mention"])
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--add-label", "x"])
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body", eleventh.read_text()])
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", "-"],
+                  stdin=clean.read_text(), TEST_STATUS="17")
+        self.call(["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(clean_input)])
+        self.call(["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", "-"],
+                  stdin=clean_input.read_text())
+        self.call(["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", "body=clean"])
+        self.call(["api", "repos/BacLuc/r/issues/1", "-XGET"])
 
     def test_subsequent_step_probe(self):
         result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--verify-installed"],

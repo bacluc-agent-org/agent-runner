@@ -27,7 +27,7 @@ REPORT_HEADING = "### Management summary"
 def is_progress_report(text):
     non_empty = 0
     for line in text.splitlines():
-        stripped = line.strip()
+        stripped = line.strip().lstrip("\ufeff")
         if not stripped:
             continue
         non_empty += 1

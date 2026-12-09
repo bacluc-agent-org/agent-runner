@@ -201,6 +201,8 @@ class CliWrapperTest(unittest.TestCase):
         eleventh.write_text("\n".join(["line"] * 10 + ["### Management summary"]))
         clean = directory / "clean.md"
         clean.write_text("## Goal\nship it\n")
+        bom_heading = directory / "bom-heading.md"
+        bom_heading.write_text("\ufeff### Management summary\nprogress\n")
         report_input = directory / "report.json"
         report_input.write_text(json.dumps({"body": report.read_text()}))
         clean_input = directory / "clean.json"
@@ -220,6 +222,8 @@ class CliWrapperTest(unittest.TestCase):
             (["issue", "edit", "1", "-R", "BacLuc/r", "--body", heading.read_text()], "payload\n"),
             (["issue", "edit", "1", "-R", "BacLuc/r", "--body", tenth.read_text()], "payload\n"),
             (["issue", "edit", "1", "-R", "BacLuc/r", "--body", "<!-- agent-progress: x -->\n"], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body", "\ufeff<!-- agent-progress -->\n"], "payload\n"),
+            (["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(bom_heading)], "payload\n"),
             (["issue", "create", "-R", "BacLuc/r", "--body-file", str(report)], "payload\n"),
             (["issue", "new", "-R", "BacLuc/r", "--body", report.read_text()], "payload\n"),
             (["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", f"body=@{report}"], "payload\n"),
@@ -246,6 +250,7 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "repos/BacLuc/r/issues/1/comments", "-XPOST", "-f", f"body=@{report}"])
         self.call(["issue", "comment", "1", "-R", "BacLuc/r", "--body-file", str(report)])
         self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body", clean.read_text()])
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body", "\ufeff## Goal\nship it\n"])
         self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body",
                    "inline `<!-- agent-progress -->` mention"])
         self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--add-label", "x"])

@@ -19,7 +19,7 @@ if firefox_gmail["enabled"]:
     applications_dir = f"/home/{user}/.local/share/applications"
     profile_dir = f"/home/{user}/snap/firefox/common/.mozilla/firefox/gmail.pwa"
     registry_path = f"{profile_dir}/taskbartabs/taskbartabs.json"
-    desktop_name = "firefox-gmail.desktop"
+    desktop_name = "firefox_firefox.gmail.desktop"
     icon_name = "firefox-gmail"
     tab_id = "7e027122-6060-40ef-bfca-68f8b1c835af"
     url = "https://mail.google.com"
@@ -133,6 +133,7 @@ if firefox_gmail["enabled"]:
 Version=1.0
 Type=Application
 Name={name}
+Keywords=gmail;
 Exec=firefox --name=firefox_firefox.gmail --no-remote --profile "{profile_dir}" -taskbar-tab {tab_id} -new-window "{url}"
 Icon={icon_name}
 Terminal=false
@@ -147,6 +148,11 @@ StartupWMClass=firefox_firefox.gmail
         user=user,
         group=user,
         mode="644",
+    )
+    files.file(
+        name="Remove legacy Gmail taskbar tab .desktop entry",
+        path=f"{applications_dir}/firefox-gmail.desktop",
+        present=False,
     )
 
     server.shell(

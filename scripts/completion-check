@@ -53,6 +53,16 @@ else
   check 'formatting (prettier --check .)' bash -c 'npm install --quiet prettier && npx prettier --ignore-path "$prettier_ignore" --check .'
 fi
 check 'actionlint (workflows + used actions)' docker run --rm "${mount[@]}" "rhysd/actionlint:${ACTIONLINT_VERSION}" -color
+# tsc resolves .opencode imports from .opencode/node_modules. Install only
+# when missing so a live opencode runtime install is left alone; the tests
+# below still use their own isolated copy.
+if [[ ! -d .opencode/node_modules/@opencode-ai/plugin ]]; then
+  check 'opencode node dependencies (npm ci, in place)' npm ci --prefix .opencode
+fi
+if [[ ! -d node_modules/typescript ]]; then
+  check 'root node dependencies (npm ci)' npm ci
+fi
+check 'typescript type check (tsc --noEmit)' npx --no-install tsc --noEmit
 # The running opencode runtime installs its own plugin version into
 # .opencode/node_modules, so testing the live tree races with it (transient
 # ENOTEMPTY, half-installed imports). Copy the sources without node_modules

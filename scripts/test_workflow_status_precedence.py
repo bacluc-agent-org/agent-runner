@@ -139,6 +139,30 @@ def test_coordinator_status_handling_executes_all_command_and_tee_combinations()
         assert ("failure_mode=timeout" in outputs.splitlines()) == timed_out
 
 
+def test_resume_status_overrides_first_run_coordinator_outputs():
+    content = OPENCODE_WORKFLOW.read_text()
+    start = content.index('run_coordinator "$COORDINATOR_RESUME_TIMEOUT" "$resume_prompt"')
+    end = content.index("audit_output", start)
+    fragment = content[start:end]
+    stub = (
+        "run_coordinator() {\n"
+        "  coordinator_status=\"$FAKE_COMMAND_STATUS\"\n"
+        "  coordinator_tee_status=\"$FAKE_TEE_STATUS\"\n"
+        "  printf 'Coordinator statuses: opencode=%s tee=%s\\n' \"$coordinator_status\" \"$coordinator_tee_status\"\n"
+        "}\n"
+    )
+    setup = "COORDINATOR_RESUME_TIMEOUT=10\nresume_prompt=prompt\n"
+    cases = [(0, 0, False), (124, 0, True), (7, 0, False), (0, 9, False), (124, 9, True), (7, 9, False)]
+    for command_status, tee_status, timed_out in cases:
+        result, outputs = _run_fragment(stub + setup + fragment, command_status, tee_status)
+        assert result.returncode == command_status, result.stderr
+        assert f"opencode={command_status} tee={tee_status}" in result.stdout
+        assert f"coordinator_status={command_status}" in outputs.splitlines()
+        assert f"coordinator_tee_status={tee_status}" in outputs.splitlines()
+        assert "resume_coordinator_status" not in outputs
+        assert ("failure_mode=timeout" in outputs.splitlines()) == timed_out
+
+
 def test_run_result_classifier_reports_timeout_and_non_fatal_tee_failure():
     content = OPENCODE_WORKFLOW.read_text()
     start = content.index("          # Determine status")

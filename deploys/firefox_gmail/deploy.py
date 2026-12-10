@@ -90,9 +90,7 @@ if firefox_gmail["enabled"]:
             registry_tabs = []
     if not isinstance(registry_tabs, list):
         registry_tabs = []
-    updated_tabs = [
-        managed_entry if tab.get("id") == tab_id else tab for tab in registry_tabs if isinstance(tab, dict)
-    ]
+    updated_tabs = [managed_entry if tab.get("id") == tab_id else tab for tab in registry_tabs if isinstance(tab, dict)]
     if not any(tab.get("id") == tab_id for tab in updated_tabs):
         updated_tabs.append(managed_entry)
     files.put(

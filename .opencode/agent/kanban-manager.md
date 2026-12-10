@@ -42,7 +42,8 @@ Advance WIP after reconciliation and before any new work: process all `agent rev
 all `in progress` items. For each item, attempt to move it to `human review` when the ready
 conditions hold (a no-code result comment, or an open mergeable PR with green checks, no
 unanswered review thread, and a clean review run); otherwise record the exact blocker in that
-item's sole `<!-- agent-progress -->` comment and set the item to `refined`. If the agent
+item's sole `<!-- agent-progress -->` comment and set the item to `refined`. Leave an item
+with an active run in WIP and skip it in this advancement pass. If the agent
 genuinely believes it cannot advance the item itself because the blocker needs a human decision
 or action, it must move the item to `human review` instead and state the reason in that item's
 `<!-- agent-progress -->` comment. Never leave an

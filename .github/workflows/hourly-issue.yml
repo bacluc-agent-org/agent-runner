@@ -15,6 +15,8 @@ on:
         type: number
         default: 10
   push:
+    branches-ignore:
+      - "renovate/**"
     paths:
       - ".github/workflows/hourly-issue.yml"
       - ".github/workflows/opencode.yml"

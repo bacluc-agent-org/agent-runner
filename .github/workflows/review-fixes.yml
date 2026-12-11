@@ -16,6 +16,8 @@ on:
         required: false
         type: string
   push:
+    branches-ignore:
+      - "renovate/**"
     paths:
       - ".github/workflows/review-fixes.yml"
       - ".github/workflows/opencode.yml"

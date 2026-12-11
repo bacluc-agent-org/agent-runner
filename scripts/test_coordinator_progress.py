@@ -175,6 +175,34 @@ def test_new_nested_repository_is_observable_delivery(tmp_path):
     assert "delivery" in result.stdout
 
 
+def test_clean_clone_under_filtered_directory_is_not_observable_delivery(tmp_path):
+    workspace = make_repo(tmp_path)
+    baseline = tmp_path / "baseline.json"
+    output = tmp_path / "coordinator.out"
+    verdict = tmp_path / "verdict.txt"
+    snapshot(workspace, baseline)
+
+    clone_parent = workspace / ".cache"
+    clone_parent.mkdir()
+    subprocess.run(
+        ["git", "clone", str(workspace), str(clone_parent / "nested")],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    verdict.write_text("VERDICT: OK\n")
+    output.write_text("AGENT_RESULT: NO_CODE_CHANGE\n")
+    result = run_check(workspace, output, baseline, "--verdict", str(verdict))
+    assert result.returncode == 2
+    assert "delivery" not in result.stdout
+
+    output.write_text("completed\n")
+    result = run_check(workspace, output, baseline, "--verdict", str(verdict))
+    assert result.returncode == 1
+    assert "incomplete" in result.stdout
+
+
 def test_new_root_commit_is_observable_delivery(tmp_path):
     workspace = make_repo(tmp_path)
     baseline = tmp_path / "baseline.json"

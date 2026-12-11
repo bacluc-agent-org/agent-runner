@@ -360,7 +360,7 @@ def test_refined_issue_needs_a_newer_human_comment(tmp_path):
     kept = (run.runner / "comments-2.txt").read_text()
     assert "Author: BacLuc" in kept
     assert "new feedback" in kept
-    assert "old feedback" not in kept
+    assert "old feedback" in kept
 
 
 def test_bot_and_progress_comments_never_qualify(tmp_path):
@@ -600,7 +600,7 @@ def test_prior_refinement_prompt_folds_new_reviewer_comments(tmp_path):
     ) in prompt
     assert "Author: BacLuc" in prompt
     assert "fold this reviewer feedback" in prompt
-    assert "stale pre-marker feedback" not in prompt
+    assert "stale pre-marker feedback" in prompt
     assert (
         "This is a prior refinement; the newest comments are new feedback "
         "that must be reflected in the output."

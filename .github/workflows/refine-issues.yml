@@ -134,7 +134,7 @@ jobs:
             fi
             new_count="$(jq --arg refined_at "$refined_at" '[.[] | select((.created_at // "") > $refined_at)] | length' "$filtered_json" 2>/dev/null || echo 0)"
             if [[ "$new_count" -gt 0 ]]; then
-              jq -r --arg refined_at "$refined_at" '.[] | select((.created_at // "") > $refined_at) | "Author: \(.user.login // "unknown")\nCreated at: \(.created_at // "")\nBody:\n\(.body // "")\n"' \
+              jq -r '.[] | "Author: \(.user.login // "unknown")\nCreated at: \(.created_at // "")\nBody:\n\(.body // "")\n"' \
                 "$filtered_json" > "$RUNNER_TEMP/comments-${number}.txt"
               printf '%s\n' "$number" >> "$candidates"
             fi

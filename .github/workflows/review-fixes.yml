@@ -123,6 +123,7 @@ jobs:
                 "Branch: ${head_ref}" \
                 "URL: ${url}" \
                 "" \
+                "Never silently skip or decline a reviewer-requested change as complicated or infeasible: attempt it as far as reasonably possible and give a concrete explanation of the specific technical blockers, constraints or trade-offs of the attempt, with evidence links, in the PR reply and the <!-- agent-progress --> progress comment." \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
                 "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")

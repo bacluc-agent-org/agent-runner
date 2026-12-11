@@ -51,6 +51,8 @@ Branch and pull-request handling below applies only to code-change tasks, and th
 If previous runs produced review feedback, incorporate that feedback into the implementation prompt
 and improve the existing PR.
 Check for existing PR comments and review threads before starting new work on an issue.
+
+Tell the implementation agent that no reviewer-requested change may ever be silently skipped or declined as complicated or infeasible: it must attempt the change as far as reasonably possible and give a concrete explanation of the specific technical blockers, constraints, or trade-offs of the attempt in the progress comment or PR reply.
 Push a branch and open a pull request only when the task changes code, and record the branch name on the target issue; a task that changes no code (a report or analysis, or any other no-code-change task) delivers its result as a comment on the target issue, pushing no branch and opening no pull request.
 
 ## Selection

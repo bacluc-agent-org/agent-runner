@@ -107,12 +107,10 @@ def child_session_ids(root_export: dict) -> list[str]:
     def walk(node):
         if isinstance(node, dict):
             if node.get("type") == "tool" and tool_part_name(node) in {"subagent", "task"}:
-                state = node.get("state") or {}
-                if state.get("status") not in {"running", "in-flight"}:
-                    metadata = state.get("metadata") or {}
-                    session_id = metadata.get("sessionID") or metadata.get("sessionId")
-                    if session_id:
-                        ids.add(session_id)
+                metadata = (node.get("state") or {}).get("metadata") or {}
+                session_id = metadata.get("sessionID") or metadata.get("sessionId")
+                if session_id:
+                    ids.add(session_id)
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
@@ -129,20 +127,24 @@ def inline_agent_segments(root_export: dict) -> list[tuple[str, dict]]:
     for message in root_export.get("messages") or []:
         if message.get("type") != "assistant":
             continue
-        parts = iter_content_parts(message)
-        agent_name = (message.get("info") or {}).get("agent")
-        original_agent = agent_name
-        for part in parts:
-            if part.get("type") != "text":
-                continue
-            for label in AGENT_LABELS:
-                if label in (part.get("text") or ""):
-                    agent_name = label.strip("[]")
+        text_parts = [
+            part
+            for part in iter_content_parts(message)
+            if part.get("type") == "text" and len(part.get("text") or "") > 0
+        ]
+        if not text_parts:
+            continue
+        agent_name = message.get("agent") or (message.get("info") or {}).get("agent")
+        if not agent_name:
+            for part in text_parts:
+                for label in AGENT_LABELS:
+                    if label in part["text"]:
+                        agent_name = label.strip("[]")
+                        break
+                if agent_name:
                     break
-            if agent_name != original_agent:
-                break
         if agent_name and agent_name != root_agent:
-            pseudo = {"info": {"agent": agent_name}, "messages": [{"content": parts}]}
+            pseudo = {"info": {"agent": agent_name}, "messages": [{"content": text_parts}]}
             segments.append((agent_name, pseudo))
     seen = set()
     deduped = []
@@ -151,6 +153,64 @@ def inline_agent_segments(root_export: dict) -> list[tuple[str, dict]]:
             seen.add(agent_name)
             deduped.append((agent_name, pseudo))
     return deduped
+
+
+def repair_partial_export(path, error) -> tuple[dict | None, str]:
+    last_valid = "N/A"
+    repaired = None
+    if not path or not os.path.exists(path):
+        return repaired, last_valid
+    try:
+        with open(path, "r") as rf:
+            raw = rf.read()
+        pos = getattr(error, "pos", 0) or 0
+        prefix = raw[:pos] if pos else raw
+        bases = []
+        stripped = prefix.rstrip().rstrip(",")
+        if stripped not in bases:
+            bases.append(stripped)
+        if "}," in prefix:
+            head, _ = prefix.rsplit("},", 1)
+            cand = (head + "}").rstrip().rstrip(",")
+            if cand not in bases:
+                bases.append(cand)
+        tried = set()
+        for base in bases:
+            for suffix in ["}", "}}", "]}", "]}}", "]}}}", "]}"]:
+                candidate = base + suffix
+                if candidate in tried:
+                    continue
+                tried.add(candidate)
+                try:
+                    parsed = json.loads(candidate)
+                    if isinstance(parsed, dict) and "messages" in parsed:
+                        repaired = parsed
+                        last_valid = str(len(parsed.get("messages", [])) - 1)
+                        break
+                except Exception:
+                    continue
+            if repaired is not None:
+                break
+        if repaired is None:
+            last_valid = str(max(prefix.count('"messages"'), prefix.count('"content"')))
+    except Exception:
+        last_valid = "N/A"
+    return repaired, last_valid
+
+
+def load_export(path) -> tuple[dict | None, int, str | None]:
+    try:
+        size = os.path.getsize(path) if path and os.path.exists(path) else 0
+    except OSError:
+        size = 0
+    try:
+        with open(path) as f:
+            return json.load(f), size, None
+    except json.JSONDecodeError as e:
+        repaired, last_valid = repair_partial_export(path, e)
+        return repaired, size, f"root_export_bytes={size} last_valid_index={last_valid} error={e}"
+    except Exception as e:
+        return None, size, f"root_export_bytes={size} error={e}"
 
 
 def coordinator_session_id(sessions, title: str) -> str | None:
@@ -181,58 +241,10 @@ def main() -> int:
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
             root_tmp_path = tmp.name
         run_opencode_to_file("session", "export", root_id, path=root_tmp_path)
-        root_export_size = os.path.getsize(root_tmp_path)
-        with open(root_tmp_path) as f:
-            root_export = json.load(f)
-    except json.JSONDecodeError as e:
-        try:
-            root_export_size = os.path.getsize(root_tmp_path) if root_tmp_path and os.path.exists(root_tmp_path) else 0
-        except OSError:
-            root_export_size = 0
-        last_valid = "N/A"
-        repaired = None
-        if root_tmp_path and os.path.exists(root_tmp_path):
-            try:
-                with open(root_tmp_path, "r") as rf:
-                    raw = rf.read()
-                pos = getattr(e, "pos", 0) or 0
-                prefix = raw[:pos] if pos else raw
-                bases = []
-                stripped = prefix.rstrip().rstrip(",")
-                if stripped not in bases:
-                    bases.append(stripped)
-                if "}," in prefix:
-                    head, _ = prefix.rsplit("},", 1)
-                    cand = (head + "}").rstrip().rstrip(",")
-                    if cand not in bases:
-                        bases.append(cand)
-                tried = set()
-                for base in bases:
-                    for suffix in ["}", "}}", "]}", "]}}", "]}}}", "]}"]:
-                        candidate = base + suffix
-                        if candidate in tried:
-                            continue
-                        tried.add(candidate)
-                        try:
-                            parsed = json.loads(candidate)
-                            if isinstance(parsed, dict) and "messages" in parsed:
-                                repaired = parsed
-                                last_valid = str(len(parsed.get("messages", [])) - 1)
-                                break
-                        except Exception:
-                            continue
-                    if repaired is not None:
-                        break
-                if repaired is None:
-                    last_valid = str(max(prefix.count('"messages"'), prefix.count('"content"')))
-            except Exception:
-                last_valid = "N/A"
-        msg = f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} root_export_bytes={root_export_size} last_valid_index={last_valid} error={e}"
-        print(msg, file=sys.stderr)
-        if repaired is not None:
-            root_export = repaired
-        else:
-            root_export = None
+        root_export, root_export_size, note = load_export(root_tmp_path)
+        if note:
+            msg = f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} {note}"
+            print(msg, file=sys.stderr)
     except Exception as e:
         try:
             root_export_size = os.path.getsize(root_tmp_path) if root_tmp_path and os.path.exists(root_tmp_path) else root_export_size
@@ -256,8 +268,10 @@ def main() -> int:
             print(f"Child session ID extraction failed: {e}", file=sys.stderr)
             child_ids = []
 
+    # shortcut: OpenCode export omits the in-flight assistant message, so a timeout mid-delegation can yield no child; `session list` has no parent link — upgrade only if storage-level discovery is needed.
     token = secrets.token_hex(32)
     print(f"::stop-commands::{token}")
+    # shortcut: a hard kill skips the finally that closes the stop-commands fence — upgrade to per-print fences if the dump step gets a timeout.
     try:
         if root_export is not None:
             for line in render_transcript(root_export, root_id, label="Coordinator transcript"):
@@ -266,7 +280,7 @@ def main() -> int:
             print("--- Coordinator transcript: export failed ---")
 
         inline_segments = []
-        if root_export is not None:
+        if root_export is not None and not child_ids:
             inline_segments = inline_agent_segments(root_export)
 
         if not child_ids and not inline_segments:
@@ -284,8 +298,12 @@ def main() -> int:
                     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
                         child_tmp_path = tmp.name
                     run_opencode_to_file("session", "export", child_id, path=child_tmp_path)
-                    with open(child_tmp_path) as f:
-                        child_export = json.load(f)
+                    child_export, _, note = load_export(child_tmp_path)
+                    if child_export is None:
+                        print(f"Subagent transcript export failed for {child_id}", file=sys.stderr)
+                        continue
+                    if note:
+                        print(f"Subagent transcript export partial for {child_id}: {note}", file=sys.stderr)
                     for line in render_transcript(child_export, child_id):
                         print(line)
                     for grandchild_id in child_session_ids(child_export):
@@ -351,7 +369,7 @@ def demo() -> None:
                     {
                         "type": "tool",
                         "name": "subagent",
-                        "state": {"status": "completed", "metadata": {"sessionID": "ses_child"}},
+                        "state": {"status": "running", "metadata": {"sessionID": "ses_child"}},
                     },
                     {"type": "text", "text": "[Build Agent] done"},
                 ],
@@ -363,6 +381,9 @@ def demo() -> None:
     segments = inline_agent_segments(root)
     assert len(segments) == 1
     assert segments[0][0] == "Build Agent"
+    assert all(
+        part.get("type") == "text" for part in segments[0][1]["messages"][0]["content"]
+    )
     print("demo: OK")
 
 

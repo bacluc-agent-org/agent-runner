@@ -487,7 +487,12 @@ class TestV2Exports:
                 v2_subagent("ses_inflight", status="in-flight"),
             ),
         )
-        assert dump_subagent_transcripts.child_session_ids(root) == ["ses_a", "ses_b"]
+        assert dump_subagent_transcripts.child_session_ids(root) == [
+            "ses_a",
+            "ses_b",
+            "ses_inflight",
+            "ses_running",
+        ]
 
     def test_nested_children_exported_once(self, monkeypatch, capsys):
         grand = v2_session("reviewer", v2_assistant(v2_text("grandchild answer")))
@@ -511,6 +516,124 @@ class TestV2Exports:
         assert out.count("--- Subagent transcript: reviewer (ses_grand) ---") == 1
         assert "[planner] child answer" in out
         assert "[reviewer] grandchild answer" in out
+
+    def test_running_child_session_is_exported(self, monkeypatch, capsys):
+        child = v2_session(
+            "planner",
+            v2_assistant(
+                v2_text("child answer"),
+                v2_tool(
+                    "bash",
+                    {
+                        "status": "completed",
+                        "input": {},
+                        "content": [v2_text("running child tool output")],
+                    },
+                ),
+            ),
+        )
+        root = v2_session(
+            "coordinator",
+            v2_assistant(
+                v2_subagent("ses_child", status="running"), v2_text("delegating")
+            ),
+        )
+        run, to_file = fake_opencode({"ses_root": root, "ses_child": child})
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        out = capsys.readouterr().out
+        assert "--- Subagent transcript: planner (ses_child) ---" in out
+        assert "[planner] child answer" in out
+        assert "running child tool output" in out
+
+    def test_partial_child_export_keeps_earlier_messages(self, monkeypatch, capsys):
+        child = v2_session(
+            "planner",
+            v2_assistant(v2_text("first child message")),
+            v2_assistant(v2_text("second child message")),
+        )
+        truncated = json.dumps(child, separators=(",", ":"))[:-5]
+        root = v2_session(
+            "coordinator",
+            v2_assistant(v2_subagent("ses_child")),
+        )
+
+        def run(*args):
+            if args[:2] == ("session", "list"):
+                return json.dumps(
+                    [
+                        {
+                            "id": "ses_root",
+                            "title": "coordinator-run",
+                            "directory": os.getcwd(),
+                        }
+                    ]
+                )
+            return json.dumps({"ses_root": root, "ses_child": child}[args[2]])
+
+        def to_file(*args, path: str):
+            with open(path, "w") as f:
+                f.write(truncated if args[2] == "ses_child" else run(*args))
+
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        captured = capsys.readouterr()
+        assert "[planner] first child message" in captured.out
+        assert "Subagent transcript export partial for ses_child" in captured.err
+        lines = captured.out.splitlines()
+        assert re.fullmatch(r"::stop-commands::[0-9a-f]{64}", lines[0])
+        token = lines[0].removeprefix("::stop-commands::")
+        assert lines[-1] == f"::{token}::"
+
+    def test_inline_segment_fallback_without_child_sessions(self, monkeypatch, capsys):
+        root = v2_session(
+            "coordinator",
+            v2_assistant(
+                v2_text("[Review Agent] reviewed"),
+                v2_tool(
+                    "bash",
+                    {
+                        "status": "completed",
+                        "input": {"command": "echo hi"},
+                        "content": [v2_text("tool output")],
+                    },
+                ),
+            ),
+        )
+        run, to_file = fake_opencode({"ses_root": root})
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        out = capsys.readouterr().out
+        assert "--- Inline agent segment: Review Agent" in out
+        assert "inline-review-agent-segment) ---" in out
+        assert "reviewed" in out
+        assert "[Review Agent:tool]" not in out
+        assert out.count("output: tool output") == 1
+
+    def test_inline_segments_use_v2_message_agent_only(self):
+        root = {
+            "info": {"agent": "coordinator"},
+            "messages": [
+                {
+                    "type": "assistant",
+                    "agent": "planner",
+                    "content": [v2_text("planned it")],
+                },
+                {
+                    "type": "assistant",
+                    "agent": "coordinator",
+                    "content": [v2_text("[Review Agent] quoted")],
+                },
+            ],
+        }
+        segments = dump_subagent_transcripts.inline_agent_segments(root)
+        assert [name for name, _ in segments] == ["planner"]
 
     def test_inline_segments_from_assistant_text(self):
         root = v2_session(
@@ -561,6 +684,8 @@ class TestV2Exports:
         assert "[planner] child answer" in out
         assert "child tool output" in out
         assert "inline review text" in out
+        assert out.count("inline review text") == 1
+        assert "Inline agent segment" not in out
         assert "hidden chain" not in out
         assert "(No subagents were spawned.)" not in out
         assert out.count("child answer") == 1

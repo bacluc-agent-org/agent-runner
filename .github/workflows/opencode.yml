@@ -753,6 +753,14 @@ jobs:
           path: ${{ runner.temp }}/runner-diagnostics.jsonl
           if-no-files-found: ignore
 
+      - name: Dump model-discovery transcript
+        if: always()
+        shell: bash
+        env:
+          COORDINATOR_SESSION_TITLE: model-discovery
+        run: |
+          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || printf 'warning: transcript exporter failed with status %s\n' "$?" >&2
+
       - name: Reconcile durable work
         if: always() && steps.target-issue.outputs.issue_number != ''
         id: reconcile

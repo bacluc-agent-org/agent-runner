@@ -2,6 +2,7 @@ import argparse
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -80,18 +81,38 @@ def repository_state(root):
         capture_output=True,
         text=True,
     ).stdout.strip()
-    return {"head": head, "status": relevant_status(root)}
+    head_epoch = int(
+        subprocess.run(
+            ["git", "-C", root, "show", "-s", "--format=%ct", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
+    return {"head": head, "head_epoch": head_epoch, "status": relevant_status(root)}
 
 
 def snapshot(workspace):
-    return {root: repository_state(root) for root in repository_roots(workspace)}
+    return {
+        "epoch": int(time.time()),
+        "roots": {root: repository_state(root) for root in repository_roots(workspace)},
+    }
 
 
 def has_delivery(baseline, current):
-    for root, state in current.items():
-        if root not in baseline:
-            return True
-        if state["head"] != baseline[root]["head"] or state["status"] != baseline[root]["status"]:
+    baseline_epoch = baseline["epoch"]
+    baseline_roots = baseline["roots"]
+    baseline_heads = {state["head"] for state in baseline_roots.values()}
+    for root, state in current["roots"].items():
+        if root not in baseline_roots:
+            known_head = state["head"] in baseline_heads
+            if state["status"] or (state["head_epoch"] >= baseline_epoch and not known_head):
+                return True
+            continue
+        if (
+            state["head"] != baseline_roots[root]["head"]
+            or state["status"] != baseline_roots[root]["status"]
+        ):
             return True
     return False
 

@@ -1636,9 +1636,12 @@ class TestDiscoveryTimeout:
 
 
 class TestMainDiscoveryTimeout:
+    # Freshness is compared against the real clock (24h/1h TTLs), so the
+    # cached timestamps must be computed relative to now, never hardcoded.
+    _fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     CACHE = {
-        "opencode/a-free": {"ok": True, "checked": "2026-12-06T00:00:00Z"},
-        "opencode/b-failed": {"ok": False, "checked": "2026-12-06T00:00:00Z"},
+        "opencode/a-free": {"ok": True, "checked": _fresh},
+        "opencode/b-failed": {"ok": False, "checked": _fresh},
         "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
         "malformed": "not-a-dict",
     }

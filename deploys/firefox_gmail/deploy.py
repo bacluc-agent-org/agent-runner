@@ -147,7 +147,7 @@ StartupWMClass=firefox_firefox.gmail
         group=user,
         mode="644",
     )
-    files.file(
+    legacy_entry = files.file(
         name="Remove legacy Gmail taskbar tab .desktop entry",
         path=f"{applications_dir}/firefox-gmail.desktop",
         present=False,
@@ -159,5 +159,5 @@ StartupWMClass=firefox_firefox.gmail
             f"update-desktop-database {applications_dir} 2>/dev/null || true",
             f"gtk-update-icon-cache -f -t {icon_base} >/dev/null 2>&1 || true",
         ],
-        _if=lambda: desktop_entry.changed or icon_256.changed or icon_512.changed,
+        _if=lambda: legacy_entry.changed or desktop_entry.changed or icon_256.changed or icon_512.changed,
     )

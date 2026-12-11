@@ -129,6 +129,8 @@ The installer saves the real CLI's absolute path before changing PATH.
   on github.com. For outsider repositories, create the fork and a branch
   representing upstream main, then open the PR with `-R bacluc-agent/<repo>`
   against that branch.
+- `gh pr create`/`gh pr new` for `BacLuc/provision-machines` must pass
+  `--base devel`; omitted or different base is denied.
 - `gh pr revert` requires exactly one PR number or github.com PR URL and an
   explicit `-R`/`--repo` (or a URL selector) targeting `BacLuc`,
   `bacluc-agent` or `bacluc-agent-org`; implicit destinations fail closed. The

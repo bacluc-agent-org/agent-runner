@@ -862,6 +862,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
           RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -887,7 +888,12 @@ jobs:
           # Remember where the coordinator left its work, so the run-result
           # comment can point at it even when there is nothing left to push.
           current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
+          default_branch="${DEFAULT_BRANCH:-}"
+          if [[ -z "$default_branch" ]]; then
+            default_branch="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+            default_branch="${default_branch#origin/}"
+          fi
+          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "$default_branch" && "$current_branch" != "main" && "$current_branch" != "stability-v2" ]]; then
             WORK_BRANCH="$current_branch"
           fi
 

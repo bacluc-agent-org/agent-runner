@@ -241,6 +241,15 @@ def test_fallback_push_is_limited_to_validated_target_repository():
     assert 'git push -u origin' in push
 
 
+def test_fallback_work_branch_excludes_selected_default_branch():
+    workflow = WORKFLOW.read_text()
+    push = workflow[workflow.index("- name: Ensure work is pushed") : workflow.index("- name: Emit loop-termination metrics")]
+    assert 'DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}' in push
+    assert 'git symbolic-ref --quiet --short refs/remotes/origin/HEAD' in push
+    assert '"$current_branch" != "$default_branch"' in push
+    assert '"$current_branch" != "stability-v2"' in push
+
+
 def test_reconciliation_uses_target_repository_and_only_target_checkout():
     workflow = WORKFLOW.read_text()
     reconciliation = workflow[:workflow.index("- name: Ensure work is pushed")]

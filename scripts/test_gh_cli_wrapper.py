@@ -43,6 +43,14 @@ def verify_installed():
             assert json.loads(result.stdout) == {"argv": argv, "stdin": "body from stdin"}
             assert result.stderr == "backend stderr\n"
             log.unlink()
+        argv = ["pr", "create", "-R", "BacLuc/provision-machines", "--base", "devel"]
+        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                                cwd=directory, env=env, input="body from stdin",
+                                capture_output=True, text=True)
+        assert result.returncode == 23, result.stderr
+        assert json.loads(result.stdout) == {"argv": argv, "stdin": "body from stdin"}
+        assert result.stderr == "backend stderr\n"
+        log.unlink()
         result = subprocess.run(["bash", "-c", 'gh pr create -R ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci'],
                                 cwd=directory, env=env, capture_output=True, text=True)
         assert result.returncode != 0
@@ -50,7 +58,10 @@ def verify_installed():
         assert not log.exists()
         for denied in ("gh pr create -R ecamp/ecamp3 --repo ecamp/ecamp3",
                        "gh pr create -R bacluc-agent-orgevil/r",
-                       "gh pr create --repo ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci"):
+                       "gh pr create --repo ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci",
+                       "gh pr create -R BacLuc/provision-machines --base main",
+                       "gh pr create -R https://github.com/BacLuc/provision-machines.git --base main",
+                       "gh pr create -R BacLuc/provision-machines"):
             result = subprocess.run(["bash", "-c", denied], cwd=directory, env=env,
                                     capture_output=True, text=True)
             assert result.returncode != 0, denied
@@ -106,6 +117,36 @@ class CliWrapperTest(unittest.TestCase):
                 self.call(["pr", command, *flags], False)
         self.call(["pr", "-RBacLuc/r", "create", "--body=-Rbad/r"])
         self.call(["pr", "create", "-RBacLuc/r"], False, GH_HOST="evil.com")
+
+    def test_provision_machines_pr_requires_devel_base(self):
+        for argv in (
+            ["pr", "create", "-R", "BacLuc/provision-machines", "--base", "devel"],
+            ["pr", "new", "--repo=bacluc/provision-machines", "--base=devel"],
+            ["pr", "create", "-R", "https://github.com/BacLuc/provision-machines", "-B", "devel"],
+            ["pr", "create", "-R", "https://github.com/BacLuc/provision-machines.git", "--base", "devel"],
+            ["pr", "create", "-R", "BacLuc/provision-machines.git", "-B", "devel"],
+            ["pr", "create", "-R", "github.com/BacLuc/provision-machines.GIT", "--base=devel"],
+            ["pr", "create", "-R", "BacLuc/provision-machines", "-Bdevel"],
+            ["pr", "-R", "BacLuc/provision-machines", "create", "--base", "devel"],
+            ["pr", "create", "-R", "bacluc-agent/provision-machines", "--base", "main"],
+            ["pr", "create", "-R", "BacLuc/provision-machines-evil", "--base", "main"],
+            ["pr", "create", "-R", "BacLuc/r", "--base", "main"],
+        ):
+            self.call(argv)
+
+        for argv in (
+            ["pr", "create", "-R", "BacLuc/provision-machines"],
+            ["pr", "create", "-R", "BacLuc/provision-machines", "--base", "main"],
+            ["pr", "create", "-R", "BacLuc/provision-machines", "--base", "master"],
+            ["pr", "create", "-R", "BacLuc/provision-machines", "--base="],
+            ["pr", "create", "-R", "BacLuc/provision-machines", "--base", "devel", "--base", "main"],
+            ["pr", "create", "-R", "BACLUC/PROVISION-MACHINES", "-B", "main"],
+            ["pr", "create", "-R", "https://github.com/BacLuc/provision-machines.git"],
+            ["pr", "create", "-R", "https://github.com/bacluc/provision-machines.git", "--base", "main"],
+            ["pr", "create", "-R", "BacLuc/provision-machines.GIT", "--base", "main"],
+            ["pr", "-R", "BacLuc/provision-machines", "create", "--base", "main"],
+        ):
+            self.call(argv, False)
 
     def test_api(self):
         for endpoint in ("repos/ecamp/ecamp3/pulls", "/repos/ecamp/ecamp3/pulls", "https://api.github.com/repos/ecamp/ecamp3/pulls"):

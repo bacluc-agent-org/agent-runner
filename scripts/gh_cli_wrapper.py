@@ -12,11 +12,13 @@ def deny(reason):
 
 def owned_repo(repo):
     repo = re.sub(r"^(https://)?github\.com/", "", repo, flags=re.IGNORECASE)
+    repo = re.sub(r"\.git$", "", repo, flags=re.IGNORECASE)
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo):
         deny("use an explicit github.com OWNER/REPO")
     owner, name = repo.split("/")
     if owner.lower() not in {"bacluc", "bacluc-agent", "bacluc-agent-org"} or name in {".", ".."}:
         deny("create the PR in the bacluc-agent fork, not the upstream repository")
+    return f"{owner}/{name}"
 
 
 def options(args, values, switches):
@@ -63,8 +65,9 @@ def validate_pr(args):
     if args[0] not in {"create", "new"}:
         return
     values = {key: "repo" for key in ("-R", "--repo")}
+    values.update({key: "base" for key in ("-B", "--base")})
     values.update({key: key for key in (
-        "-a", "--assignee", "--attach", "-B", "--base", "-b", "--body", "-F", "--body-file",
+        "-a", "--assignee", "--attach", "-b", "--body", "-F", "--body-file",
         "-H", "--head", "-l", "--label", "-m", "--milestone", "-p", "--project", "--recover",
         "-r", "--reviewer", "-T", "--template", "-t", "--title",
     )})
@@ -74,7 +77,9 @@ def validate_pr(args):
     })
     if positional or len(parsed.get("repo", [])) != 1:
         deny("PR creation requires exactly one explicit -R/--repo destination")
-    owned_repo(parsed["repo"][0])
+    repo = owned_repo(parsed["repo"][0])
+    if repo.lower() == "bacluc/provision-machines" and parsed.get("base") != ["devel"]:
+        deny("BacLuc/provision-machines pull requests must target devel; pass --base devel")
 
 
 def validate_revert(prefix, args):

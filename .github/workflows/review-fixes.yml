@@ -118,6 +118,7 @@ jobs:
               title=$(jq -r '.title' <<<"$pr_info")
               head_ref=$(jq -r '.headRefName' <<<"$pr_info")
               url=$(jq -r '.url' <<<"$pr_info")
+              # shellcheck disable=SC2016
               prompt=$(printf '%s\n' \
                 "PR #${pr_number}: ${title}" \
                 "Branch: ${head_ref}" \
@@ -125,7 +126,10 @@ jobs:
                 "" \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
-                "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
+                "the changes work." \
+                'Never decline a reviewer-requested change as too complicated or infeasible. Make the best implementation attempt first, then outline the shortcomings of that attempt in the single `<!-- agent-progress -->` progress comment or the PR reply: what was implemented, what could not be implemented, and what limitations remain.' \
+                "If a requested change cannot be fully satisfied, try your best to implement it and report the concrete shortcomings of that attempt rather than declining or silently skipping it." \
+                "Update the existing comment containing <!-- agent-progress --> on the corresponding issue with the attempt and shortcomings instead of posting new comments; when replying to a human review comment, include the same shortcomings in that reply.")
             fi
             pr_info=$(jq --arg prompt "$prompt" '. + {prompt: $prompt}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \

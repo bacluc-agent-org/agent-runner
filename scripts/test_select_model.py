@@ -1,0 +1,73 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
+
+SCRIPT = Path(__file__).with_name("select_model.sh")
+WORKFLOWS = [
+    Path(__file__).parents[1] / ".github/workflows/hourly-issue.yml",
+    Path(__file__).parents[1] / ".github/workflows/refine-issues.yml",
+    Path(__file__).parents[1] / ".github/workflows/opencode.yml",
+]
+
+
+def run_selector(models, *, env=None, auth=None):
+    with subprocess.Popen(
+        [SCRIPT, "/dev/stdin"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env={**os.environ, **(env or {}), **({"OPENCODE_AUTH_FILE": str(auth)} if auth else {})},
+    ) as process:
+        stdout, stderr = process.communicate("\n".join(models) + "\n")
+    return process.returncode, dict(line.split("=", 1) for line in stdout.splitlines() if "=" in line), stderr
+
+
+def write_auth(tmp_path, value):
+    path = tmp_path / "auth.json"
+    path.write_text(json.dumps(value))
+    return path
+
+
+def test_ordering_and_deduplication(tmp_path):
+    status, output, _ = run_selector(
+        ["openrouter/demo:free", "opencode/big-pickle", "opencode/big-pickle"],
+        env={"OPENROUTER_API_KEY": "key"},
+    )
+    assert status == 0
+    assert output["model"] == "opencode/big-pickle"
+
+
+def test_deny_list(tmp_path):
+    status, output, _ = run_selector(["opencode/nemotron-3-ultra-free", "opencode/big-pickle"])
+    assert status == 0
+    assert output["model"] == "opencode/big-pickle"
+
+
+def test_oauth_validation(tmp_path):
+    model = "openai/gpt-5.6-luna"
+    valid = write_auth(tmp_path, {"openai": {"type": "oauth", "access": "a", "refresh": "r"}})
+    assert run_selector([model], auth=valid)[1]["model"] == model
+    invalid = write_auth(tmp_path, {"openai": {"type": "oauth", "access": "a"}})
+    assert run_selector([model], auth=invalid)[0] != 0
+
+
+def test_missing_credentials_and_fallback():
+    status, output, _ = run_selector(["openrouter/demo:free", "opencode/big-pickle"])
+    assert status == 0
+    assert output["model"] == "opencode/big-pickle"
+
+
+def test_empty_input_fails():
+    assert run_selector([])[0] != 0
+
+
+def test_workflows_invoke_shared_selector_and_preserve_explicit_model():
+    for workflow in WORKFLOWS:
+        content = workflow.read_text()
+        assert "select_model.sh" in content
+    opencode = WORKFLOWS[-1].read_text()
+    assert 'requested="${MODEL_TEXT:-}"' in opencode
+    assert 'if [[ -z "$fallback_model" && -z "${requested:-}" ]]' in opencode

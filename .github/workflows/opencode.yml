@@ -230,6 +230,18 @@ jobs:
             printf '%s\n' 'Failed to validate model deny-list; not dispatching.' >&2
             exit 1
           fi
+          is_denied() {
+            local deny_status=0
+            if grep -Eq -f "$deny_file" <<<"$1"; then
+              return 0
+            fi
+            deny_status=$?
+            if ((deny_status > 1)); then
+              printf '%s\n' 'Failed to apply model deny-list; not dispatching.' >&2
+              exit 1
+            fi
+            return 1
+          }
           fallback_output=''
           if fallback_output="$("$RUNNER_TEMP/agent-runner/scripts/select_model.sh" "$available_models_file" "$deny_file")"; then
             fallback_model="$(sed -n 's/^model=//p' <<<"$fallback_output")"
@@ -287,19 +299,7 @@ jobs:
               model="$fallback_model"
             else
               model="$({ grep -oE 'coordinator: [^,[:space:]]+' "$discovery_output" || true; } | tail -n 1 | cut -d' ' -f2-)"
-              deny_status=1
-              if [[ -n "$model" ]]; then
-                if grep -Eq -f "$deny_file" <<<"$model"; then
-                  deny_status=0
-                else
-                  deny_status=$?
-                  if ((deny_status > 1)); then
-                    printf '%s\n' 'Failed to apply model deny-list; not dispatching.' >&2
-                    exit 1
-                  fi
-                fi
-              fi
-              if [[ -z "$model" ]] || ! grep -Fxq "$model" "$available_models_file" || ((deny_status == 0)); then
+              if [[ -z "$model" ]] || ! grep -Fxq "$model" "$available_models_file" || is_denied "$model"; then
                 printf 'Model discovery returned no usable available model; falling back to the verified model %q.\n' "$fallback_model"
                 model="$fallback_model"
               else
@@ -353,7 +353,7 @@ jobs:
           PY
           }
 
-          if grep -Eq "$deny_re" <<<"$model"; then
+          if is_denied "$model"; then
             if [[ -n "$fallback_model" ]]; then
               printf 'Model availability: requested %q is deny-listed; falling back to %q\n' "$model" "$fallback_model"
               model="$fallback_model"
@@ -385,7 +385,7 @@ jobs:
           if [[ "$resolution" == available ]]; then
             printf 'Model availability: requested %q is available; resolved model %q\n' "$requested_model" "$resolved"
             model="$resolved"
-            if [[ -z "$requested" ]] && grep -Eq "$deny_re" <<<"$resolved"; then
+            if [[ -z "$requested" ]] && is_denied "$resolved"; then
               if [[ -n "$fallback_model" ]]; then
                 printf 'Model availability: requested %q resolved to deny-listed model %q; falling back to %q\n' "$requested_model" "$model" "$fallback_model"
                 model="$fallback_model"

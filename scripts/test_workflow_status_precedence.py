@@ -98,6 +98,7 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
         "printf '%s\\n' fallback/model discovered/model > \"$available_models_file\"\n"
         "deny_file=/tmp/model-deny-list.txt\n"
         "printf '%s\\n' '^$' > \"$deny_file\"\n"
+        "is_denied() { grep -Eq -f \"$deny_file\" <<<\"$1\"; }\n"
     )
     cases = [(0, 0, "discovered/model"), (124, 0, "fallback/model"), (7, 0, "fallback/model"), (0, 9, "fallback/model"), (124, 9, "fallback/model"), (7, 9, "fallback/model")]
     for command_status, tee_status, expected_model in cases:

@@ -32,6 +32,9 @@ if sys.argv[1] == "api":
     print("org/repo#2")
 elif sys.argv[1:3] == ["pr", "view"]:
     number = sys.argv[3]
+    fields = sys.argv[sys.argv.index("--json") + 1].split(",")
+    if "body" not in fields:
+        raise SystemExit("body must be requested")
     print(json.dumps(PR_DATA[number]))
 else:
     raise SystemExit(f"unexpected gh call: {sys.argv}")

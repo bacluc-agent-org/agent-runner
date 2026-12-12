@@ -102,7 +102,7 @@ jobs:
           for pr_key in "${unique_prs[@]}"; do
             repo="${pr_key%#*}"
             pr_number="${pr_key##*#}"
-            pr_info=$(gh pr view "$pr_number" -R "$repo" --json number,title,headRefName,url 2>/dev/null) || {
+            pr_info=$(gh pr view "$pr_number" -R "$repo" --json number,title,body,headRefName,url 2>/dev/null) || {
               printf 'Skipping PR %s: gh pr view failed\n' "$pr_key" >&2
               continue
             }

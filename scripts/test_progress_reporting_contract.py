@@ -30,6 +30,7 @@ def test_review_fix_guidance_contains_canonical_rule():
 def test_progress_reporting_contract_is_preserved():
     text = (ROOT / "scripts/progress-reporting.txt").read_text(encoding="utf-8")
     assert "<!-- agent-progress -->" in text
+    assert "state it plainly and continue while progress remains possible" in text
     for heading in (
         "### Management summary",
         "### Design decisions",

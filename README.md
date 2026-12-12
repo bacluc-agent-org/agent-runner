@@ -474,513 +474,396 @@ Add a runnable, stdlib-only bounded ReAct loop demo at `scripts/react_loop.py` i
 
 #### Agent-ignore model-cache snapshot #49
 
-[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**. This subsection preserves the exact current JSON body from the source issue, whose current API update timestamp is **2026-12-12T07:46:10Z**; the JSON's per-entry `checked` timestamps are unchanged and are reproduced verbatim below. The similarly numbered [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49) is unrelated: it mirrors research [#76](https://github.com/bacluc-agent/agent-todo/issues/76), not this model cache. Neither source is an implementation request. Do not treat this cache as research-derived or implement it.
+[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**. This subsection reproduces the current JSON body from the source issue, whose current API update timestamp is **2026-12-12T11:40:14Z**, faithfully; the repository's prettier formatting pretty-prints it, and the JSON's per-entry `checked` timestamps are preserved. The similarly numbered [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49) is unrelated: it mirrors research [#76](https://github.com/bacluc-agent/agent-todo/issues/76), not this model cache. Neither source is an implementation request. Do not treat this cache as research-derived or implement it.
 
 ```json
 {
-  "openai/gpt-5-search-api": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.2": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.2-fast": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.2-flex": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.2-pro": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.4": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.4-fast": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.4-flex": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.4-mini": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
+  "openai/gpt-5-search-api": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
+  "openai/gpt-5.2": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
+  "openai/gpt-5.2-fast": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
+  "openai/gpt-5.2-flex": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
+  "openai/gpt-5.2-pro": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
+  "openai/gpt-5.4": { "ok": false, "checked": "2026-12-12T11:38:46Z" },
+  "openai/gpt-5.4-fast": { "ok": false, "checked": "2026-12-12T11:38:46Z" },
+  "openai/gpt-5.4-flex": { "ok": false, "checked": "2026-12-12T11:38:46Z" },
+  "openai/gpt-5.4-mini": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
   "openai/gpt-5.4-mini-fast": {
     "ok": false,
-    "checked": "2026-12-12T07:17:46Z"
+    "checked": "2026-12-12T09:22:24Z"
   },
   "openai/gpt-5.4-mini-flex": {
     "ok": false,
-    "checked": "2026-12-12T07:17:46Z"
+    "checked": "2026-12-12T09:22:24Z"
   },
-  "openai/gpt-5.4-pro": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.5": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.5-fast": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.5-flex": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.5-pro": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.6": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.6-cyber": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.6-fast": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.6-luna": { "ok": true, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.6-luna-fast": { "ok": true, "checked": "2026-12-12T07:17:46Z" },
+  "openai/gpt-5.4-pro": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
+  "openai/gpt-5.5": { "ok": false, "checked": "2026-12-12T09:22:24Z" },
+  "openai/gpt-5.5-fast": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.5-flex": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.5-pro": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.6": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.6-cyber": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.6-fast": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.6-luna": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.6-luna-fast": {
+    "ok": false,
+    "checked": "2026-12-12T09:24:50Z"
+  },
   "openai/gpt-5.6-luna-flex": {
     "ok": false,
-    "checked": "2026-12-12T07:17:46Z"
+    "checked": "2026-12-12T09:24:50Z"
   },
-  "openai/gpt-5.6-luna-pro": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-5.6-pro": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-6-luna": { "ok": true, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-6-luna-fast": { "ok": true, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-6-luna-flex": { "ok": false, "checked": "2026-12-12T07:17:46Z" },
-  "openai/gpt-6-luna-pro": { "ok": false, "checked": "2026-12-12T06:28:02Z" },
-  "openai/gpt-audio-1.5": { "ok": false, "checked": "2026-12-12T06:28:02Z" },
-  "openai/gpt-reserve": { "ok": true, "checked": "2026-12-12T06:28:02Z" },
-  "opencode-go-openai-2/beam-contributor": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/claude-haiku-5-5": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
+  "openai/gpt-5.6-luna-pro": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-5.6-pro": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-6-luna": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-6-luna-fast": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-6-luna-flex": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-6-luna-pro": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-audio-1.5": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
+  "openai/gpt-reserve": { "ok": false, "checked": "2026-12-12T09:24:50Z" },
   "opencode-go-openai-2/deepseek-v4-flash": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/deepseek-v4-flash-vision-exp": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/deepseek-v4-pro": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/deepseek-v4.1-flash": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/deepseek-v4.1-flash-fast": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/gemini-4-argon": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/gemini-decision-1": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/gemini-embedding-2": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/glm-5": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/glm-5.1": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/glm-5.2": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/glm-5.3": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/glm-5.3-flash": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/glm-5.4": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/gpt-5.6-luna": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode-go-openai-2/gpt-6-luna": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
-  },
-  "opencode-go-openai-2/gpt-6-luna-decision": {
-    "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode-go-openai-2/grok-4.5": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/grok-4.6": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/grok-4.7": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/hy3": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/hy3-preview": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/hy4": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/hy4-flash": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/hy4-preview": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/iceman-contributor-free": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/jev-1.14": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/kimi-k2.5": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/kimi-k2.6": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/kimi-k2.7-code": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/kimi-k3": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/kimi-k3.1-pro": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/longcat-2.0": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/longcat-2.5": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/mimo-v2-omni": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/mimo-v2-pro": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/mimo-v2.5": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/mimo-v2.5-pro": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/mimo-v2.6-flash": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/mimo-v2.6-pro": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/minimax-m2.5": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/minimax-m2.7": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/minimax-m3": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
-  },
-  "opencode-go-openai-2/minimax-m3.1-flash": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/minimax-m4": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/muse-ember-1.1-free": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/muse-spark-1.2-contributor": {
     "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/muse-spark-1.3-contributor": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/omen-alpha": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/qwen3-embedding-8b": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/qwen3.7-plus": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai-2/qwen3.8-flash": {
     "ok": false,
-    "checked": "2026-12-12T07:17:46Z"
-  },
-  "opencode-go-openai-2/qwen3.8-max": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/qwen4-max": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/step-5": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/subq-savant-1.4-free": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
-  },
-  "opencode-go-openai-2/text-embedding-3-small": {
-    "ok": false,
-    "checked": "2026-12-12T06:38:37Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode-go-openai/beam-contributor": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/claude-haiku-5-5": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/deepseek-v4-pro": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/deepseek-v4.1-flash": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/deepseek-v4.1-flash-fast": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/gemini-4-argon": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/gemini-decision-1": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/gemini-embedding-2": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/glm-5.3": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/glm-5.3-flash": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/glm-5.4": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/gpt-5.6-luna": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode-go-openai/gpt-6-luna": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode-go-openai/gpt-6-luna-decision": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode-go-openai/grok-4.7": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
-  "opencode-go-openai/hy4": { "ok": false, "checked": "2026-12-12T07:44:50Z" },
+  "opencode-go-openai/hy4": { "ok": false, "checked": "2026-12-12T09:34:27Z" },
   "opencode-go-openai/hy4-flash": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/iceman-contributor-free": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/jev-1.14": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/kimi-k3": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/kimi-k3.1-pro": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/longcat-2.5": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/mimo-v2.6-flash": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/mimo-v2.6-pro": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/minimax-m3": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/minimax-m3.1-flash": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/minimax-m4": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/muse-ember-1.1-free": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/muse-spark-1.2-contributor": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/muse-spark-1.3-contributor": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/qwen3-embedding-8b": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/qwen3.7-plus": {
     "ok": false,
-    "checked": "2026-12-12T06:28:02Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/qwen3.8-flash": {
     "ok": false,
-    "checked": "2026-12-12T07:17:46Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode-go-openai/qwen3.8-max": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:34:27Z"
   },
   "opencode-go-openai/qwen4-max": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai/step-5": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai/subq-savant-1.4-free": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
   "opencode-go-openai/text-embedding-3-small": {
     "ok": false,
-    "checked": "2026-12-12T06:36:34Z"
+    "checked": "2026-12-12T09:39:50Z"
   },
-  "opencode/big-pickle": { "ok": false, "checked": "2026-12-12T07:27:27Z" },
+  "opencode/big-pickle": { "ok": true, "checked": "2026-12-12T11:38:46Z" },
   "opencode/deepseek-v4.1-flash-free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
-  "opencode/flint-v1.1-free": { "ok": true, "checked": "2026-12-12T06:06:49Z" },
-  "opencode/hy4-flash-free": { "ok": true, "checked": "2026-12-12T06:06:49Z" },
-  "opencode/iceman-free": { "ok": true, "checked": "2026-12-12T06:06:49Z" },
+  "opencode/flint-v1.1-free": { "ok": true, "checked": "2026-12-12T11:38:46Z" },
+  "opencode/hy4-flash-free": { "ok": true, "checked": "2026-12-12T11:38:46Z" },
+  "opencode/iceman-free": { "ok": true, "checked": "2026-12-12T11:38:46Z" },
   "opencode/mimo-v2.6-flash-free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode/muse-ember-1.1-free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode/nemotron-3.5-lightning-free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T09:22:24Z"
   },
   "opencode/nemotron-3.5-super-vl-free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T09:22:24Z"
   },
   "opencode/seaglass-alpha-free": {
-    "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "ok": false,
+    "checked": "2026-12-12T09:22:24Z"
   },
   "opencode/subq-savant-1.4-free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "opencode/tidepool-alpha-free": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/google/gemma-4-26b-a4b-it:free": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/google/gemma-4-31b-it:free": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/liquid/lfm-3-1.7b:free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/meta/muse-ember-1.1:free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/nvidia/nemotron-3.5-lightning:free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/nvidia/nemotron-3.5-super-vl:free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/recursive/flint-v1.1:free": {
     "ok": true,
-    "checked": "2026-12-12T06:06:49Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/scaledown/toolcall:free": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   },
   "openrouter/~recursive/flint-latest:free": {
     "ok": false,
-    "checked": "2026-12-12T07:44:50Z"
+    "checked": "2026-12-12T11:38:46Z"
   }
 }
 ```

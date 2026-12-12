@@ -328,17 +328,14 @@ jobs:
             discovery_tee_status=${discovery_statuses[1]}
             set -e
             printf 'Model detection statuses: opencode=%s tee=%s\n' "$discovery_status" "$discovery_tee_status"
+            if ((discovery_tee_status != 0)); then
+              exit "$discovery_tee_status"
+            fi
             stop_token="$(openssl rand -hex 32)"
             : "${stop_token:?stop-commands fence token generation failed}"
             printf '::stop-commands::%s\n' "$stop_token"
             if ((discovery_status != 0)); then
-              if ((discovery_status == 124)); then
-                printf '::warning::model discovery exceeded the %sm limit; falling back to the verified model %q\n' "$DISCOVERY_TIMEOUT" "$fallback_model"
-              fi
               printf 'Model discovery failed with status %s; falling back to the verified model %q.\n' "$discovery_status" "$fallback_model"
-              model="$fallback_model"
-            elif ((discovery_tee_status != 0)); then
-              printf '::warning::model discovery log capture failed (tee exit %s); falling back to the verified model %q\n' "$discovery_tee_status" "$fallback_model"
               model="$fallback_model"
             else
               model="$({ grep -oE 'coordinator: [^,[:space:]]+' "$discovery_output" || true; } | tail -n 1 | cut -d' ' -f2-)"
@@ -639,14 +636,10 @@ jobs:
           if ((coordinator_status == 124)); then
             echo "failure_mode=timeout" >> "$GITHUB_OUTPUT"
           fi
-          if ((coordinator_tee_status != 0)); then
-            printf '::warning::coordinator log capture failed (tee exit %s); the coordinator result is unaffected\n' "$coordinator_tee_status"
-          fi
           if ((coordinator_status != 0)); then
-            ((coordinator_status == 124)) && printf '::error::coordinator exceeded the %sm limit (opencode exit %s)\n' "$COORDINATOR_TIMEOUT" "$coordinator_status"
             exit "$coordinator_status"
           fi
-          exit 0
+          exit "$coordinator_tee_status"
 
       - name: Fatal guard
         id: fatal-guard
@@ -951,8 +944,7 @@ jobs:
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}
-          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}
-          COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
           RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
@@ -969,11 +961,7 @@ jobs:
             STATUS="❌ fatal error: $FATAL_REASON"
           else
             case "${RECONCILED_STATUS:-genuine-failure}" in
-              completed)
-                STATUS="✅ completed"
-                if [[ "${COORDINATOR_TEE_STATUS:-0}" != "0" ]]; then
-                  STATUS="✅ completed (tee log capture failed: exit ${COORDINATOR_TEE_STATUS})"
-                fi ;;
+              completed) STATUS="✅ completed" ;;
               completed-with-warning) STATUS="⚠️ completed-with-warning (preserved durable work)" ;;
               timeout) STATUS="⚠️ timeout (coordinator exit ${COORDINATOR_STATUS:-124})" ;;
               external-shutdown) STATUS="⚠️ external shutdown (coordinator exit ${COORDINATOR_STATUS:-143})" ;;

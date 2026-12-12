@@ -109,6 +109,7 @@ jobs:
             viewed_prs+=("$pr_key")
             body=$(jq -r '.body // ""' <<<"$pr_info")
             issue_url=""
+            issue_number=""
             while IFS= read -r candidate; do
               [[ -n "$candidate" ]] || continue
               issue_repo="${candidate#https://github.com/}"
@@ -116,7 +117,8 @@ jobs:
               [[ "${issue_repo,,}" == "${ISSUE_REPO,,}" ]] || continue
               remainder="${body#*"$candidate"}"
               [[ "${remainder:0:1}" =~ [[:alnum:]] ]] && continue
-              issue_url="https://github.com/${ISSUE_REPO}/issues/${candidate##*/issues/}"
+              issue_number="${candidate##*/issues/}"
+              issue_url="https://github.com/${ISSUE_REPO}/issues/${issue_number}"
               break
             done < <(printf '%s' "$body" | grep -oE 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+' || true)
             if [[ -n "${OVERRIDE_PROMPT:-}" ]]; then
@@ -137,8 +139,8 @@ jobs:
                 "implement the requested changes, push to the PR branch, and verify" \
                 "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
-            pr_info=$(jq --arg prompt "$prompt" --arg issue_url "$issue_url" \
-              '. + {prompt: $prompt, issue_url: $issue_url}' <<<"$pr_info")
+            pr_info=$(jq --arg prompt "$prompt" --arg issue_url "$issue_url" --arg issue_number "${issue_number:-}" \
+              '. + {prompt: $prompt, issue_url: $issue_url, issue_number: $issue_number}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \
               '. + {($key): ($pr + {repository: $repo})}' <<<"$pr_metadata")
           done
@@ -182,5 +184,6 @@ jobs:
     uses: ./.github/workflows/opencode.yml
     with:
       prompt: ${{ fromJson(needs.find-prs.outputs.pr_metadata)[matrix.pr].prompt }}
+      issue_number: ${{ fromJson(needs.find-prs.outputs.pr_metadata)[matrix.pr].issue_number }}
       model: ${{ inputs.model }}
     secrets: inherit

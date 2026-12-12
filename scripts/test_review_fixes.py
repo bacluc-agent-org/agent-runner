@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).parents[1]
 WORKFLOW = ROOT / ".github/workflows/review-fixes.yml"
+OPENCODE_WORKFLOW = ROOT / ".github/workflows/opencode.yml"
 
 
 def _find_step_script():
@@ -82,7 +83,7 @@ def test_find_step_filters_deduplicates_and_propagates_valid_issue_url():
         {
             "1": {
                 "number": 1,
-                "title": "Fix",
+                "title": "Fix issues/999 via the PR title",
                 "headRefName": "fix",
                 "url": "https://github.com/org/repo/pull/1",
                 "body": "https://github.com/org/issues/issues/42 and https://github.com/other/issues/issues/9",
@@ -101,6 +102,9 @@ def test_find_step_filters_deduplicates_and_propagates_valid_issue_url():
     assert json.loads(_output_block(output, "prs<<PRS_EOF")) == ["org/repo#1", "org/repo#2"]
     metadata = json.loads(_output_block(output, "pr_metadata<<META_EOF"))
     assert metadata["org/repo#1"]["issue_url"] == "https://github.com/org/issues/issues/42"
+    assert metadata["org/repo#1"]["issue_number"] == "42"
+    assert "issues/999" in metadata["org/repo#1"]["prompt"]
+    assert metadata["org/repo#1"]["issue_number"] != "999"
     assert "https://github.com/other/issues/issues/9" not in metadata["org/repo#1"]["prompt"]
     assert "Issue: https://github.com/org/issues/issues/42" in metadata["org/repo#1"]["prompt"]
     assert "Issue:" not in metadata["org/repo#2"]["prompt"]
@@ -108,7 +112,11 @@ def test_find_step_filters_deduplicates_and_propagates_valid_issue_url():
 
 def test_find_step_preserves_override_prompt_without_untrusted_issue_data():
     content = WORKFLOW.read_text()
+    opencode_content = OPENCODE_WORKFLOW.read_text()
     assert 'OVERRIDE_PROMPT: ${{ inputs.prompt }}' in content
     assert '-label:\\"agent-ignore\\"' in content
     assert 'pr_metadata)[matrix.pr].prompt' in content
     assert 'issue_url: $issue_url' in content
+    assert 'issue_number: ${{ fromJson(needs.find-prs.outputs.pr_metadata)[matrix.pr].issue_number }}' in content
+    assert 'INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}' in opencode_content
+    assert 'issue_num="$INPUT_ISSUE_NUMBER"' in opencode_content

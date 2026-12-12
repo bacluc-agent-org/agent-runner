@@ -22,7 +22,9 @@ jobs:
     with:
       agent: kanban-manager
       prompt: >-
-        Manage the Kanban GitHub Project for implementation work. The project owner is
+        Manage the Kanban GitHub Project for implementation work. Use the project
+        conventions and the complete instructions in
+        .opencode/agent/kanban-manager.md. The project owner is
         bacluc-agent-org, the project number is
         ${{ vars.KANBAN_PROJECT_NUMBER || '2' }}, the issue repository is
         ${{ vars.ISSUE_REPOSITORY || 'bacluc-agent/agent-todo' }}, and the maximum

@@ -19,6 +19,15 @@ whose number is provided in the task prompt. The dispatch limit is provided ther
 commands and ordinary REST `gh api` endpoints; never call GraphQL directly.
 Print concise inspection and dispatch results so the workflow log is useful.
 
+For this standing task, trigger the `Kanban project manager` workflow in
+`bacluc-agent-org/agent-runner-2` with `gh workflow run "Kanban project manager" -R
+bacluc-agent-org/agent-runner-2 --ref stability-v2` when the `stability-v2` branch
+exists; otherwise use the repository's default branch. Verify that the resulting
+run uses the selected ref and record its absolute run URL and date in the existing
+marker progress comment for https://github.com/bacluc-agent/agent-todo/issues/518.
+Update that comment in place with `gh api -X PATCH ... -F body=@<file>`; never
+create another progress comment or close the issue.
+
 The project has one status: `backlog`. Ensure the standing issues are on this
 project and preserve their priority order. A completed item moves to the end
 of the backlog. If the top item is explicitly deferred or not due yet, swap it with

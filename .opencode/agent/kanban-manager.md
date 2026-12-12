@@ -169,7 +169,7 @@ include the comment URL, quoted rule, affected repository, normalized-rule key, 
 then be added to the implementation project in `backlog`; assign the mapped `backlog` option on the
 selected `Kanban Status` field, re-read the item, and never file the same rule twice.
 
-After processing, take a read-only after snapshot with `gh project item-list "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --limit 1000 --format json` and run read-only project reconciliation again. Re-read/verify with no mutations in that verification pass (the earlier reconciliation mutates; the after pass must not). The final output must assert no
+After processing, take a read-only after snapshot with `gh project item-list "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --limit 1000 --format json` and run read-only project reconciliation again. Re-read/verify with no mutations in that verification pass (the earlier reconciliation mutates; the after pass must not). The final output must use the exact heading `### Verification evidence`, never `### Verification`, and under that heading list concrete evidence for every verification action as an absolute GitHub Actions run URL with its job and step anchor (`https://github.com/<owner>/<repo>/actions/runs/<run_id>/job/<job_id>#step:<n>`). The final output must assert no
 duplicate or closed project items remain, every eligible item has the correct `Kanban Status`, every
 prevention issue added this run is `Kanban Status=backlog`, all project #1 standing tasks remain excluded from
 implementation-project decisions, existing order/priority was not mutated, at most one item is `in progress` or `agent review`, no human-review item or active WIP

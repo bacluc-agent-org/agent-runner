@@ -60,6 +60,7 @@ def verify_installed():
                        "gh pr create -R bacluc-agent-orgevil/r",
                        "gh pr create --repo ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci",
                        "gh pr create -R BacLuc/provision-machines --base main",
+                       "gh pr create -R https://github.com/BacLuc/provision-machines.git --base main",
                        "gh pr create -R BacLuc/provision-machines"):
             result = subprocess.run(["bash", "-c", denied], cwd=directory, env=env,
                                     capture_output=True, text=True)
@@ -122,6 +123,9 @@ class CliWrapperTest(unittest.TestCase):
             ["pr", "create", "-R", "BacLuc/provision-machines", "--base", "devel"],
             ["pr", "new", "--repo=bacluc/provision-machines", "--base=devel"],
             ["pr", "create", "-R", "https://github.com/BacLuc/provision-machines", "-B", "devel"],
+            ["pr", "create", "-R", "https://github.com/BacLuc/provision-machines.git", "--base", "devel"],
+            ["pr", "create", "-R", "BacLuc/provision-machines.git", "-B", "devel"],
+            ["pr", "create", "-R", "github.com/BacLuc/provision-machines.GIT", "--base=devel"],
             ["pr", "create", "-R", "BacLuc/provision-machines", "-Bdevel"],
             ["pr", "-R", "BacLuc/provision-machines", "create", "--base", "devel"],
             ["pr", "create", "-R", "bacluc-agent/provision-machines", "--base", "main"],
@@ -137,6 +141,9 @@ class CliWrapperTest(unittest.TestCase):
             ["pr", "create", "-R", "BacLuc/provision-machines", "--base="],
             ["pr", "create", "-R", "BacLuc/provision-machines", "--base", "devel", "--base", "main"],
             ["pr", "create", "-R", "BACLUC/PROVISION-MACHINES", "-B", "main"],
+            ["pr", "create", "-R", "https://github.com/BacLuc/provision-machines.git"],
+            ["pr", "create", "-R", "https://github.com/bacluc/provision-machines.git", "--base", "main"],
+            ["pr", "create", "-R", "BacLuc/provision-machines.GIT", "--base", "main"],
             ["pr", "-R", "BacLuc/provision-machines", "create", "--base", "main"],
         ):
             self.call(argv, False)

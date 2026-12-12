@@ -12,6 +12,7 @@ def deny(reason):
 
 def owned_repo(repo):
     repo = re.sub(r"^(https://)?github\.com/", "", repo, flags=re.IGNORECASE)
+    repo = re.sub(r"\.git$", "", repo, flags=re.IGNORECASE)
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo):
         deny("use an explicit github.com OWNER/REPO")
     owner, name = repo.split("/")

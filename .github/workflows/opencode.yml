@@ -170,6 +170,20 @@ jobs:
         run: |
           mv "$GITHUB_WORKSPACE/$DIAGNOSTICS_CHECKOUT" "$RUNNER_TEMP/agent-runner"
 
+      - name: Validate agent
+        shell: bash
+        env:
+          AGENT: ${{ inputs.agent || 'coordinator' }}
+        run: |
+          set -Eeuo pipefail
+          case "$AGENT" in
+            coordinator|kanban-manager|standing-issue-manager) ;;
+            *)
+              printf 'Unsupported OpenCode agent: %s\n' "$AGENT" >&2
+              exit 1
+              ;;
+          esac
+
       - name: Configure repository git identity
         run: |
           git config --local user.name "github-actions[bot]"

@@ -62,6 +62,8 @@ else:
             capture_output=True,
             text=True,
         )
+        if result.returncode:
+            raise AssertionError(result.stderr)
         output = Path(environment["GITHUB_OUTPUT"]).read_text(encoding="utf-8")
         return result, output
 

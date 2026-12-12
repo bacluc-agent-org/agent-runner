@@ -896,11 +896,11 @@ jobs:
 
           repository, issue, run, fallback, started, updated, body, records_file, classification, original_run_url, recovery_context = sys.argv[1:]
           records = [json.loads(line) for line in open(records_file) if line.strip()]
-           recovery = json.loads(recovery_context or "{}")
-           pull_request = recovery.get("pull_request") or {}
-           repositories = recovery.get("repositories") or [repository]
-           expected_commit = recovery.get("commit", "")
-           recovery_records = []
+          recovery = json.loads(recovery_context or "{}")
+          pull_request = recovery.get("pull_request") or {}
+          repositories = recovery.get("repositories") or [repository]
+          expected_commit = recovery.get("commit", "")
+          recovery_records = []
           if recovery.get("branch_commit"):
               recovery_records.append({
                   "branch": recovery.get("branch", ""),
@@ -908,8 +908,8 @@ jobs:
                   "issue_number": issue,
                   "attribution": "recovery",
                   "original_run_url": recovery.get("original_run_url", ""),
-                   "branch_commit": recovery["branch_commit"],
-                   "expected_commit": expected_commit,
+                  "branch_commit": recovery["branch_commit"],
+                  "expected_commit": expected_commit,
                   "pr_url": pull_request.get("url", ""),
                   "pr_commit": pull_request.get("headRefOid", ""),
               })
@@ -922,8 +922,8 @@ jobs:
               "progress_updated_at": updated,
               "progress_body": body,
               "classification": classification,
-               "original_run_url": original_run_url,
-               "pushed_repositories": repositories,
+              "original_run_url": original_run_url,
+              "pushed_repositories": repositories,
                "branch_commit": recovery.get("branch_commit", ""),
               "recovery_records": recovery_records,
               "work_records": [record for record in records if record["kind"] == "work"],

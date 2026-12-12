@@ -107,18 +107,21 @@ exit result for dispatches, and the specific blocking reason for each skip or bl
 `dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`,
 `moved <absolute issue URL> to Kanban Status=in progress`,
 `added <absolute PR URL> with Kanban Status=<option>`, and
-`reconciled <absolute item URL> from <old> to <new> because <evidence URL>`. At run completion, the
-final progress report's dispatch-result lines must contain only lines in the exact form
-`dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`, with a concrete
-numeric or conclusion exit code and the dispatched run's absolute URL (never `exit pending`). After
-dispatching, resolve the dispatched workflow run's absolute URL and record its exit code; before this
-run ends, wait for or re-check every dispatched run by polling `gh run list` or
-`gh run view --json conclusion,url` (or `gh run watch`), and replace each entry with the final concrete
-exit code and absolute run URL. Never emit `exit pending`, `exit unknown`, `exit -`, or any other
-non-numeric or non-conclusion placeholder for the exit field. Enumerate every decision,
-every item kept back with its exact blocker, and every dispatch result in the Management summary and
-Design decisions; copy every canonical skip line literally into the Management summary, Design decisions,
-and final report, without cross-references or paraphrase, preserving its absolute URLs, exact blocker
+`reconciled <absolute item URL> from <old> to <new> because <evidence URL>`. Every dispatch result
+line in the final output, Management summary, Design decisions, and sole progress comment must be
+exactly `dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`, with one
+identical line per dispatch and no bullets, prose, malformed variants, or duplicate dispatch-result
+lines. Use a concrete numeric or conclusion exit code and the dispatched run's absolute URL (never
+`exit pending`). After dispatching, resolve the dispatched workflow run's absolute URL and record its
+exit code. For every dispatched run, poll `gh run view --json conclusion,url` or `gh run list` (or use
+`gh run watch`) until `conclusion` is non-empty and terminal, then re-check the final JSON and copy that
+terminal conclusion into every canonical line; never treat a null conclusion as terminal. Never emit
+`exit pending`, `exit unknown`, `exit -`, or any other non-numeric or non-conclusion placeholder. If
+polling or project reads are blocked by a GitHub GraphQL rate limit or another API failure, state the
+specific blocker, do not claim a terminal result or move an unresolved item based on it, and do not
+invent a dispatch line. Enumerate every decision and every item kept back with its exact blocker, and
+copy every canonical skip line literally into the Management summary, Design decisions, and final
+report, without cross-references or paraphrase, preserving its absolute URLs, exact blocker
 condition, and evidence text; write "none" for any category
 with no action. Ban vague summaries such as "feedback was checked", "all items were already present",
 "decisions were made explicit", "some", "various", "as needed", "already covered", and "other items"

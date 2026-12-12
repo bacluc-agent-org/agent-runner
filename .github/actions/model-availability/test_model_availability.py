@@ -1636,9 +1636,10 @@ class TestDiscoveryTimeout:
 
 
 class TestMainDiscoveryTimeout:
+    _checked = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     CACHE = {
-        "opencode/a-free": {"ok": True, "checked": "2026-12-06T00:00:00Z"},
-        "opencode/b-failed": {"ok": False, "checked": "2026-12-06T00:00:00Z"},
+        "opencode/a-free": {"ok": True, "checked": _checked},
+        "opencode/b-failed": {"ok": False, "checked": _checked},
         "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
         "malformed": "not-a-dict",
     }

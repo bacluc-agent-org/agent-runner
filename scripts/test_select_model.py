@@ -12,9 +12,12 @@ WORKFLOWS = [
 ]
 
 
-def run_selector(models, *, env=None, auth=None):
+def run_selector(models, *, env=None, auth=None, deny_file=None):
+    command = [SCRIPT, "/dev/stdin"]
+    if deny_file:
+        command.append(str(deny_file))
     with subprocess.Popen(
-        [SCRIPT, "/dev/stdin"],
+        command,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -64,6 +67,24 @@ def test_empty_input_fails():
     assert run_selector([])[0] != 0
 
 
+def test_malformed_deny_list_fails_closed(tmp_path):
+    deny_file = tmp_path / "deny.txt"
+    deny_file.write_text("[ malformed\n")
+    status, output, _ = run_selector(
+        ["opencode/big-pickle"], deny_file=deny_file
+    )
+    assert status != 0
+    assert output == {}
+
+
+def test_unreadable_deny_list_fails_closed(tmp_path):
+    status, output, _ = run_selector(
+        ["opencode/big-pickle"], deny_file=tmp_path / "missing-deny.txt"
+    )
+    assert status != 0
+    assert output == {}
+
+
 def test_workflows_invoke_shared_selector_and_preserve_explicit_model():
     for workflow in WORKFLOWS:
         content = workflow.read_text()
@@ -71,3 +92,5 @@ def test_workflows_invoke_shared_selector_and_preserve_explicit_model():
     opencode = WORKFLOWS[-1].read_text()
     assert 'requested="${MODEL_TEXT:-}"' in opencode
     assert 'if [[ -z "$fallback_model" && -z "${requested:-}" ]]' in opencode
+    assert "No coordinator fallback model is available; not dispatching." in opencode
+    assert "fallback: last resort (deny-list filtered)" not in opencode

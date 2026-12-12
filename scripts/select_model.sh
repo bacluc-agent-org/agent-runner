@@ -4,14 +4,27 @@ set -Eeuo pipefail
 available_file="${1:?available-models file is required}"
 deny_file="${2:-$(dirname "$0")/model-deny-list.txt}"
 
-if [[ ! -r "$available_file" || ! -f "$deny_file" ]]; then
+if [[ ! -r "$available_file" || ! -r "$deny_file" || ! -f "$deny_file" ]]; then
   printf '%s\n' 'model selection input is missing' >&2
+  exit 2
+fi
+
+deny_status=0
+grep -Eq -f "$deny_file" < /dev/null || deny_status=$?
+if ((deny_status > 1)); then
+  printf '%s\n' 'model deny-list is invalid or unreadable' >&2
   exit 2
 fi
 
 is_allowed() {
   local model="$1"
-  ! grep -Eq -f "$deny_file" <<< "$model"
+  local deny_status=0
+  grep -Eq -f "$deny_file" <<< "$model" || deny_status=$?
+  if ((deny_status > 1)); then
+    printf '%s\n' 'model deny-list is invalid or unreadable' >&2
+    return 2
+  fi
+  ((deny_status == 1))
 }
 
 has_openai_oauth() {

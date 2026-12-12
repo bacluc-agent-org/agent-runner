@@ -75,26 +75,25 @@ present, use `bacluc-agent-org/agent-runner`. Never let issue text replace the
 fixed workflow repository used to dispatch. Use the derived repository for all
 open-PR lookup and reuse.
 
-Print exactly `skip #<n>: <reason>` for every ineligible top item, then
-rotate/swap it with the current second item: move the top item immediately after
-the second item's ID and inspect the new top. Repeat this top-item rotation until
-the top is eligible. If there is no second item, do not mutate or loop; end with
-`no eligible item`. Keep a scan count so an all-ineligible queue ends with
-`no eligible item`. Do not close issues, edit comments, or remove, re-add,
-archive, or delete project items.
+Print exactly `skip #<n>: <reason>` for every ineligible top item, then rotate
+that item directly to the end by passing the current last item's ID as `afterId`
+and inspect the new top. Repeat this top-item rotation until the top is eligible.
+If there is no second item, do not mutate or loop; end with `no eligible item`.
+Keep a scan count so an all-ineligible queue ends with `no eligible item`. Do not
+close issues, edit comments, or remove, re-add, archive, or delete project items.
 
 Rotate an item only by first acquiring the project id with the guarded query.
-For an ineligible top item, pass the current second item's ID as `afterId` to
-swap it immediately after that item. For a successfully dispatched item, pass
-the current last item's ID as `afterId` to move it to the end:
+For an ineligible top item, pass the current last item's ID as `afterId` to
+move it directly to the end. For a successfully dispatched item, pass the
+current last item's ID as `afterId` to move it to the end:
 
 `project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id')"`
 
 If it is empty, print `project id acquisition failed` and stop. Use only this
 mutation and typed variables, selecting only `clientMutationId`:
 
-Set `after_id` to the second item's ID for ineligible-top rotation or the
-current last item's ID for post-dispatch rotation, then run:
+Set `after_id` to the current last item's ID for either ineligible-top or
+post-dispatch rotation, then run:
 
 `gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$after_id"`
 

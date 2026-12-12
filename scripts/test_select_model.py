@@ -61,10 +61,28 @@ def test_missing_credentials_and_fallback():
     status, output, _ = run_selector(["openrouter/demo:free", "opencode/big-pickle"])
     assert status == 0
     assert output["model"] == "opencode/big-pickle"
+    assert output["source"] == "preferred list"
 
 
 def test_empty_input_fails():
     assert run_selector([])[0] != 0
+
+
+def test_last_resort_source_label_for_non_preferred_available_model():
+    status, output, _ = run_selector(
+        ["openrouter/some-paid-model"],
+        env={"OPENROUTER_API_KEY": "key"},
+    )
+    assert status == 0
+    assert output["model"] == "openrouter/some-paid-model"
+    assert output["source"] == "last resort (deny-list filtered)"
+
+
+def test_opencode_colon_free_is_usable_and_preferred():
+    status, output, _ = run_selector(["opencode/some-model:free"])
+    assert status == 0
+    assert output["model"] == "opencode/some-model:free"
+    assert output["source"] == "preferred list"
 
 
 def test_malformed_deny_list_fails_closed(tmp_path):

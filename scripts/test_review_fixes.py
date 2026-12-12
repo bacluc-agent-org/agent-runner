@@ -81,7 +81,7 @@ def _output_block(output, name):
     return output[value_start:value_end]
 
 
-def test_find_step_filters_deduplicates_and_propagates_valid_issue_url():
+def test_find_step_skips_empty_or_missing_body_and_spoofed_title():
     result, output = _run_find_step(
         {
             "1": {
@@ -93,16 +93,22 @@ def test_find_step_filters_deduplicates_and_propagates_valid_issue_url():
             },
             "2": {
                 "number": 2,
-                "title": "Missing",
+                "title": "Missing body issues/998",
                 "headRefName": "missing",
                 "url": "https://github.com/org/repo/pull/2",
-                "body": "https://github.com/org/issues/issues/12invalid",
+                "body": "",
+            },
+            "3": {
+                "number": 3,
+                "title": "No body issues/997",
+                "headRefName": "absent",
+                "url": "https://github.com/org/repo/pull/3",
             },
         }
     )
 
     assert result.returncode == 0, result.stderr
-    assert json.loads(_output_block(output, "prs<<PRS_EOF")) == ["org/repo#1", "org/repo#2"]
+    assert json.loads(_output_block(output, "prs<<PRS_EOF")) == ["org/repo#1"]
     metadata = json.loads(_output_block(output, "pr_metadata<<META_EOF"))
     assert metadata["org/repo#1"]["issue_url"] == "https://github.com/org/issues/issues/42"
     assert metadata["org/repo#1"]["issue_number"] == "42"
@@ -110,7 +116,7 @@ def test_find_step_filters_deduplicates_and_propagates_valid_issue_url():
     assert metadata["org/repo#1"]["issue_number"] != "999"
     assert "https://github.com/other/issues/issues/9" not in metadata["org/repo#1"]["prompt"]
     assert "Issue: https://github.com/org/issues/issues/42" in metadata["org/repo#1"]["prompt"]
-    assert "Issue:" not in metadata["org/repo#2"]["prompt"]
+    assert all(f"org/repo#{number}" not in metadata for number in (2, 3))
 
 
 def test_find_step_preserves_override_prompt_without_untrusted_issue_data():

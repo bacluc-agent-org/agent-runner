@@ -106,7 +106,6 @@ jobs:
               printf 'Skipping PR %s: gh pr view failed\n' "$pr_key" >&2
               continue
             }
-            viewed_prs+=("$pr_key")
             body=$(jq -r '.body // ""' <<<"$pr_info")
             issue_url=""
             issue_number=""
@@ -121,6 +120,11 @@ jobs:
               issue_url="https://github.com/${ISSUE_REPO}/issues/${issue_number}"
               break
             done < <(printf '%s' "$body" | grep -oE 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+' || true)
+            if [[ -z "$issue_url" ]]; then
+              printf 'Skipping PR %s: no validated issue URL in PR body\n' "$pr_key" >&2
+              continue
+            fi
+            viewed_prs+=("$pr_key")
             if [[ -n "${OVERRIDE_PROMPT:-}" ]]; then
               prompt="$OVERRIDE_PROMPT"
             else

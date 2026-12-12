@@ -237,35 +237,35 @@ def main() -> int:
     root_export = None
     root_export_size = 0
     root_tmp_path = None
+    note = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
             root_tmp_path = tmp.name
         run_opencode_to_file("session", "export", root_id, path=root_tmp_path)
         root_export, root_export_size, note = load_export(root_tmp_path)
-        if note:
-            msg = f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} {note}"
-            print(msg, file=sys.stderr)
     except Exception as e:
-        try:
-            root_export_size = os.path.getsize(root_tmp_path) if root_tmp_path and os.path.exists(root_tmp_path) else root_export_size
-        except OSError:
-            pass
-        msg = f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} root_export_bytes={root_export_size} error={e}"
-        print(msg, file=sys.stderr)
-        root_export = None
+        repaired, size, partial_note = load_export(root_tmp_path) if root_tmp_path and os.path.exists(root_tmp_path) else (None, root_export_size, None)
+        root_export = repaired
+        root_export_size = size
+        note = f"root_export_bytes={size} error={e}"
+        if partial_note:
+            note = f"{note} {partial_note}"
     finally:
         if root_tmp_path and os.path.exists(root_tmp_path):
             try:
                 os.unlink(root_tmp_path)
             except OSError:
                 pass
+    if note:
+        msg = f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} {note}"
+        print(redact(msg), file=sys.stderr)
 
     child_ids = []
     if root_export is not None:
         try:
             child_ids = child_session_ids(root_export)
         except Exception as e:
-            print(f"Child session ID extraction failed: {e}", file=sys.stderr)
+            print(redact(f"Child session ID extraction failed: {e}"), file=sys.stderr)
             child_ids = []
 
     # shortcut: OpenCode export omits the in-flight assistant message, so a timeout mid-delegation can yield no child; `session list` has no parent link — upgrade only if storage-level discovery is needed.
@@ -294,23 +294,32 @@ def main() -> int:
                     continue
                 visited.add(child_id)
                 child_tmp_path = None
+                child_export = None
+                note = None
                 try:
-                    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
-                        child_tmp_path = tmp.name
-                    run_opencode_to_file("session", "export", child_id, path=child_tmp_path)
-                    child_export, _, note = load_export(child_tmp_path)
+                    try:
+                        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
+                            child_tmp_path = tmp.name
+                        run_opencode_to_file("session", "export", child_id, path=child_tmp_path)
+                        child_export, _, note = load_export(child_tmp_path)
+                    except Exception as e:
+                        repaired, size, partial_note = load_export(child_tmp_path) if child_tmp_path and os.path.exists(child_tmp_path) else (None, 0, None)
+                        child_export = repaired
+                        note = f"child_export_bytes={size} error={e}"
+                        if partial_note:
+                            note = f"{note} {partial_note}"
                     if child_export is None:
-                        print(f"Subagent transcript export failed for {child_id}", file=sys.stderr)
+                        print(redact(f"Subagent transcript export failed for {child_id}: {note}"), file=sys.stderr)
                         continue
                     if note:
-                        print(f"Subagent transcript export partial for {child_id}: {note}", file=sys.stderr)
+                        print(redact(f"Subagent transcript export partial for {child_id}: {note}"), file=sys.stderr)
                     for line in render_transcript(child_export, child_id):
                         print(line)
                     for grandchild_id in child_session_ids(child_export):
                         if grandchild_id not in visited:
                             queue.append(grandchild_id)
-                except Exception:
-                    print(f"Subagent transcript export failed for {child_id}", file=sys.stderr)
+                except Exception as e:
+                    print(redact(f"Subagent transcript export failed for {child_id}: {e}"), file=sys.stderr)
                 finally:
                     if child_tmp_path and os.path.exists(child_tmp_path):
                         try:
@@ -324,10 +333,10 @@ def main() -> int:
                     print(line)
 
         if root_export is None:
-            print(f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} root_export_bytes={root_export_size} messages=N/A", file=sys.stderr)
+            print(redact(f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} root_export_bytes={root_export_size} messages=N/A"), file=sys.stderr)
         elif not child_ids:
             msg_count = len(root_export.get("messages", [])) if isinstance(root_export, dict) else 0
-            print(f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} root_export_bytes={root_export_size} messages={msg_count}", file=sys.stderr)
+            print(redact(f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} root_export_bytes={root_export_size} messages={msg_count}"), file=sys.stderr)
     finally:
         print(f"::{token}::")
     return 0

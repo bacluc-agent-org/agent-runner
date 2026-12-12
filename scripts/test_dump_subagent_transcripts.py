@@ -756,6 +756,115 @@ class TestV2Exports:
         assert "[coordinator] coordinator text" in out
         assert "[planner] child output" in out
 
+    def test_partial_root_export_recovered_when_export_raises(
+        self, monkeypatch, capsys
+    ):
+        secret = "ghp_" + "A" * 40
+        child = v2_session("planner", v2_assistant(v2_text("child answer")))
+        root = v2_session(
+            "coordinator",
+            v2_assistant(
+                v2_text("coordinator text"),
+                v2_subagent("ses_child"),
+            ),
+        )
+        truncated = json.dumps(root, separators=(",", ":"))[:-2]
+
+        def run(*args):
+            if args[:2] == ("session", "list"):
+                return json.dumps(
+                    [
+                        {
+                            "id": "ses_root",
+                            "title": "coordinator-run",
+                            "directory": os.getcwd(),
+                        }
+                    ]
+                )
+            return json.dumps(child)
+
+        def to_file(*args, path: str):
+            if args[2] == "ses_root":
+                with open(path, "w") as f:
+                    f.write(truncated)
+                raise RuntimeError(
+                    f"export exploded {secret} ::stop-commands::deadbeef"
+                )
+            with open(path, "w") as f:
+                f.write(run(*args))
+
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        captured = capsys.readouterr()
+        assert "[coordinator] coordinator text" in captured.out
+        assert "[planner] child answer" in captured.out
+        assert "--- Coordinator transcript: export failed ---" not in captured.out
+        assert "root_export_bytes=" in captured.err
+        assert "last_valid_index=" in captured.err
+        lines = captured.out.splitlines()
+        assert re.fullmatch(r"::stop-commands::[0-9a-f]{64}", lines[0])
+        token = lines[0].removeprefix("::stop-commands::")
+        assert lines[-1] == f"::{token}::"
+        assert secret not in captured.err
+        assert "::stop-commands::deadbeef" not in captured.err
+        assert "[REDACTED]" in captured.err
+        assert "[stop-commands]" in captured.err
+
+    def test_partial_child_export_recovered_when_export_raises(
+        self, monkeypatch, capsys
+    ):
+        grand = v2_session("reviewer", v2_assistant(v2_text("grandchild answer")))
+        child = v2_session(
+            "planner",
+            v2_assistant(
+                v2_text("first child message"),
+                v2_subagent("ses_grand"),
+            ),
+            v2_assistant(v2_text("second child message")),
+        )
+        truncated = json.dumps(child, separators=(",", ":"))[:-5]
+        root = v2_session(
+            "coordinator",
+            v2_assistant(v2_subagent("ses_child")),
+        )
+
+        def run(*args):
+            if args[:2] == ("session", "list"):
+                return json.dumps(
+                    [
+                        {
+                            "id": "ses_root",
+                            "title": "coordinator-run",
+                            "directory": os.getcwd(),
+                        }
+                    ]
+                )
+            return json.dumps({"ses_root": root, "ses_grand": grand}[args[2]])
+
+        def to_file(*args, path: str):
+            if args[2] == "ses_child":
+                with open(path, "w") as f:
+                    f.write(truncated)
+                raise subprocess.CalledProcessError(1, args)
+            with open(path, "w") as f:
+                f.write(run(*args))
+
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        captured = capsys.readouterr()
+        assert captured.out.count("[planner] first child message") == 1
+        assert captured.out.count("[reviewer] grandchild answer") == 1
+        assert "Subagent transcript export partial for ses_child" in captured.err
+        assert "Subagent transcript export failed for ses_child" not in captured.err
+        lines = captured.out.splitlines()
+        assert re.fullmatch(r"::stop-commands::[0-9a-f]{64}", lines[0])
+        token = lines[0].removeprefix("::stop-commands::")
+        assert lines[-1] == f"::{token}::"
+
     def test_secret_safe_output(self, monkeypatch, capsys):
         secret = "ghp_" + "A" * 40
         root = v2_session("coordinator", v2_assistant(v2_text(f"token {secret}")))

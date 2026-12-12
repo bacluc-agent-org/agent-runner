@@ -154,7 +154,7 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
     assert 'configure_openai_model "$model"' in opencode
     assert 'opencode run "${discovery_standalone_args[@]}" --agent model-discovery' in opencode
     assert 'discovery_standalone_args=(--standalone)' in opencode
-    assert 'opencode run "${coordinator_standalone_args[@]}" --agent coordinator' in opencode
+    assert 'opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT"' in opencode
     assert 'coordinator_standalone_args=(--standalone)' in opencode
     assert "export OPENCODE_DB=" not in opencode
     assert 'unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT' in opencode

@@ -85,12 +85,26 @@ def test_unreadable_deny_list_fails_closed(tmp_path):
     assert output == {}
 
 
+def test_explicit_model_rejects_malformed_deny_list(tmp_path):
+    deny_file = tmp_path / "deny.txt"
+    deny_file.write_text("[ malformed\n")
+    result = subprocess.run(
+        [SCRIPT, "--validate-deny-list", str(deny_file)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "invalid or unreadable" in result.stderr
+
+
 def test_workflows_invoke_shared_selector_and_preserve_explicit_model():
     for workflow in WORKFLOWS:
         content = workflow.read_text()
         assert "select_model.sh" in content
     opencode = WORKFLOWS[-1].read_text()
     assert 'requested="${MODEL_TEXT:-}"' in opencode
+    assert 'select_model.sh" --validate-deny-list "$deny_file"' in opencode
+    assert "Failed to validate model deny-list; not dispatching." in opencode
     assert 'if [[ -z "$fallback_model" && -z "${requested:-}" ]]' in opencode
     assert "No coordinator fallback model is available; not dispatching." in opencode
     assert "fallback: last resort (deny-list filtered)" not in opencode

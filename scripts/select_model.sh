@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+if [[ "${1:-}" == --validate-deny-list ]]; then
+  deny_file="${2:?deny-list file is required}"
+  if [[ ! -r "$deny_file" || ! -f "$deny_file" ]]; then
+    printf '%s\n' 'model deny-list is invalid or unreadable' >&2
+    exit 2
+  fi
+  deny_status=0
+  grep -Eq -f "$deny_file" < /dev/null || deny_status=$?
+  if ((deny_status > 1)); then
+    printf '%s\n' 'model deny-list is invalid or unreadable' >&2
+    exit 2
+  fi
+  exit 0
+fi
+
 available_file="${1:?available-models file is required}"
 deny_file="${2:-$(dirname "$0")/model-deny-list.txt}"
 

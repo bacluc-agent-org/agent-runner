@@ -226,6 +226,10 @@ jobs:
           printf '\n\n\n\n\n\n'
 
           deny_file="$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt"
+          if ! "$RUNNER_TEMP/agent-runner/scripts/select_model.sh" --validate-deny-list "$deny_file"; then
+            printf '%s\n' 'Failed to validate model deny-list; not dispatching.' >&2
+            exit 1
+          fi
           fallback_output=''
           if fallback_output="$("$RUNNER_TEMP/agent-runner/scripts/select_model.sh" "$available_models_file" "$deny_file")"; then
             fallback_model="$(sed -n 's/^model=//p' <<<"$fallback_output")"
@@ -233,8 +237,6 @@ jobs:
           else
             fallback_model=''
           fi
-          deny_re="$(awk '!/^[[:space:]]*(#|$)/' "$deny_file" | paste -sd'|' - || true)"
-          [[ -n "$deny_re" ]] || deny_re='^$'
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
@@ -285,7 +287,19 @@ jobs:
               model="$fallback_model"
             else
               model="$({ grep -oE 'coordinator: [^,[:space:]]+' "$discovery_output" || true; } | tail -n 1 | cut -d' ' -f2-)"
-              if [[ -z "$model" ]] || ! grep -Fxq "$model" "$available_models_file" || grep -Eq "$deny_re" <<<"$model"; then
+              deny_status=1
+              if [[ -n "$model" ]]; then
+                if grep -Eq -f "$deny_file" <<<"$model"; then
+                  deny_status=0
+                else
+                  deny_status=$?
+                  if ((deny_status > 1)); then
+                    printf '%s\n' 'Failed to apply model deny-list; not dispatching.' >&2
+                    exit 1
+                  fi
+                fi
+              fi
+              if [[ -z "$model" ]] || ! grep -Fxq "$model" "$available_models_file" || ((deny_status == 0)); then
                 printf 'Model discovery returned no usable available model; falling back to the verified model %q.\n' "$fallback_model"
                 model="$fallback_model"
               else

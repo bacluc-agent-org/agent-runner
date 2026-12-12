@@ -70,6 +70,7 @@ def test_recovery_reuses_only_identity_and_commit_matched_branch_and_pr():
             "attribution": "recovery",
             "original_run_url": "https://github.com/owner/repo/actions/runs/44",
             "branch_commit": "abc123",
+            "expected_commit": "abc123",
             "pr_url": "https://github.com/owner/repo/pull/9",
             "pr_commit": "abc123",
         }],
@@ -110,6 +111,27 @@ def test_reconcile_reuses_existing_branch_and_does_not_retry():
         "status": "application",
         "branch": "feature",
     }
+
+
+def test_reconcile_accepts_validated_pushed_repository_slugs_only():
+    evidence = {
+        "issue_number": 299,
+        "run_id": 123,
+        "repository": "Owner/Repo",
+        "pushed_repositories": ["BacLuc-Agent/Work"],
+        "branch_commit": "abc1234",
+        "pr_records": [{
+            "branch": "feature",
+            "branch_commit": "abc1234",
+            "issue_number": 299,
+            "run_id": 123,
+            "repository": "bacluc-agent/work",
+            "attribution": "run",
+        }],
+    }
+    assert reconcile_runner.reconcile(1, evidence, "agent-run/299-123")["branch"] == "feature"
+    evidence["pr_records"][0]["repository"] = "untrusted.example/work"
+    assert reconcile_runner.reconcile(1, evidence, "agent-run/299-123")["branch"] == "agent-run/299-123"
 
 
 def test_unrelated_branches_and_prs_are_ignored():

@@ -13,14 +13,29 @@ def _records(evidence: Mapping[str, object], key: str) -> list[Mapping[str, obje
     return [record for record in records if isinstance(record, Mapping)]
 
 
+def _canonical_slug(value: object) -> str:
+    slug = str(value or "")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
+        return ""
+    return slug.lower()
+
+
+def _repositories(evidence: Mapping[str, object]) -> set[str]:
+    result = {_canonical_slug(evidence.get("repository"))}
+    pushed = evidence.get("pushed_repositories", [])
+    if isinstance(pushed, list):
+        result.update(_canonical_slug(value) for value in pushed)
+    return {repository for repository in result if repository}
+
+
 def _attributable(record: Mapping[str, object], evidence: Mapping[str, object]) -> bool:
-    repository = record.get("repository")
-    expected_repository = evidence.get("repository")
+    repository = _canonical_slug(record.get("repository"))
+    repositories = _repositories(evidence)
     issue_number = record.get("issue_number")
     expected_issue_number = evidence.get("issue_number")
-    if not all(str(value or "") for value in (repository, expected_repository, issue_number, expected_issue_number)):
+    if not all(str(value or "") for value in (repository, issue_number, expected_issue_number)):
         return False
-    if repository != expected_repository or str(issue_number) != str(expected_issue_number):
+    if repository not in repositories or str(issue_number) != str(expected_issue_number):
         return False
     run_id = record.get("run_id")
     expected_run_id = evidence.get("run_id")
@@ -31,12 +46,14 @@ def _attributable(record: Mapping[str, object], evidence: Mapping[str, object]) 
         record.get("attribution") == "recovery"
         and str(record.get("original_run_url") or "") == str(evidence.get("original_run_url") or "")
         and bool(recovery_commit)
+        and recovery_commit == record.get("expected_commit")
         and (not record.get("pr_url") or recovery_commit == record.get("pr_commit"))
     ) or (
         (
             record.get("attribution") == "run"
             and all(str(value or "") for value in (run_id, expected_run_id))
             and str(run_id) == str(expected_run_id)
+            and (not record.get("branch_commit") or record.get("branch_commit") == evidence.get("branch_commit"))
         )
         or (
             all(str(value or "") for value in (fallback_branch, expected_fallback_branch))

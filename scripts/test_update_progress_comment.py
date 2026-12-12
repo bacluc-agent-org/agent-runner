@@ -217,15 +217,18 @@ class TestFinish:
 
     def test_recovery_context_reads_latest_interrupted_row_and_prs(self):
         body = _body_with_rows(
-            f"| {OLD_URL} | model | branch `old-topic`; commit `abc1234` | ⚠️ interrupted | classification=signal-143; original run={OLD_URL} |",
+            f"| {OLD_URL} | model | branch `old-topic`; commit `abc1234` | ⚠️ interrupted | classification=signal-143; original run={OLD_URL}; repository=owner/repo; issue=287; branch=old-topic; commit=abc1234; pushed-repositories=owner/repo,bacluc-agent/paratest |",
             f"| {RUN_URL} | model | branch `new-topic` | ✅ success |  |",
         ).replace("<!-- agent-progress: the workflow replaces this line with the pull request(s) of this run, one per line; otherwise write \"none - this run pushed no pull request\". -->", PR_URL)
 
         assert upc.recovery_context(body, RUN_URL) == {
             "classification": "signal-143",
             "original_run_url": OLD_URL,
+            "repository": "owner/repo",
+            "issue": "287",
             "branch": "old-topic",
             "commit": "abc1234",
+            "repositories": ["bacluc-agent/paratest", "owner/repo"],
             "pull_requests": [PR_URL],
         }
 
@@ -308,7 +311,8 @@ class TestEnsure:
         assert upc.main(_argv("--mode", "finish", "--result", "completed")) == 0
 
         assert [call[:4] for call in gh.mutating_calls] == [
-            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333")
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333"),
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333"),
         ]
         assert len(_rows(mine["body"])) == 1
 
@@ -328,9 +332,10 @@ class TestEnsure:
 
         assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 0
 
-        assert gh.written == []
+        assert len(gh.written) == 1
         assert len(gh.list_calls) == 1
         assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
+        assert len(_rows(gh.written[0])) == 1
 
     def test_creates_from_template_when_no_marker_comment(self, fake_gh, tmp_path):
         gh = fake_gh([_comment(999, "unrelated", login="someone-else")])

@@ -510,7 +510,7 @@ jobs:
           python3 "$RUNNER_TEMP/agent-runner/scripts/update_progress_comment.py" \
             --issue "$ISSUE_NUMBER" \
             --repo "$ISSUE_REPOSITORY" \
-            --model "$MODEL" \
+           --model "$MODEL" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --mode ensure \
             --github-output "$GITHUB_OUTPUT"
@@ -536,11 +536,13 @@ jobs:
             printf 'Recovery context: {}\n'
             exit 0
           fi
-          branch=$(jq -r '.branch // empty' <<<"$recovery")
-          remote_commit=''
-          if [[ -n "$branch" && "$branch" =~ ^[A-Za-z0-9._/-]+$ && "$branch" != *..* ]]; then
-            remote_commit=$(git ls-remote origin "refs/heads/$branch" | awk 'NR == 1 {print $1}')
-            if [[ -n "$remote_commit" ]]; then
+           branch=$(jq -r '.branch // empty' <<<"$recovery")
+           expected_commit=$(jq -r '.commit // empty' <<<"$recovery")
+           repositories=$(jq -r '.repositories[]?' <<<"$recovery")
+           remote_commit=''
+           if [[ -n "$branch" && "$branch" =~ ^[A-Za-z0-9._/-]+$ && "$branch" != *..* ]]; then
+             remote_commit=$(git ls-remote origin "refs/heads/$branch" | awk 'NR == 1 {print $1}')
+             if [[ -n "$remote_commit" && "$remote_commit" == "$expected_commit" ]]; then
               git fetch origin "$branch"
               if git show-ref --verify --quiet "refs/heads/$branch"; then
                 git checkout "$branch"
@@ -557,23 +559,24 @@ jobs:
           fi
           recovery=$(jq -c --arg branch "$branch" '. + {branch:$branch}' <<<"$recovery")
           pull_request_records='[]'
-          while IFS= read -r pr_url; do
-            [[ -n "$pr_url" ]] || continue
+           while IFS= read -r pr_url; do
+             [[ -n "$pr_url" ]] || continue
             pr_repo=$(sed -nE 's#^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/[0-9]+$#\1#p' <<<"$pr_url")
             [[ -n "$pr_repo" ]] || continue
-            pr_record=$(gh pr view "$pr_url" -R "$pr_repo" --json url,headRefName,headRefOid 2>/dev/null || echo '{}')
-            if [[ "$(jq -r '.url // empty' <<<"$pr_record")" == "$pr_url" ]]; then
-              pull_request_records=$(jq -c --argjson record "$pr_record" '. + [$record]' <<<"$pull_request_records")
-            fi
-          done < <(jq -r '.pull_requests[]?' <<<"$recovery")
-          if [[ -n "$branch" && -n "$remote_commit" ]]; then
-            matching_pr=$(gh pr list -R "$GITHUB_REPOSITORY" --state all --head "$branch" --json url,headRefName,headRefOid \
-              | jq -c --arg branch "$branch" --arg commit "$remote_commit" '[.[] | select(.headRefName == $branch and .headRefOid == $commit)] | first // {}')
-            if [[ "$(jq -r '.url // empty' <<<"$matching_pr")" != '' ]]; then
-              pull_request_records=$(jq -c --argjson record "$matching_pr" '. + [$record]' <<<"$pull_request_records")
-              recovery=$(jq -c --argjson pr "$matching_pr" '. + {pull_request:$pr}' <<<"$recovery")
-            fi
-          fi
+             pr_record=$(gh pr view "$pr_url" -R "$pr_repo" --json url,headRefName,headRefOid 2>/dev/null || echo '{}')
+             if [[ "$(jq -r '.url // empty' <<<"$pr_record")" == "$pr_url" && "$(jq -r '.headRefName // empty' <<<"$pr_record")" == "$branch" && "$(jq -r '.headRefOid // empty' <<<"$pr_record")" == "$expected_commit" ]]; then
+               pull_request_records=$(jq -c --argjson record "$pr_record" '. + [$record]' <<<"$pull_request_records")
+             fi
+           done < <(jq -r '.pull_requests[]?' <<<"$recovery")
+           while IFS= read -r repo_slug; do
+             [[ -n "$repo_slug" && "$repo_slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || continue
+             matching_pr=$(gh pr list -R "$repo_slug" --state all --head "$branch" --json url,headRefName,headRefOid \
+               | jq -c --arg branch "$branch" --arg commit "$expected_commit" '[.[] | select(.headRefName == $branch and .headRefOid == $commit)] | first // {}' 2>/dev/null || echo '{}')
+             if [[ "$(jq -r '.url // empty' <<<"$matching_pr")" != '' ]]; then
+               pull_request_records=$(jq -c --argjson record "$matching_pr" '. + [$record]' <<<"$pull_request_records")
+               recovery=$(jq -c --argjson pr "$matching_pr" '. + {pull_request:$pr}' <<<"$recovery")
+             fi
+           done <<< "$repositories"
           recovery=$(jq -c --argjson records "$pull_request_records" '. + {pull_request_records:$records}' <<<"$recovery")
           {
             echo "context=$recovery"
@@ -872,9 +875,10 @@ jobs:
              issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
              run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
              current_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-            if [[ -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" && "$current_branch" != "stability-v2" ]]; then
-              jq -cn --arg branch "$current_branch" --arg repository "$GITHUB_REPOSITORY" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
-                '{kind:"work",branch:$branch,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
+             current_commit=$(git -C "$repo_dir" rev-parse HEAD 2>/dev/null || true)
+             if [[ -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" && "$current_branch" != "stability-v2" ]]; then
+               jq -cn --arg branch "$current_branch" --arg commit "$current_commit" --arg repository "$GITHUB_REPOSITORY" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
+                 '{kind:"work",branch:$branch,branch_commit:$commit,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
             fi
             gh pr list -R "$GITHUB_REPOSITORY" --state open --json url,headRefName,body 2>/dev/null |
               jq -r --arg issue "$issue_url" --arg run "$run_url" \
@@ -892,9 +896,11 @@ jobs:
 
           repository, issue, run, fallback, started, updated, body, records_file, classification, original_run_url, recovery_context = sys.argv[1:]
           records = [json.loads(line) for line in open(records_file) if line.strip()]
-          recovery = json.loads(recovery_context or "{}")
-          pull_request = recovery.get("pull_request") or {}
-          recovery_records = []
+           recovery = json.loads(recovery_context or "{}")
+           pull_request = recovery.get("pull_request") or {}
+           repositories = recovery.get("repositories") or [repository]
+           expected_commit = recovery.get("commit", "")
+           recovery_records = []
           if recovery.get("branch_commit"):
               recovery_records.append({
                   "branch": recovery.get("branch", ""),
@@ -902,7 +908,8 @@ jobs:
                   "issue_number": issue,
                   "attribution": "recovery",
                   "original_run_url": recovery.get("original_run_url", ""),
-                  "branch_commit": recovery["branch_commit"],
+                   "branch_commit": recovery["branch_commit"],
+                   "expected_commit": expected_commit,
                   "pr_url": pull_request.get("url", ""),
                   "pr_commit": pull_request.get("headRefOid", ""),
               })
@@ -915,7 +922,9 @@ jobs:
               "progress_updated_at": updated,
               "progress_body": body,
               "classification": classification,
-              "original_run_url": original_run_url,
+               "original_run_url": original_run_url,
+               "pushed_repositories": repositories,
+               "branch_commit": recovery.get("branch_commit", ""),
               "recovery_records": recovery_records,
               "work_records": [record for record in records if record["kind"] == "work"],
               "pr_records": [record for record in records if record["kind"] == "pr"],
@@ -939,14 +948,15 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-          RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
-          RECOVERY_BRANCH: ${{ steps.recovery.outputs.branch }}
+           RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
+           RECOVERY_BRANCH: ${{ steps.recovery.outputs.branch }}
+           RECOVERY_CONTEXT: ${{ steps.recovery.outputs.context }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
           BRANCH_NAME="${RECOVERY_BRANCH:-${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}}"
           PUSHED_REPOS=""
-          PUSHED_SLUGS=""
+           PUSHED_SLUGS=$(jq -r '.repositories[]?' <<<"${RECOVERY_CONTEXT:-{}}" 2>/dev/null | sed -E '/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/!d' | tr '[:upper:]' '[:lower:]' | sort -u || true)
 
           repo_dir="$GITHUB_WORKSPACE"
           [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
@@ -1012,7 +1022,8 @@ jobs:
               fi
               PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${BRANCH_NAME})\n"
               # owner/repo slug of the pushed remote, for the org-wide PR lookup
-              PUSHED_SLUGS="${PUSHED_SLUGS}$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')\n"
+               pushed_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##' | tr '[:upper:]' '[:lower:]')
+               PUSHED_SLUGS=$(printf '%s\n%s\n' "$PUSHED_SLUGS" "$pushed_slug" | sed -E '/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/!d' | sort -u)
             fi
           fi
 
@@ -1120,11 +1131,16 @@ jobs:
             *) STATUS="❌ unknown interruption" ;;
           esac
 
-          # Check for an existing PR in the fixed target repository.
-          PR_URL=""
-          if [[ -n "${BRANCH:-}" ]]; then
-            PR_URL=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
-          fi
+           PR_URL=""
+           if [[ -n "${BRANCH:-}" && -n "${BRANCH_COMMIT:-}" ]]; then
+             while IFS= read -r repo_slug; do
+               [[ -n "$repo_slug" && "$repo_slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || continue
+               pr_url=$(gh pr list -R "$repo_slug" --state all --head "$BRANCH" --json url,headRefName,headRefOid \
+                 | jq -r --arg branch "$BRANCH" --arg commit "$BRANCH_COMMIT" '.[] | select(.headRefName == $branch and .headRefOid == $commit) | .url' | head -n1 || true)
+               [[ -n "$pr_url" ]] && PR_URL="$PR_URL $pr_url"
+             done <<< "$PUSHED_SLUGS"
+             PR_URL=$(printf '%s' "$PR_URL" | tr ' ' '\n' | awk 'NF && !seen[$0]++')
+           fi
 
           if [[ -n "${BRANCH:-}" ]]; then
             RUN_SUMMARY="branch \`$BRANCH\`; commit \`${BRANCH_COMMIT:-unknown}\`"
@@ -1160,8 +1176,13 @@ jobs:
             --run-summary "$RUN_SUMMARY" \
             --result "$STATUS" \
             --failure-reason "${FATAL_REASON:-}" \
-            --classification "$CLASSIFICATION" \
+           --classification "$CLASSIFICATION" \
             --original-run-url "$ORIGINAL_RUN_URL" \
+            --repository "$GITHUB_REPOSITORY" \
+            --issue-identity "$ISSUE_NUMBER" \
+            --branch "$BRANCH" \
+            --commit "$BRANCH_COMMIT" \
+            --pushed-slugs "$PUSHED_SLUGS" \
             --pr-url "$PR_URL" \
             --mode finish \
             --github-output "$GITHUB_OUTPUT" \

@@ -42,6 +42,7 @@ else:
             os.environ,
             PATH=f"{root}:{os.environ['PATH']}",
             GITHUB_OUTPUT=str(root / "output"),
+            GITHUB_TOKEN="test-token",
             GITHUB_EVENT_NAME="schedule",
             GITHUB_REPOSITORY="org/runner",
             SEARCH_OWNER="org",

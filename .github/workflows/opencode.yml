@@ -948,9 +948,9 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-           RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
-           RECOVERY_BRANCH: ${{ steps.recovery.outputs.branch }}
-           RECOVERY_CONTEXT: ${{ steps.recovery.outputs.context }}
+          RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
+          RECOVERY_BRANCH: ${{ steps.recovery.outputs.branch }}
+          RECOVERY_CONTEXT: ${{ steps.recovery.outputs.context }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"

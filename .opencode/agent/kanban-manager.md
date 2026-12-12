@@ -107,11 +107,13 @@ exit result for dispatches, and the specific blocking reason for each skip or bl
 `dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`,
 `moved <absolute issue URL> to Kanban Status=in progress`,
 `added <absolute PR URL> with Kanban Status=<option>`, and
-`reconciled <absolute item URL> from <old> to <new> because <evidence URL>`. Every dispatch in the
-final output and the sole `<!-- agent-progress -->` comment must appear only as a dispatched line of that form carrying a concrete numeric or conclusion exit code and the dispatched run's absolute URL (never `exit pending`). After
+`reconciled <absolute item URL> from <old> to <new> because <evidence URL>`. At run completion, the
+final progress report's dispatch-result lines must contain only lines in the exact form
+`dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`, with a concrete
+numeric or conclusion exit code and the dispatched run's absolute URL (never `exit pending`). After
 dispatching, resolve the dispatched workflow run's absolute URL and record its exit code; before this
 run ends, wait for or re-check every dispatched run by polling `gh run list` or
-`gh run view --json conclusion,url` (or `gh run watch`), and replace the entry with the final concrete
+`gh run view --json conclusion,url` (or `gh run watch`), and replace each entry with the final concrete
 exit code and absolute run URL. Never emit `exit pending`, `exit unknown`, `exit -`, or any other
 non-numeric or non-conclusion placeholder for the exit field. Enumerate every decision,
 every item kept back with its exact blocker, and every dispatch result in the Management summary and

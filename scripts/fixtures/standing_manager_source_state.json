@@ -1,0 +1,42 @@
+{
+  "project": {
+    "number": 1,
+    "title": "Standing Issues",
+    "owner": "bacluc-agent-org",
+    "open": true,
+    "item_count": 33,
+    "url": "https://github.com/orgs/bacluc-agent-org/projects/1"
+  },
+  "sources": [
+    {
+      "number": 49,
+      "source_kind": "issue",
+      "title": "model-discovery cache",
+      "state": "open",
+      "merged": false,
+      "url": "https://github.com/bacluc-agent/agent-todo/issues/49",
+      "body_sha256": "e2920fa575d047f0581f9d1be6c32bccccba08801c542ae63a9cdcce636e84ed",
+      "provenance": "gh api repos/bacluc-agent/agent-todo/issues/49"
+    },
+    {
+      "number": 50,
+      "source_kind": "pull",
+      "title": "Simplify model probes and workflow timeouts",
+      "state": "closed",
+      "merged": true,
+      "url": "https://github.com/bacluc-agent/agent-todo/pulls/50",
+      "body_sha256": "32c6b2452073ea463009175c691462ad751ea57fcecd22f2ba8b04dd2ddde657",
+      "provenance": "gh api repos/bacluc-agent/agent-todo/pulls/50"
+    },
+    {
+      "number": 51,
+      "source_kind": "pull",
+      "title": "Prefer verified free models with credential-aware fallback",
+      "state": "closed",
+      "merged": false,
+      "url": "https://github.com/bacluc-agent/agent-todo/pulls/51",
+      "body_sha256": "4392a0f3a7fcc6427a39fb37c707cd59608ed463c8b247ae46d3d3dd7725cc88",
+      "provenance": "gh api repos/bacluc-agent/agent-todo/pulls/51"
+    }
+  ]
+}

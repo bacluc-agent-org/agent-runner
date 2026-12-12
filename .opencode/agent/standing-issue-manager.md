@@ -53,11 +53,14 @@ dispatches by issue number. Never dispatch more than `MAX_AGENT_DISPATCHES`;
 stop when the limit is reached. Record every skip with its absolute issue or run
 URL and concrete evidence.
 
-For each candidate, find the open PR in the resolved work repository with
-`gh pr list -R <repo> --state open --limit 100 --json number,url,headRefName,title,body`.
-Paginate
-PR retrieval; if pagination is truncated, incomplete, or cannot be verified,
-fail closed and do not dispatch that candidate. Match only repository-aware
+For each candidate, retrieve every open PR in the resolved work repository with
+an explicit REST pagination loop. Request `per_page=100`, start at `page=1`,
+parse each successful response as a JSON array, append the page, and continue
+while the page contains 100 entries; fetch the next page even when page 100 is
+full, and stop only after a successful page contains fewer than 100 entries.
+If any request fails, returns non-JSON or a non-array, or the loop cannot prove
+that the terminating page was fetched, fail closed and do not dispatch that
+candidate. Do not use a fixed `--limit` as a substitute for this loop. Match only repository-aware
 references to the issue number: `issue-<number>` or
 `fix/issue-<number>-...` in `headRefName`, standalone `#<number>`,
 `<issue-repo>#<number>`, `<issue-repo>/issues/<number>`, or the corresponding

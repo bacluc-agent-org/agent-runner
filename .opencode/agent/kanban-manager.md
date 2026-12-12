@@ -40,8 +40,10 @@ List open issues in the supplied issue repository by exact title before creating
 the existing open exact-title issue, preserving all its existing labels and adding any missing
 `agent-refined` or `ready-for-implementation` label; list project #1 and add that issue only when
 its canonical URL is absent, never adding a duplicate or closing a standing issue.
-When an existing exact-title issue is added because it is missing from project #1, place the new
-project item in `Backlog` without creating another item.
+For either newly created or reused exact-title standing issues, ensure the project #1 item has
+`Status=Backlog`: add the item only when its canonical URL is absent, then set the default `Status`
+only when its current value is not `Backlog`. This also applies when the item is already present;
+never create another item.
 Newly created and reused standing issues must carry both labels `agent-refined` and
 `ready-for-implementation` (i.e. `agent-refined,ready-for-implementation`).
 Newly created standing issues must be added to project #1 with
@@ -59,7 +61,7 @@ repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>` on every run so the d
 standing issue itself is worked, not this durable-state write, and each refresh must preserve the
 standing issue's recorded last run date unless that issue was created or worked this run, in
 which case set it to the current UTC date (`YYYY-MM-DD`). Never create a replacement or duplicate progress
-comment. Only the two exact-title standing items, whether newly added or already present, may set the default `Status` field to `Backlog`; keep this exception limited to those two items and separate from the implementation-project `Kanban Status` contract.
+comment. Only the two exact-title standing items, whether newly added or already present, may set the default `Status` field to `Backlog`, and only when their current default `Status` is not already `Backlog`; keep this exception limited to those two items and separate from the implementation-project `Kanban Status` contract.
 All project #1 standing tasks are excluded from all ordinary implementation-project reconciliation, dispatch, and deduplication decisions. Never close, remove, or treat them as ordinary actionable items.
 
 The project uses exactly the custom `Kanban Status` field, not the default `Status` field. First

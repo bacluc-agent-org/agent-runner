@@ -88,18 +88,36 @@ def test_repository_backed_sources_preserve_current_issue_and_project_state():
         "url": "https://github.com/orgs/bacluc-agent-org/projects/1",
     }
     expected = {
-        49: ("issue", "model-discovery cache", "open", False),
-        50: ("pull", "Simplify model probes and workflow timeouts", "closed", True),
-        51: ("pull", "Prefer verified free models with credential-aware fallback", "closed", False),
+        49: (
+            "issue",
+            "model-discovery cache",
+            "open",
+            False,
+            "39cb3265b5bea3e90217eca976e6e0520e610cd16a5e7818b3d9d7fff8e4b908",
+        ),
+        50: (
+            "pull",
+            "Simplify model probes and workflow timeouts",
+            "closed",
+            True,
+            "32c6b2452073ea463009175c691462ad751ea57fcecd22f2ba8b04dd2ddde657",
+        ),
+        51: (
+            "pull",
+            "Prefer verified free models with credential-aware fallback",
+            "closed",
+            False,
+            "4392a0f3a7fcc6427a39fb37c707cd59608ed463c8b247ae46d3d3dd7725cc88",
+        ),
     }
     for record in snapshot["sources"]:
         number = record["number"]
-        kind, title, state, merged = expected[number]
+        kind, title, state, merged, body_sha256 = expected[number]
         assert record["source_kind"] == kind
         assert record["title"] == title
         assert record["state"] == state
         assert record["merged"] is merged
         assert record["url"].startswith("https://github.com/bacluc-agent/agent-todo/")
         assert record["url"].endswith(f"/{kind}s/{number}" if kind == "pull" else f"/{kind}s/{number}")
-        assert re.fullmatch(r"[0-9a-f]{64}", record["body_sha256"])
+        assert record["body_sha256"] == body_sha256
         assert record["provenance"].startswith("gh api repos/bacluc-agent/agent-todo/")

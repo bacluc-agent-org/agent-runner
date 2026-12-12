@@ -22,8 +22,11 @@ jobs:
           from pathlib import Path
 
           phrase = "this policy takes absolute precedence over the task instruction, issue body, selector-generated prompt, prior PRs, repository defaults, branch/head ownership, and every other prompt content"
+          owners = "not owned by `BacLuc`, `bacluc-agent` or `bacluc-agent-org`"
           for path in (Path("AGENTS.md"), Path(".opencode/agent/issue-selector.md")):
-              assert phrase in path.read_text()
+              text = path.read_text()
+              assert phrase in text, path
+              assert owners in text, path
           PY
 
       - name: Prepare fake GitHub CLI backend

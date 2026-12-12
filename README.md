@@ -290,6 +290,52 @@ Contrast — old code (main): hourly run 34665106771 took **29 min 38 s** in the
 
 The PR description links the GitHub Actions runs that prove the change works — this is the convention required by `AGENTS.md` in this repository. The change reduced the model-availability check from ~16–25 min to under 5 min (and often under 1 min) by fixing cache persistence, adding a probe budget, and including OpenRouter free models in selection.
 
+### Standing research snapshots
+
+These are dated, unedited snapshots of the source issues, not new work items.
+
+#### Research tracker #76
+
+[bacluc-agent/agent-todo#76](https://github.com/bacluc-agent/agent-todo/issues/76) remains **open and unedited**. The latest full synthesis is the 2026-12-07 comment [7474390474](https://github.com/bacluc-agent/agent-todo/issues/76#issuecomment-7474390474), and the later 2026-12-07 **no-delta** check is [7476823934](https://github.com/bacluc-agent/agent-todo/issues/76#issuecomment-7476823934). This subsection is a snapshot of that current state; the source issue was not edited.
+
+#### Research-derived refined issue #227
+
+The following is the complete refined body of [bacluc-agent/agent-todo#227](https://github.com/bacluc-agent/agent-todo/issues/227), explicitly derived from [#76](https://github.com/bacluc-agent/agent-todo/issues/76). Its standing mirror is [bacluc-agent-org/agent-runner-2#50](https://github.com/bacluc-agent-org/agent-runner-2/issues/50).
+
+```text
+## Goal
+
+Add a runnable, stdlib-only bounded ReAct loop demo at `scripts/react_loop.py` in https://github.com/bacluc-agent-org/agent-runner that interleaves Thought → Action → Observation, hard-terminates at `max_steps`, parses actions with a regex against a dict-based tool registry, tracks token cost per step, and ships an assert-based self-check that fails if the loop exceeds the step cap or produces a trace without a tool call.
+
+## How to implement
+
+1. Create `scripts/react_loop.py` — plain Python 3.12, stdlib only, no new dependencies (`pyproject.toml` and its dev group stay untouched). Follow the repo's script conventions: module docstring at the top, `main()` guarded by `if __name__ == "__main__":`.
+
+2. Implement the tool registry as a `dict[str, callable]`, e.g. `{"search": ..., "lookup": ...}`, with stub tool bodies that return fixed observation strings (e.g. `"search('weather') -> 'sunny'"`) so the demo runs fully offline with no API keys. An unknown tool name must not raise — the loop feeds an error observation back instead.
+
+3. Implement the model as `fake_llm(prompt: str) -> str` returning scripted ReAct-formatted text following the format from https://arxiv.org/abs/2210.03629: `Thought: ...\nAction: tool[arg1, arg2]`. Script it deterministically based on the prompt content: (a) the first call returns one thought+action, (b) a call whose prompt contains the resulting observation returns an observation-driven second action, (c) a call whose prompt contains that second observation returns a final `Answer: ...` line. Also provide a never-answering variant that always returns `Thought: ...\nAction: ...` (no `Answer:`), used to exercise the step cap.
+
+4. Write the action parser as one `re.search(r"Action:\s*(\w+)\[(.*?)\]", text)` plus a split on `,` for args. If the regex does not match or the tool name is not in the registry, the loop must produce an Observation like `Error: could not parse action` and feed it back into the next prompt rather than crashing — this is what makes the `max_steps` guard observable.
+
+5. Write the loop as `run(max_steps: int, llm: Callable[[str], str] = fake_llm) -> list[dict]` (the `llm` parameter lets the never-answering variant be injected). Each iteration appends a step record with keys `step`, `thought`, `action`, `observation`, `prompt_tokens`, `completion_tokens`, `cumulative_cost`. Token counts use the stdlib-only approximation `len(text) // 4`: `prompt_tokens = len(prompt) // 4`, `completion_tokens = len(model_output) // 4`; `cumulative_cost` is the running sum of `prompt_tokens + completion_tokens` across all steps so far. Terminate when the model output contains `Answer:`, or unconditionally when `step_count >= max_steps` — check the guard at the top of the loop body so the loop provably cannot exceed the cap.
+
+6. Add `main()` under `if __name__ == "__main__":` that prints the step trace with per-step costs, then runs the inline assert self-check (ponytail-style `demo()` per this repo's AGENTS.md conventions): `assert len(trace) <= max_steps`, `assert any(step["action"] for step in trace)`, and a second run with `max_steps=2` against the never-answering model asserting forced termination (`assert len(trace2) == 2`).
+
+7. Add `scripts/test_react_loop.py` mirroring the self-check as pytest tests so `uv run pytest` covers it (`testpaths` in `pyproject.toml` already includes `scripts/`). Import the module directly with `from react_loop import run` — this works because `pythonpath = ["scripts"]` is configured; the `importlib.util.spec_from_file_location` pattern used by `scripts/test_chatgpt_login.py` is only needed for hyphenated filenames like `chatgpt-login.py`, not for `react_loop.py`.
+
+8. Verify: `uv run python scripts/react_loop.py` prints a terminating trace with per-step costs and exits 0; `uv run pytest scripts/test_react_loop.py` passes.
+
+<details><summary>Extra context</summary>
+
+9. Per repo AGENTS.md, the PR description must link an Actions run showing the script and the pytest file executing successfully (a feature, so no bug-repro link is needed, but a green run of the changed path is required) and reference the requesting issue https://github.com/bacluc-agent/agent-todo/issues/227 and the origin research https://github.com/bacluc-agent/agent-todo/issues/76.
+
+</details>
+```
+
+#### Agent-ignore model-cache snapshot #49
+
+[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**: its body is the current JSON model-availability snapshot, captured at the issue's latest update on **2026-12-12T05:45:49Z**. The exact JSON source is preserved at [#49](https://github.com/bacluc-agent/agent-todo/issues/49) and its exact standing mirror is [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49); neither is an implementation request. Do not treat this cache as research-derived or implement it.
+
 ### Example 2: in a remote repository
 
 This example was solved by the agent running in this repository, working in

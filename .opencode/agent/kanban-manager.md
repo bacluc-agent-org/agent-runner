@@ -48,7 +48,7 @@ Newly created and reused standing issues must carry both labels `agent-refined` 
 `ready-for-implementation` (i.e. `agent-refined,ready-for-implementation`).
 Newly created standing issues must be added to project #1 with
 `gh project item-add 1 --owner bacluc-agent-org --url <issue-url>`, and be placed in its `Backlog`
-status. Each standing issue body must state the weekly cadence — at most once per 7 days, never
+status. For an existing open exact-title standing issue, read its body and the selected progress comment and minimally repair only missing contract text: at most once per 7 days, never close the issue, record the last run date in the `<!-- agent-progress -->` comment, and name one concrete improvement target. Preserve unrelated body text, labels, and any `review-feedback-cursor` line; re-read the issue and progress comment after repair. Each standing issue body must state the weekly cadence — at most once per 7 days, never
 close the issue, and record the last run date in its `<!-- agent-progress -->` comment — preserve
 any `review-feedback-cursor` line in that comment when rewriting it, and name one concrete
 improvement target. Resolve the authenticated login with `gh api user --jq .login`, and list each
@@ -89,7 +89,7 @@ omit issues with `agent-ignore` and the two exact-title standing tasks, add each
 the supplied implementation project with `gh project item-add "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --url <issue-url>`,
 and reconcile identity by canonical URL and issue number. Preserve every valid existing issue or
 linked-PR item; remove only confirmed same-issue/same-PR duplicate project items. Enumerate open PRs with `gh pr list -R bacluc/provision-machines --state open --limit 1000 --json number,title,body,headRefName,url`
-and `gh search prs --owner bacluc-agent --state open --limit 1000 --json number,title,body,url,repository`.
+and `gh search prs --owner bacluc-agent --state open --limit 1000 --json number,title,body,headRefName,url,repository`. Include `headRefName` in the matching data and enforce the same standalone issue-number, canonical-URL, and `issue-<n>` branch matching rules for it; apply the lowest matching issue-number tie-breaker before adding PR items.
 Add PRs whose title/body (or `headRefName` where available) contains a standalone `#<n>`,
 `$ISSUE_REPOSITORY#<n>`, `$ISSUE_REPOSITORY/issues/<n>`, the issue's canonical URL, or a branch like
 `issue-<n>`, deduplicating by canonical URL. If a PR matches multiple listed issues, assign it to the
@@ -100,8 +100,14 @@ assign the mapped `backlog` option ID on the selected `Kanban Status` field. For
 added matching PR item, assign the linked issue's inherited `Kanban Status` instead; never
 overwrite it with `backlog`. Preserve the default `Status` field unchanged. Re-read the
 resulting project item state after every addition or other mutation, and use only canonical
-HTTPS URLs without fragments or trailing slashes for identity comparisons.
-Do not add Standing issues or issues that should never be closed.
+HTTPS URLs without fragments or trailing slashes for identity comparisons. After current issue or PR
+content is freshly confirmed closed, remove only that project item with `gh project item-delete`; never
+close or otherwise mutate the underlying issue or PR, and fail closed when identity or state cannot be
+confirmed. Re-read project state after each deletion.
+For every prevention issue created from review feedback, explicitly assign the mapped `backlog`
+option on the selected `Kanban Status` field immediately after `gh project item-add`, never the
+default `Status` field, and re-read the resulting project item before continuing. Do not add
+Standing issues or issues that should never be closed.
 
 When scripting reconciliation, reduce `gh --format json` label entries to their `name` strings
 before any set, membership, or dedup operation (the CLI returns labels as objects, so `set()` of
@@ -120,10 +126,11 @@ reconciled. After advancing WIP, inspect the remaining items in this order: `pri
 inspect it but never redispatch it. Dispatch only an eligible `refined` item, one at a time, under
 the WIP gate and dispatch rules below. Promote `backlog` to `refined` only when the issue has
 `ready-for-implementation`. Before dispatching or changing an in-flight item, read
-the issue body and comments, the sole `<!-- agent-progress -->` comment, and linked PRs. Move an
-item to `human review` only when a no-code task has delivered its result comment, or a code task
-has an open mergeable PR against the correct base (`devel` for `bacluc/provision-machines`) with
-green checks, no unanswered review thread, and a review run that found no issues. Otherwise update
+the issue body and comments, the sole `<!-- agent-progress -->` comment, and linked PRs; re-read each
+linked PR's current base metadata before deciding its status. Move an item to `human review` only when
+a no-code task has delivered its result comment, or a code task has an open mergeable PR against the
+correct base (`devel` for `bacluc/provision-machines`) with green checks, no unanswered review thread,
+and a review run that found no issues. Otherwise update
 that same `<!-- agent-progress -->` comment with what remains, and set the item to `refined` unless it is the single retained active WIP item above, in which case leave its WIP status unchanged. Items demoted to `refined` in this run are left for a later run and must not be dispatched in this run. Never add
 a second status comment.
 
@@ -179,15 +186,18 @@ and trimming. Ignore a suggestion whose normalized result is empty; do not creat
 project item for it. For non-empty rules, compare that normalized string against the same normalized
 rule in any open issue in `$ISSUE_REPOSITORY` before creating one, using `gh issue list -R "$ISSUE_REPOSITORY" --state open --limit 1000 --json number,title,body,url` and rechecking immediately before creation, including issues created earlier this run. A prevention issue must
 include the comment URL, quoted rule, affected repository, normalized-rule key, and required behavior,
-then be added to the implementation project in `backlog`; never file the same rule twice.
+then be added to the implementation project in `backlog`; assign the mapped `backlog` option on the
+selected `Kanban Status` field, re-read the item, and never file the same rule twice.
 
 After processing, run read-only project reconciliation again. The final output must assert no
-duplicate or closed project items, every eligible item has the correct `Kanban Status`, all standing
-issues remain excluded from implementation-project decisions, the desired ordering is reflected when the
-approved ordering path was available, at most one item is `in progress` or `agent review`, no
-human-review item or active WIP item was dispatched or counted, and every successful dispatch is
-represented by an `in progress` item. If any assertion cannot be established, report the failure
-and do not perform further mutations. Do not close issues automatically.
+duplicate or closed project items remain, every eligible item has the correct `Kanban Status`, every
+prevention issue added this run is `Kanban Status=backlog`, all standing issues remain excluded from
+implementation-project decisions, the desired ordering is reflected when the approved ordering path
+was available, at most one item is `in progress` or `agent review`, no human-review item or active WIP
+item was dispatched or counted, and every successful dispatch is represented by an `in progress` item.
+Closed-item cleanup must have used project-item deletion only and must not have closed or mutated an
+underlying issue or PR. If any assertion cannot be established, report the failure and do not perform
+further mutations. Do not close issues automatically.
 
 Reporting concreteness: every action in the final output and in the sole `<!-- agent-progress -->`
 comment on the affected issue (never the standing-issue durable-state comment) must name the action

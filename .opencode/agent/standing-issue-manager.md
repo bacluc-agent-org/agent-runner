@@ -28,9 +28,10 @@ Read the active, non-archived `Issue` items in the order returned by
 The first item is the top; never sort by title or number. Keep the queue in
 memory and process its current top. An item is eligible only when it belongs to
 the task's issue repository, the issue is open, it has no `agent-running` label,
-no active `opencode.yml` run associated with that issue, and neither its body
-nor latest comments contain an unelapsed deferral or cadence. An open pull
-request does not make an issue ineligible.
+no in-progress `opencode.yml` run associated with that issue, and neither its
+body nor latest comments state an unelapsed `weekly`, `next eligible`, `wait
+until`, `deferred`, or `blocked` cadence or deferral. An open pull request does
+not make an issue ineligible.
 
 Before each decision, read the issue body and latest comments with
 `gh issue view <n> -R <issue-owner>/<issue-repo> --json state,labels,body` and
@@ -43,8 +44,7 @@ create comments.
 Discover active runs independently of comments. List workflow-dispatch runs
 from the fixed runner repository with
 `gh api --paginate "repos/bacluc-agent-org/agent-runner/actions/workflows/opencode.yml/runs?event=workflow_dispatch&per_page=100"`,
-then, for every run whose API `status` is `queued`, `in_progress`, `waiting`,
-`requested`, or `pending`, read
+then, for every run whose API `status` is `in_progress`, read
 `gh run view <run-id> -R bacluc-agent-org/agent-runner --json databaseId,status,workflowName,event,headBranch,url`.
 Do not call `gh run view --log`: logs are unavailable while a run is active.
 Treat an item as having an active run only from per-item evidence: it carries
@@ -65,8 +65,7 @@ or timestamp anchor and fewer than seven days have elapsed from that anchor.
 An explicit past date makes the corresponding phrase elapsed. A phrase without
 a parseable date or anchor, including bare `weekly`, `next eligible`,
 `wait until`, `deferred`, or `blocked`, is ambiguous and must be skipped
-conservatively as not yet eligible. Recognize `awaiting approval` the same way
-as an ambiguous deferral. State the exact reason in the skip output.
+conservatively as not yet eligible. State the exact reason in the skip output.
 
 Derive the implementation repository before PR lookup and dispatch. Search the
 issue body and the provided task prompt for an explicit field or canonical
@@ -76,25 +75,34 @@ present, use `bacluc-agent-org/agent-runner`. Never let issue text replace the
 fixed workflow repository used to dispatch. Use the derived repository for all
 open-PR lookup and reuse.
 
-Print `skip #<n>: <reason>` for every ineligible top item, then rotate it to the
-end and inspect the new top. Repeat the top-item rotation, not a one-time swap.
-Keep a scan count so an all-ineligible queue ends with `no eligible item`
-instead of looping. Do not close issues, edit comments, or remove, re-add,
+Print exactly `skip #<n>: <reason>` for every ineligible top item, then
+rotate/swap it with the current second item: move the top item immediately after
+the second item's ID and inspect the new top. Repeat this top-item rotation until
+the top is eligible. If there is no second item, do not mutate or loop; end with
+`no eligible item`. Keep a scan count so an all-ineligible queue ends with
+`no eligible item`. Do not close issues, edit comments, or remove, re-add,
 archive, or delete project items.
 
-Rotate an item only by first acquiring the project id with the guarded query,
-then using the current last item id as `afterId`:
+Rotate an item only by first acquiring the project id with the guarded query.
+For an ineligible top item, pass the current second item's ID as `afterId` to
+swap it immediately after that item. For a successfully dispatched item, pass
+the current last item's ID as `afterId` to move it to the end:
 
 `project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id')"`
 
 If it is empty, print `project id acquisition failed` and stop. Use only this
 mutation and typed variables, selecting only `clientMutationId`:
 
-`gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$last_item_id"`
+Set `after_id` to the second item's ID for ineligible-top rotation or the
+current last item's ID for post-dispatch rotation, then run:
 
-If the item is already last, do not mutate. If rotation fails, print an
-explicit rotation failure and stop. Update the in-memory order only after a
-successful mutation.
+`gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$after_id"`
+
+For post-dispatch rotation, if the item is already last, do not mutate but
+still print `moved #<n> to end`. If an ineligible top has no second item, do not
+mutate and end with `no eligible item`. If rotation fails, print an explicit
+rotation failure and stop. Update the in-memory order only after a successful
+mutation.
 
 Parse the cap as a non-negative integer: absent, empty, invalid, or negative
 means 5, while a received literal `0` disables dispatches. Do not use a

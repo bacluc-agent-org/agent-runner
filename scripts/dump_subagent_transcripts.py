@@ -37,7 +37,7 @@ def trunc(text: str, limit: int) -> str:
 SECRET_PATTERNS = [
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9._-]{20,}"),
 ]
 
@@ -74,16 +74,17 @@ def tool_output_text(state):
 
 
 def render_transcript(session: dict, session_id: str, label: str = "Subagent transcript") -> list[str]:
-    agent = (session.get("info") or {}).get("agent") or "subagent"
-    lines = [f"--- {label}: {agent} ({session_id}) ---"]
+    session_agent = (session.get("info") or {}).get("agent") or "subagent"
+    lines = [f"--- {label}: {session_agent} ({session_id}) ---"]
     for message in session.get("messages") or []:
+        message_agent = message.get("agent") or session_agent
         for part in iter_content_parts(message):
             part_type = part.get("type")
             if part_type == "text" and len(part.get("text") or "") > 0:
-                lines.append(f"[{agent}] {part['text']}")
+                lines.append(f"[{message_agent}] {part['text']}")
             elif part_type == "tool" and tool_part_name(part) not in {"task", "subagent"}:
                 state = part.get("state") or {}
-                line = f"[{agent}:tool] {tool_part_name(part)} {trunc(compact_json(state.get('input') or {}), 200)}"
+                line = f"[{message_agent}:tool] {tool_part_name(part)} {trunc(compact_json(state.get('input') or {}), 200)}"
                 if state.get("status") == "completed":
                     output = tool_output_text(state)
                     if len(output) > 0:
@@ -121,6 +122,63 @@ def child_session_ids(root_export: dict) -> list[str]:
     return sorted(ids)
 
 
+def task_outputs_by_session(export: dict) -> dict[str, str]:
+    outputs = {}
+    for message in export.get("messages") or []:
+        for part in iter_content_parts(message):
+            if part.get("type") != "tool":
+                continue
+            if tool_part_name(part) not in {"task", "subagent"}:
+                continue
+            state = part.get("state") or {}
+            metadata = state.get("metadata") or {}
+            session_id = metadata.get("sessionID") or metadata.get("sessionId")
+            if not session_id:
+                continue
+            text = tool_output_text(state)
+            if text:
+                outputs[session_id] = text
+    return outputs
+
+
+def render_task_output_fallback(session_id: str, output: str) -> list[str]:
+    return [
+        redact(f"--- Subagent transcript: subagent ({session_id}) ---"),
+        redact(f"[subagent] {trunc(output, 2000)}"),
+    ]
+
+
+def session_db_path() -> str:
+    explicit = os.environ.get("OPENCODE_SESSION_DB")
+    if explicit:
+        return explicit
+    data_home = os.environ.get("XDG_DATA_HOME")
+    if data_home:
+        return os.path.join(data_home, "opencode", "opencode.db")
+    return os.path.expanduser("~/.local/share/opencode/opencode.db")
+
+
+def db_child_session_ids(session_id, db_path=None) -> list[str]:
+    if not session_id:
+        return []
+    path = db_path or session_db_path()
+    if not path or not os.path.exists(path):
+        return []
+    try:
+        import sqlite3
+    except ImportError:
+        return []
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+            rows = conn.execute(
+                "SELECT id FROM session_v2 WHERE parent_id = ? ORDER BY time_created",
+                (session_id,),
+            ).fetchall()
+    except Exception:
+        return []
+    return sorted({row[0] for row in rows if row and row[0]})
+
+
 def inline_agent_segments(root_export: dict) -> list[tuple[str, dict]]:
     root_agent = (root_export.get("info") or {}).get("agent")
     segments = []
@@ -155,14 +213,48 @@ def inline_agent_segments(root_export: dict) -> list[tuple[str, dict]]:
     return deduped
 
 
-def repair_partial_export(path, error) -> tuple[dict | None, str]:
-    last_valid = "N/A"
-    repaired = None
+def repair_partial_export(path, error) -> tuple[dict | None, int]:
     if not path or not os.path.exists(path):
-        return repaired, last_valid
+        return None, 0
     try:
         with open(path, "r") as rf:
             raw = rf.read()
+    except Exception:
+        return None, 0
+
+    candidates = []
+    match = re.search(r'"messages"\s*:\s*\[', raw)
+    if match:
+        depth = 1
+        in_string = False
+        escape = False
+        end = None
+        index = match.end()
+        while index < len(raw):
+            char = raw[index]
+            if in_string:
+                if escape:
+                    escape = False
+                elif char == "\\":
+                    escape = True
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char in "[{":
+                depth += 1
+            elif char in "]}":
+                depth -= 1
+                if char == "}" and depth == 1:
+                    end = index + 1
+                if depth == 0:
+                    break
+            index += 1
+        if end is not None:
+            head = raw[:end].rstrip().rstrip(",")
+            candidates.extend([head + "\n  ]\n}", head + "]}", head + "]\n}"])
+
+    try:
         pos = getattr(error, "pos", 0) or 0
         prefix = raw[:pos] if pos else raw
         bases = []
@@ -181,21 +273,17 @@ def repair_partial_export(path, error) -> tuple[dict | None, str]:
                 if candidate in tried:
                     continue
                 tried.add(candidate)
-                try:
-                    parsed = json.loads(candidate)
-                    if isinstance(parsed, dict) and "messages" in parsed:
-                        repaired = parsed
-                        last_valid = str(len(parsed.get("messages", [])) - 1)
-                        break
-                except Exception:
-                    continue
-            if repaired is not None:
-                break
-        if repaired is None:
-            last_valid = str(max(prefix.count('"messages"'), prefix.count('"content"')))
+                candidates.append(candidate)
+        for candidate in candidates:
+            try:
+                parsed = json.loads(candidate)
+            except Exception:
+                continue
+            if isinstance(parsed, dict) and "messages" in parsed:
+                return parsed, len(parsed.get("messages", []))
     except Exception:
-        last_valid = "N/A"
-    return repaired, last_valid
+        pass
+    return None, 0
 
 
 def load_export(path) -> tuple[dict | None, int, str | None]:
@@ -207,8 +295,8 @@ def load_export(path) -> tuple[dict | None, int, str | None]:
         with open(path) as f:
             return json.load(f), size, None
     except json.JSONDecodeError as e:
-        repaired, last_valid = repair_partial_export(path, e)
-        return repaired, size, f"root_export_bytes={size} last_valid_index={last_valid} error={e}"
+        repaired, recovered = repair_partial_export(path, e)
+        return repaired, size, f"root_export_bytes={size} recovered_messages={recovered} error={e}"
     except Exception as e:
         return None, size, f"root_export_bytes={size} error={e}"
 
@@ -260,15 +348,24 @@ def main() -> int:
         msg = f"COORDINATOR_SESSION_TITLE={title} found={root_id is not None} total_sessions={len(sessions) if isinstance(sessions, list) else 'N/A'} {note}"
         print(redact(msg), file=sys.stderr)
 
-    child_ids = []
+    export_child_ids = []
     if root_export is not None:
         try:
-            child_ids = child_session_ids(root_export)
+            export_child_ids = child_session_ids(root_export)
         except Exception as e:
             print(redact(f"Child session ID extraction failed: {e}"), file=sys.stderr)
-            child_ids = []
+            export_child_ids = []
+    db_path = session_db_path()
+    db_child_ids = db_child_session_ids(root_id, db_path)
+    child_ids = sorted(set(export_child_ids) | set(db_child_ids))
+    print(
+        redact(
+            f"Child discovery: export={len(export_child_ids)} db={len(db_child_ids)} db_path={db_path}"
+        ),
+        file=sys.stderr,
+    )
 
-    # shortcut: OpenCode export omits the in-flight assistant message, so a timeout mid-delegation can yield no child; `session list` has no parent link — upgrade only if storage-level discovery is needed.
+    # shortcut: child discovery reads the internal v2 session_v2.parent_id table and falls back to export-only when sqlite or that schema is unavailable; upgrade if OpenCode changes its session storage schema.
     token = secrets.token_hex(32)
     print(f"::stop-commands::{token}")
     # shortcut: a hard kill skips the finally that closes the stop-commands fence — upgrade to per-print fences if the dump step gets a timeout.
@@ -279,9 +376,24 @@ def main() -> int:
         else:
             print("--- Coordinator transcript: export failed ---")
 
+        rendered_texts = set()
+        if root_export is not None:
+            for message in root_export.get("messages") or []:
+                for part in iter_content_parts(message):
+                    if part.get("type") == "text" and part.get("text"):
+                        rendered_texts.add(part["text"])
+
+        task_outputs = (
+            task_outputs_by_session(root_export) if root_export is not None else {}
+        )
+
         inline_segments = []
         if root_export is not None and not child_ids:
-            inline_segments = inline_agent_segments(root_export)
+            for agent_name, pseudo in inline_agent_segments(root_export):
+                texts = [part["text"] for part in pseudo["messages"][0]["content"]]
+                if all(text in rendered_texts for text in texts):
+                    continue
+                inline_segments.append((agent_name, pseudo))
 
         if not child_ids and not inline_segments:
             print("(No subagents were spawned.)")
@@ -308,18 +420,34 @@ def main() -> int:
                         note = f"child_export_bytes={size} error={e}"
                         if partial_note:
                             note = f"{note} {partial_note}"
+                    if child_export is not None:
+                        task_outputs.update(task_outputs_by_session(child_export))
+                    has_messages = bool(child_export and child_export.get("messages"))
+                    fallback = None if has_messages else task_outputs.get(child_id)
+                    if fallback:
+                        note = f"{note}; using parent task output fallback" if note else "using parent task output fallback"
                     if child_export is None:
                         print(redact(f"Subagent transcript export failed for {child_id}: {note}"), file=sys.stderr)
-                        continue
-                    if note:
+                    elif note:
                         print(redact(f"Subagent transcript export partial for {child_id}: {note}"), file=sys.stderr)
-                    for line in render_transcript(child_export, child_id):
-                        print(line)
-                    for grandchild_id in child_session_ids(child_export):
+                    if has_messages:
+                        for line in render_transcript(child_export, child_id):
+                            print(line)
+                    elif fallback:
+                        for line in render_task_output_fallback(child_id, fallback):
+                            print(line)
+                    grandchildren = set()
+                    if child_export is not None:
+                        grandchildren.update(child_session_ids(child_export))
+                    grandchildren.update(db_child_session_ids(child_id, db_path))
+                    for grandchild_id in sorted(grandchildren):
                         if grandchild_id not in visited:
                             queue.append(grandchild_id)
                 except Exception as e:
                     print(redact(f"Subagent transcript export failed for {child_id}: {e}"), file=sys.stderr)
+                    for grandchild_id in db_child_session_ids(child_id, db_path):
+                        if grandchild_id not in visited:
+                            queue.append(grandchild_id)
                 finally:
                     if child_tmp_path and os.path.exists(child_tmp_path):
                         try:

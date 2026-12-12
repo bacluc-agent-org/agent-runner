@@ -1,12 +1,18 @@
 import json
 import os
 import re
+import sqlite3
 import subprocess
 from types import SimpleNamespace
 
 import pytest
 
 import dump_subagent_transcripts
+
+
+@pytest.fixture(autouse=True)
+def _isolate_session_db(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENCODE_SESSION_DB", str(tmp_path / "missing.db"))
 
 
 class TestRenderTranscript:
@@ -122,6 +128,35 @@ class TestRenderTranscript:
         assert dump_subagent_transcripts.render_transcript(session, "ses_child1") == [
             "--- Subagent transcript: planner (ses_child1) ---",
         ]
+
+    def test_coordinator_render_labels_message_agent(self):
+        session = {
+            "info": {"agent": "coordinator"},
+            "messages": [
+                {
+                    "agent": "planner",
+                    "content": [
+                        {"type": "text", "text": "planned it"},
+                        {
+                            "type": "tool",
+                            "name": "bash",
+                            "state": {
+                                "status": "completed",
+                                "input": {"command": "echo hi"},
+                            },
+                        },
+                    ],
+                },
+                {"content": [{"type": "text", "text": "coordinated"}]},
+            ],
+        }
+        lines = dump_subagent_transcripts.render_transcript(
+            session, "ses_root", label="Coordinator transcript"
+        )
+        assert lines[0] == "--- Coordinator transcript: coordinator (ses_root) ---"
+        assert "[planner] planned it" in lines
+        assert '[planner:tool] bash {"command":"echo hi"}' in lines
+        assert "[coordinator] coordinated" in lines
 
 
 class TestMain:
@@ -249,10 +284,11 @@ class TestMain:
             "[planner:tool] bash " + compact_input[:200] + "...[truncated]",
             "  output: " + "y" * 500 + "...[truncated]",
             "[planner] done reading the docs",
+            "--- Subagent transcript: subagent (ses_grand) ---",
+            "[subagent] grandchild done",
         ]
         assert "hidden-chain-of-thought" not in out
         assert ":tool] task" not in out
-        assert "grandchild" not in out
 
     def test_export_failure_prints_note(self, monkeypatch, capsys):
         monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
@@ -610,11 +646,28 @@ class TestV2Exports:
         monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
         assert dump_subagent_transcripts.main() == 0
         out = capsys.readouterr().out
-        assert "--- Inline agent segment: Review Agent" in out
-        assert "inline-review-agent-segment) ---" in out
-        assert "reviewed" in out
+        assert "Inline agent segment" not in out
+        assert "inline-review-agent-segment) ---" not in out
+        assert out.count("reviewed") == 1
+        assert "[coordinator] [Review Agent] reviewed" in out
         assert "[Review Agent:tool]" not in out
         assert out.count("output: tool output") == 1
+
+    def test_inline_fallback_does_not_duplicate_coordinator_text(
+        self, monkeypatch, capsys
+    ):
+        root = v2_session(
+            "coordinator",
+            {"type": "assistant", "agent": "planner", "content": [v2_text("planned it")]},
+        )
+        run, to_file = fake_opencode({"ses_root": root})
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        out = capsys.readouterr().out
+        assert out.count("planned it") == 1
+        assert "Inline agent segment" not in out
 
     def test_inline_segments_use_v2_message_agent_only(self):
         root = {
@@ -691,9 +744,17 @@ class TestV2Exports:
         assert out.count("child answer") == 1
 
     def test_missing_child_export_keeps_output_and_note(self, monkeypatch, capsys):
+        task = v2_tool(
+            "subagent",
+            {
+                "status": "completed",
+                "metadata": {"sessionID": "ses_missing"},
+                "content": [v2_text("<task_result>subagent final answer</task_result>")],
+            },
+        )
         root = v2_session(
             "coordinator",
-            v2_assistant(v2_text("coordinator text"), v2_subagent("ses_missing")),
+            v2_assistant(v2_text("coordinator text"), task),
         )
         sessions = [
             {"id": "ses_root", "title": "coordinator-run", "directory": os.getcwd()}
@@ -717,7 +778,10 @@ class TestV2Exports:
         assert dump_subagent_transcripts.main() == 0
         captured = capsys.readouterr()
         assert "[coordinator] coordinator text" in captured.out
+        assert "subagent final answer" in captured.out
+        assert "--- Subagent transcript: subagent (ses_missing) ---" in captured.out
         assert "ses_missing" in captured.err
+        assert "using parent task output fallback" in captured.err
         assert "(No subagents were spawned.)" not in captured.out
 
     def test_partial_root_export_keeps_messages_and_child_output(self, monkeypatch, capsys):
@@ -802,7 +866,7 @@ class TestV2Exports:
         assert "[planner] child answer" in captured.out
         assert "--- Coordinator transcript: export failed ---" not in captured.out
         assert "root_export_bytes=" in captured.err
-        assert "last_valid_index=" in captured.err
+        assert "recovered_messages=" in captured.err
         lines = captured.out.splitlines()
         assert re.fullmatch(r"::stop-commands::[0-9a-f]{64}", lines[0])
         token = lines[0].removeprefix("::stop-commands::")
@@ -907,3 +971,181 @@ class TestV2Exports:
         out = capsys.readouterr().out
         assert "coordinator visible text" in out
         assert "discovery secret text" not in out
+
+
+def make_session_db(path, rows):
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE session_v2 (id text primary key, parent_id text, time_created integer)"
+    )
+    conn.executemany(
+        "INSERT INTO session_v2 (id, parent_id, time_created) VALUES (?, ?, ?)", rows
+    )
+    conn.commit()
+    conn.close()
+
+
+class TestDbDiscovery:
+    def test_session_db_path_precedence(self, monkeypatch):
+        monkeypatch.setenv("OPENCODE_SESSION_DB", "/explicit/opencode.db")
+        assert dump_subagent_transcripts.session_db_path() == "/explicit/opencode.db"
+        monkeypatch.delenv("OPENCODE_SESSION_DB")
+        monkeypatch.setenv("XDG_DATA_HOME", "/xdg")
+        assert (
+            dump_subagent_transcripts.session_db_path() == "/xdg/opencode/opencode.db"
+        )
+        monkeypatch.delenv("XDG_DATA_HOME")
+        assert dump_subagent_transcripts.session_db_path() == os.path.expanduser(
+            "~/.local/share/opencode/opencode.db"
+        )
+
+    def test_db_children_are_merged_with_export_children(
+        self, monkeypatch, capsys, tmp_path
+    ):
+        db = tmp_path / "opencode.db"
+        make_session_db(db, [("ses_db", "ses_root", 1)])
+        monkeypatch.setenv("OPENCODE_SESSION_DB", str(db))
+        export_child = v2_session(
+            "planner", v2_assistant(v2_text("export child answer"))
+        )
+        db_child = v2_session("reviewer", v2_assistant(v2_text("db child answer")))
+        root = v2_session(
+            "coordinator",
+            v2_assistant(v2_subagent("ses_export"), v2_text("delegating")),
+        )
+        run, to_file = fake_opencode(
+            {"ses_root": root, "ses_export": export_child, "ses_db": db_child}
+        )
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        captured = capsys.readouterr()
+        assert "export child answer" in captured.out
+        assert "db child answer" in captured.out
+        assert "--- Subagent transcript: planner (ses_export) ---" in captured.out
+        assert "--- Subagent transcript: reviewer (ses_db) ---" in captured.out
+        assert "Child discovery: export=1 db=1" in captured.err
+
+    def test_db_grandchildren_are_discovered_recursively(
+        self, monkeypatch, capsys, tmp_path
+    ):
+        db = tmp_path / "opencode.db"
+        make_session_db(
+            db,
+            [
+                ("ses_child", "ses_root", 1),
+                ("ses_grand", "ses_child", 2),
+            ],
+        )
+        monkeypatch.setenv("OPENCODE_SESSION_DB", str(db))
+        root = v2_session("coordinator", v2_assistant(v2_text("delegating")))
+        grand = v2_session("reviewer", v2_assistant(v2_text("grandchild answer")))
+
+        def run(*args):
+            if args[:2] == ("session", "list"):
+                return json.dumps(
+                    [
+                        {
+                            "id": "ses_root",
+                            "title": "coordinator-run",
+                            "directory": os.getcwd(),
+                        }
+                    ]
+                )
+            if args[2] == "ses_child":
+                raise subprocess.CalledProcessError(1, args)
+            return json.dumps({"ses_root": root, "ses_grand": grand}[args[2]])
+
+        def to_file(*args, path: str):
+            if args[2] == "ses_child":
+                raise subprocess.CalledProcessError(1, args)
+            with open(path, "w") as f:
+                f.write(run(*args))
+
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        captured = capsys.readouterr()
+        assert "--- Subagent transcript: reviewer (ses_grand) ---" in captured.out
+        assert "grandchild answer" in captured.out
+        assert "Subagent transcript export failed for ses_child" in captured.err
+
+    def test_db_unavailable_or_missing_table_falls_back(self, monkeypatch, tmp_path):
+        broken = tmp_path / "broken.db"
+        sqlite3.connect(broken).close()
+        monkeypatch.setenv("OPENCODE_SESSION_DB", str(broken))
+        assert dump_subagent_transcripts.db_child_session_ids("ses_root") == []
+        monkeypatch.setenv("OPENCODE_SESSION_DB", str(tmp_path / "missing.db"))
+        assert dump_subagent_transcripts.db_child_session_ids("ses_root") == []
+        assert dump_subagent_transcripts.db_child_session_ids(None) == []
+
+
+class TestTaskOutputFallback:
+    def test_successful_child_export_suppresses_task_output_fallback(
+        self, monkeypatch, capsys
+    ):
+        task = v2_tool(
+            "subagent",
+            {
+                "status": "completed",
+                "metadata": {"sessionID": "ses_child"},
+                "content": [v2_text("<task_result>parent fallback text</task_result>")],
+            },
+        )
+        root = v2_session("coordinator", v2_assistant(task))
+        child = v2_session("planner", v2_assistant(v2_text("real child answer")))
+        run, to_file = fake_opencode({"ses_root": root, "ses_child": child})
+        monkeypatch.setenv("COORDINATOR_SESSION_TITLE", "coordinator-run")
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode", run)
+        monkeypatch.setattr(dump_subagent_transcripts, "run_opencode_to_file", to_file)
+        assert dump_subagent_transcripts.main() == 0
+        captured = capsys.readouterr()
+        assert "real child answer" in captured.out
+        assert "parent fallback text" not in captured.out
+
+
+class TestPartialRepair:
+    def test_repair_partial_pretty_printed_export(self, tmp_path):
+        messages = [v2_assistant(v2_text(f"message {i}")) for i in range(20)]
+        export = v2_session("coordinator", *messages)
+        raw = json.dumps(export, indent=2)
+        total = len(messages)
+        for fraction in [0.10, 0.25, 0.50, 0.75, 0.90, 0.99]:
+            path = tmp_path / f"partial-{fraction}.json"
+            path.write_text(raw[: int(len(raw) * fraction)])
+            with pytest.raises(json.JSONDecodeError) as excinfo:
+                json.loads(path.read_text())
+            repaired, recovered = dump_subagent_transcripts.repair_partial_export(
+                str(path), excinfo.value
+            )
+            assert repaired is not None, fraction
+            assert 1 <= recovered <= total
+            assert repaired["messages"][0]["content"][0]["text"] == "message 0"
+
+    def test_load_export_partial_note_reports_recovered_messages(self, tmp_path):
+        messages = [v2_assistant(v2_text(f"message {i}")) for i in range(5)]
+        export = v2_session("coordinator", *messages)
+        raw = json.dumps(export, indent=2)
+        path = tmp_path / "partial.json"
+        path.write_text(raw[: int(len(raw) * 0.5)])
+        parsed, _, note = dump_subagent_transcripts.load_export(str(path))
+        assert parsed is not None
+        assert "recovered_messages=" in note
+        recovered = int(re.search(r"recovered_messages=(\d+)", note).group(1))
+        assert 1 <= recovered <= len(messages)
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "sk-proj-" + "A" * 20,
+        "sk-or-v1-" + "A" * 20,
+        "sk-ant-" + "A" * 20,
+    ],
+)
+def test_redacts_openai_style_keys(secret):
+    redacted = dump_subagent_transcripts.redact(f"key {secret} end")
+    assert secret not in redacted
+    assert "[REDACTED]" in redacted

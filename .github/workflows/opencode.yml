@@ -506,7 +506,12 @@ jobs:
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
 
           coordinator_session_title='coordinator-run'
-          PROMPT=$(printf 'model: %s \n%s\n\n%s' "$MODEL" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
+          # Manager agents have no target issue; they must not get the progress-comment rules.
+          progress_rules=''
+          if [[ "$AGENT" != "standing-issue-manager" && "$AGENT" != "kanban-manager" ]]; then
+            progress_rules=$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")
+          fi
+          PROMPT=$(printf 'model: %s \n%s\n\n%s' "$MODEL" "$PROMPT" "$progress_rules")
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"

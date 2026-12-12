@@ -334,7 +334,7 @@ Add a runnable, stdlib-only bounded ReAct loop demo at `scripts/react_loop.py` i
 
 #### Agent-ignore model-cache snapshot #49
 
-[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**: its body is the current JSON model-availability snapshot, captured at the issue's latest update on **2026-12-12T06:01:51Z**, with all entries checked at **2026-12-12T06:01:00Z**. The exact JSON source is preserved at [#49](https://github.com/bacluc-agent/agent-todo/issues/49) and its exact standing mirror is [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49); neither is an implementation request. Do not treat this cache as research-derived or implement it.
+[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**: its body is a historical JSON model-availability snapshot, captured at the source issue update on **2026-12-12T06:01:51Z**, with all entries checked at **2026-12-12T06:01:00Z**. The exact JSON source is preserved at [#49](https://github.com/bacluc-agent/agent-todo/issues/49) and its exact standing mirror is [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49); neither is an implementation request. Do not treat this cache as research-derived or implement it.
 
 ### Example 2: in a remote repository
 

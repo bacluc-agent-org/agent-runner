@@ -134,6 +134,9 @@ jobs:
             fi
             new_count="$(jq --arg refined_at "$refined_at" '[.[] | select((.created_at // "") > $refined_at)] | length' "$filtered_json" 2>/dev/null || echo 0)"
             if [[ "$new_count" -gt 0 ]]; then
+              newer_comments_json="$RUNNER_TEMP/newer-comments-${number}.json"
+              jq --arg refined_at "$refined_at" '[.[] | select((.created_at // "") > $refined_at) | {id: (.id // null), author: (.user.login // ""), created_at: (.created_at // ""), body: (.body // "")} ] | sort_by(.created_at, (.id // ""), .author, .body)' "$filtered_json" > "$newer_comments_json"
+              jq -cS . "$newer_comments_json" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/feedback-digest-${number}.txt"
               jq -r '.[] | "Author: \(.user.login // "unknown")\nCreated at: \(.created_at // "")\nBody:\n\(.body // "")\n"' \
                 "$filtered_json" > "$RUNNER_TEMP/comments-${number}.txt"
               printf '%s\n' "$number" >> "$candidates"
@@ -225,6 +228,10 @@ jobs:
 
             comments_file="$RUNNER_TEMP/comments-${number}.txt"
             [[ -f "$comments_file" ]] || : > "$comments_file"
+            feedback_digest=''
+            if [[ "$prior_refinement" == true && -f "$RUNNER_TEMP/feedback-digest-${number}.txt" ]]; then
+              feedback_digest="$(< "$RUNNER_TEMP/feedback-digest-${number}.txt")"
+            fi
 
             prompt="$RUNNER_TEMP/refine-prompt.txt"
             {
@@ -239,6 +246,9 @@ jobs:
                 tail -c 32768 "$comments_file"
                 if [[ "$prior_refinement" == true ]]; then
                   printf '%s\n' 'This is a prior refinement; the newest comments are new feedback that must be reflected in the output.'
+                fi
+                if [[ -n "$feedback_digest" ]]; then
+                  printf '\nInclude this exact line after the two required sections to acknowledge the supplied feedback:\n<!-- agent-feedback: %s -->\n' "$feedback_digest"
                 fi
               fi
               printf '%s\n' ''
@@ -293,27 +303,36 @@ jobs:
                 break
               fi
               if (( validation_status == 0 )); then
-                printf '\n\n<!-- agent-refined: %s -->\n' "$refined_marker_timestamp" >> "$out"
-                if ! gh issue edit "$number" --body-file "$out" -R "$ISSUE_REPOSITORY"; then
-                  printf 'Issue body edit failed for #%s; skipping.\n' "$number" >&2
-                  (( failed++ )) || true
+                if [[ -z "${feedback_digest:-}" ]] || grep -Fqx "<!-- agent-feedback: $feedback_digest -->" "$out"; then
+                  if [[ -n "${feedback_digest:-}" ]]; then
+                    sed -i "/^<!-- agent-feedback: ${feedback_digest} -->$/d" "$out"
+                  fi
+                  printf '\n\n<!-- agent-refined: %s -->\n' "$refined_marker_timestamp" >> "$out"
+                  if ! gh issue edit "$number" --body-file "$out" -R "$ISSUE_REPOSITORY"; then
+                    printf 'Issue body edit failed for #%s; skipping.\n' "$number" >&2
+                    (( failed++ )) || true
+                    break
+                  fi
+                  if ! gh issue edit "$number" --add-label "agent-refined" -R "$ISSUE_REPOSITORY"; then
+                    printf '::error::label add failed for #%s\n' "$number" >&2
+                    (( failed++ )) || true
+                    break
+                  fi
+                  printf 'Issue #%s refined and labeled.\n' "$number"
+                  (( refined++ )) || true
                   break
                 fi
-                if ! gh issue edit "$number" --add-label "agent-refined" -R "$ISSUE_REPOSITORY"; then
-                  printf '::error::label add failed for #%s\n' "$number" >&2
-                  (( failed++ )) || true
-                  break
-                fi
-                printf 'Issue #%s refined and labeled.\n' "$number"
-                (( refined++ )) || true
-                break
+                reason='feedback_not_acknowledged'
+              else
+                reason="${validation_out:-}"
+                reason="${reason##*REFINE_VALIDATION: }"
               fi
-
-              reason="${validation_out##*REFINE_VALIDATION: }"
-              case "$reason" in
-                empty|missing_goal_heading|missing_impl_heading|empty_goal|empty_how_to_implement|wrong_order|extra_sections|fenced_output|hostile_text|too_long|ok) ;;
-                *) reason='validator_unavailable' ;;
-              esac
+              if [[ "$reason" != 'feedback_not_acknowledged' ]]; then
+                case "$reason" in
+                  empty|missing_goal_heading|missing_impl_heading|empty_goal|empty_how_to_implement|wrong_order|extra_sections|fenced_output|hostile_text|too_long|ok) ;;
+                  *) reason='validator_unavailable' ;;
+                esac
+              fi
               printf 'Issue #%s attempt %s rejected: %s\n' "$number" "$attempt" "$reason"
               if (( attempt == max_attempts )); then
                 printf 'Issue #%s not refined: %s\n' "$number" "$reason"

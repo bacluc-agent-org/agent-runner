@@ -125,7 +125,11 @@ exit 1
 """
 
 FAKE_OPENCODE = r"""#!/usr/bin/env bash
+digest="$(printf '%s' "$*" | sed -n 's/.*<!-- agent-feedback: \([0-9a-f]*\) -->.*/\1/p')"
 printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n'
+if [[ -n "$digest" ]]; then
+  printf '\n<!-- agent-feedback: %s -->\n' "$digest"
+fi
 """
 
 FAKE_OPENCODE_DRAINING_STDIN = r"""#!/usr/bin/env bash
@@ -631,3 +635,125 @@ def test_marker_timestamp_is_snapshotted_before_collection():
     assert content.index(assignment) < content.index(CANDIDATE_START)
     assert '"$refined_marker_timestamp"' in content
     assert '<!-- agent-refined: %s -->' in content
+
+
+def refined_feedback_run(tmp_path, opencode_script):
+    run = WorkflowRun(tmp_path, opencode_script=opencode_script)
+    run.searches(refined=[2])
+    run.issue(2, body="## Goal\nOld\n\n<!-- agent-refined: 2026-11-08T10:00:00Z -->")
+    run.comments(2, [comment("BacLuc", "2026-11-08T11:00:00Z", "new feedback")])
+    return run
+
+
+ACKNOWLEDGING_OPENCODE = r'''#!/usr/bin/env bash
+printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n\n<!-- agent-feedback: %s -->\n' "$FEEDBACK_DIGEST"
+'''
+
+OMITTING_FEEDBACK_OPENCODE = r'''#!/usr/bin/env bash
+printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n'
+'''
+
+RETRYING_OPENCODE = r'''#!/usr/bin/env bash
+attempt_file="$RUNNER_TEMP/attempt"
+if [[ -f "$attempt_file" ]]; then attempt="$(cat "$attempt_file")"; fi
+attempt=$((attempt + 1))
+printf '%s\n' "$attempt" > "$attempt_file"
+if ((attempt == 1)); then
+  printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n'
+else
+  printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n\n<!-- agent-feedback: %s -->\n' "$FEEDBACK_DIGEST"
+fi
+'''
+
+FAILING_OPENCODE = r'''#!/usr/bin/env bash
+printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n'
+'''
+
+INVOCATION_FAILURE_OPENCODE = r'''#!/usr/bin/env bash
+exit 7
+'''
+
+
+def prepare_feedback_digest(run):
+    result = run.run(candidate_block())
+    assert result.returncode == 0, result.stderr
+    canonical = json.dumps(
+        [
+            {
+                "author": "BacLuc",
+                "body": "new feedback",
+                "created_at": "2026-11-08T11:00:00Z",
+                "id": None,
+            }
+        ],
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    digest = subprocess.run(
+        ["sha256sum"],
+        input=f"{canonical}\n",
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()[0]
+    run.env["FEEDBACK_DIGEST"] = digest
+
+
+def test_refined_feedback_is_acknowledged_before_edit_and_label(tmp_path):
+    run = refined_feedback_run(tmp_path, ACKNOWLEDGING_OPENCODE)
+    prepare_feedback_digest(run)
+
+    result = run.run(refine_step_block())
+
+    assert result.returncode == 0, result.stderr
+    assert "Refinement complete: 1 refined, 0 failed." in result.stdout
+    assert "issue edit 2 --body-file" in (run.tmp_path / "gh.log").read_text()
+
+
+def test_structurally_valid_output_omitting_feedback_is_retryable(tmp_path):
+    run = refined_feedback_run(tmp_path, OMITTING_FEEDBACK_OPENCODE)
+    prepare_feedback_digest(run)
+
+    result = run.run(refine_step_block())
+
+    assert result.returncode == 1
+    assert "attempt 1 rejected: feedback_not_acknowledged" in result.stdout
+    assert "attempt 2 rejected: feedback_not_acknowledged" in result.stdout
+    assert "issue edit 2" not in (run.tmp_path / "gh.log").read_text()
+
+
+def test_missing_feedback_marker_retries_then_succeeds(tmp_path):
+    run = refined_feedback_run(tmp_path, RETRYING_OPENCODE)
+    prepare_feedback_digest(run)
+
+    result = run.run(refine_step_block())
+
+    assert result.returncode == 0, result.stderr
+    assert "attempt 1 rejected: feedback_not_acknowledged" in result.stdout
+    assert "Refinement complete: 1 refined, 0 failed." in result.stdout
+    assert "issue edit 2 --body-file" in (run.tmp_path / "gh.log").read_text()
+
+
+def test_both_feedback_acknowledgement_attempts_leave_issue_unchanged(tmp_path):
+    run = refined_feedback_run(tmp_path, FAILING_OPENCODE)
+    prepare_feedback_digest(run)
+
+    result = run.run(refine_step_block())
+
+    assert result.returncode == 1
+    assert "Refinement complete: 0 refined, 1 failed." in result.stdout
+    assert "issue edit 2" not in (run.tmp_path / "gh.log").read_text()
+
+
+def test_invocation_failure_leaves_issue_unchanged(tmp_path):
+    run = refined_feedback_run(tmp_path, INVOCATION_FAILURE_OPENCODE)
+    prepare_feedback_digest(run)
+
+    result = run.run(refine_step_block())
+
+    assert result.returncode == 1
+    assert "issue edit 2" not in (run.tmp_path / "gh.log").read_text()
+
+
+def test_refinement_schedule_remains_every_four_hours():
+    assert 'cron: "7 */4 * * *"' in WORKFLOW.read_text()

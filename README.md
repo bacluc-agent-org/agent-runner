@@ -68,7 +68,9 @@ idea (issue in agent-todo)
 ```
 
 An already-refined issue is re-refined on a subsequent run when a new human
-comment arrives after its refinement marker.
+comment arrives after its refinement marker. For these re-refinements, the
+refiner must acknowledge a digest of the supplied comments; this proves the
+feedback was supplied and acknowledged, not that it was handled semantically.
 
 ## The parts
 

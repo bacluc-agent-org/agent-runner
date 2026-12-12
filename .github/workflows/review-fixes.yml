@@ -47,6 +47,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OVERRIDE_PROMPT: ${{ inputs.prompt }}
           SEARCH_OWNER: ${{ vars.REVIEW_FIXES_OWNER || github.repository_owner }}
+          ISSUE_REPO: ${{ vars.ISSUE_REPOSITORY || github.repository }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -60,7 +61,7 @@ jobs:
             seen[$pr]=1
           done < <(
             gh api --paginate \
-              "search/issues?q=is:pr+is:open+author:${SEARCH_OWNER}+reviewed-by:Bacluc+-label:\"agents-ignore\"&per_page=100" \
+              "search/issues?q=is:pr+is:open+author:${SEARCH_OWNER}+reviewed-by:Bacluc+-label:\"agent-ignore\"&per_page=100" \
               --jq '.items[] | "\(.repository_url | sub("https://api.github.com/repos/"; ""))#\(.number)"' 2>/dev/null || true
           )
 
@@ -69,7 +70,7 @@ jobs:
             seen[$pr]=1
           done < <(
             gh api --paginate \
-              "search/issues?q=is:pr+is:open+author:${SEARCH_OWNER}+reviewed-by:${SEARCH_OWNER}+-label:\"agents-ignore\"&per_page=100" \
+              "search/issues?q=is:pr+is:open+author:${SEARCH_OWNER}+reviewed-by:${SEARCH_OWNER}+-label:\"agent-ignore\"&per_page=100" \
               --jq '.items[] | "\(.repository_url | sub("https://api.github.com/repos/"; ""))#\(.number)"' 2>/dev/null || true
           )
 
@@ -106,22 +107,38 @@ jobs:
               continue
             }
             viewed_prs+=("$pr_key")
+            body=$(jq -r '.body // ""' <<<"$pr_info")
+            issue_url=""
+            while IFS= read -r candidate; do
+              [[ -n "$candidate" ]] || continue
+              issue_repo="${candidate#https://github.com/}"
+              issue_repo="${issue_repo%/issues/*}"
+              [[ "${issue_repo,,}" == "${ISSUE_REPO,,}" ]] || continue
+              remainder="${body#*"$candidate"}"
+              [[ "${remainder:0:1}" =~ [[:alnum:]] ]] && continue
+              issue_url="https://github.com/${ISSUE_REPO}/issues/${candidate##*/issues/}"
+              break
+            done < <(printf '%s' "$body" | grep -oE 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+' || true)
             if [[ -n "${OVERRIDE_PROMPT:-}" ]]; then
               prompt="$OVERRIDE_PROMPT"
             else
               title=$(jq -r '.title' <<<"$pr_info")
               head_ref=$(jq -r '.headRefName' <<<"$pr_info")
               url=$(jq -r '.url' <<<"$pr_info")
+              issue_line=""
+              [[ -z "$issue_url" ]] || issue_line="Issue: $issue_url"
               prompt=$(printf '%s\n' \
                 "PR #${pr_number}: ${title}" \
                 "Branch: ${head_ref}" \
                 "URL: ${url}" \
+                "$issue_line" \
                 "" \
                 "Apply the review comments for this PR. Check the PR review comments," \
                 "implement the requested changes, push to the PR branch, and verify" \
                 "the changes work. Update the existing comment containing <!-- agent-progress --> on the corresponding issue instead of posting new comments.")
             fi
-            pr_info=$(jq --arg prompt "$prompt" '. + {prompt: $prompt}' <<<"$pr_info")
+            pr_info=$(jq --arg prompt "$prompt" --arg issue_url "$issue_url" \
+              '. + {prompt: $prompt, issue_url: $issue_url}' <<<"$pr_info")
             pr_metadata=$(jq --argjson pr "$pr_info" --arg key "$pr_key" --arg repo "$repo" \
               '. + {($key): ($pr + {repository: $repo})}' <<<"$pr_metadata")
           done

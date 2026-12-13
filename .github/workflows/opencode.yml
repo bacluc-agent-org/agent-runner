@@ -738,13 +738,15 @@ jobs:
             git add -A
             git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true
             remote_url=$(git remote get-url origin 2>/dev/null || true)
+            push_url=$(git config --get remote.origin.pushurl 2>/dev/null || true)
+            push_url="${push_url:-$remote_url}"
             git push -u origin "$work_branch" 2>/dev/null || {
               # If origin push fails, try with token
               token_url="${remote_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
               git remote set-url origin "$token_url"
               git push -u origin "$work_branch"
             }
-            remote_slug="$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"
+            remote_slug="$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"
             PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${work_branch})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
             PUSHED_SLUGS="${PUSHED_SLUGS}${remote_slug}\n"
@@ -836,11 +838,12 @@ jobs:
             while IFS='|' read -r repo branch; do
               [[ -n "$repo" && -n "$branch" ]] || continue
               url=$(gh pr list -R "$repo" --head "$branch" --json url --jq '.[0].url' 2>/dev/null || true)
-              if [[ -n "$url" ]]; then
+              if [[ -n "$url" && "$url" != "null" ]]; then
                 URLS="${URLS:+$URLS$'\n'}$url"
               fi
             done <<< "$PUSHED_BRANCHES"
-          elif [[ -n "${BRANCH:-}" ]]; then
+          fi
+          if [[ -z "$URLS" && -n "${BRANCH:-}" ]]; then
             if [[ -n "${PUSHED_SLUGS:-}" ]]; then
               SLUGS="$PUSHED_SLUGS"
             else
@@ -849,7 +852,7 @@ jobs:
             while IFS= read -r repo; do
               [[ -n "$repo" ]] || continue
               url=$(gh pr list -R "$repo" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
-              if [[ -n "$url" ]]; then
+              if [[ -n "$url" && "$url" != "null" ]]; then
                 URLS="${URLS:+$URLS$'\n'}$url"
               fi
             done < <(printf '%s\n' "$GITHUB_REPOSITORY" "$SLUGS" | sort -u)

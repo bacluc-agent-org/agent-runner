@@ -911,7 +911,7 @@ class TestWriteCache:
             raise RuntimeError("gh failed")
 
         monkeypatch.setattr(model_availability, "run_gh", fail)
-        model_availability.write_cache("49", {"a": 1})
+        assert model_availability.write_cache("49", {"a": 1}) is False
         assert "warning: failed to write cache issue 49" in capsys.readouterr().err
 
     def test_warns_when_body_exceeds_limit(self, monkeypatch, capsys):
@@ -938,14 +938,17 @@ class TestWriteCache:
 
 class TestUpdateCache:
     def test_writes_when_body_is_unchanged(self, monkeypatch):
-        monkeypatch.setattr(
-            model_availability,
-            "read_cache_raw",
-            lambda issue: '{"a": {"ok": true, "checked": "old"}}',
+        bodies = iter(
+            [
+                '{"a": {"ok": true, "checked": "old"}}',
+                '{"a": {"ok": true, "checked": "old"}}',
+                '{"a": {"ok": true, "checked": "old"}, "b": {"ok": true, "checked": "new"}}',
+            ]
         )
+        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: next(bodies))
         written = []
         monkeypatch.setattr(
-            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+            model_availability, "write_cache", lambda issue, cache: written.append(cache) or True
         )
         merged = model_availability.update_cache(
             "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
@@ -963,12 +966,13 @@ class TestUpdateCache:
                 '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
                 '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
                 '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
+                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}, "b": {"ok": true, "checked": "new"}}',
             ]
         )
         monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: next(bodies))
         written = []
         monkeypatch.setattr(
-            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+            model_availability, "write_cache", lambda issue, cache: written.append(cache) or True
         )
         merged = model_availability.update_cache(
             "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
@@ -1002,6 +1006,14 @@ class TestUpdateCache:
         assert model_availability.update_cache("3", lambda cache: cache) is None
         assert written == []
         assert "could not read cache issue" in capsys.readouterr().err
+
+    def test_write_failure_does_not_report_success(self, monkeypatch, capsys):
+        body = '{"a": 1}'
+        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: body)
+        monkeypatch.setattr(model_availability, "write_cache", lambda issue, cache: False)
+
+        assert model_availability.update_cache("3", lambda cache: {**cache, "b": 2}) is None
+        assert "failed to write cache" not in capsys.readouterr().err
 
 
 class TestMarkFailed:

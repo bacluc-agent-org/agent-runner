@@ -93,7 +93,7 @@ def read_cache(cache_issue: str) -> dict:
     return parse_cache(read_cache_raw(cache_issue))
 
 
-def write_cache(cache_issue: str, cache: dict) -> None:
+def write_cache(cache_issue: str, cache: dict) -> bool:
     body = json.dumps(cache)
     if len(body.encode("utf-8")) > GITHUB_ISSUE_BODY_LIMIT:
         print(
@@ -101,7 +101,7 @@ def write_cache(cache_issue: str, cache: dict) -> None:
             f"{GITHUB_ISSUE_BODY_LIMIT}-byte GitHub issue limit; cache not updated",
             file=sys.stderr,
         )
-        return
+        return False
     try:
         run_gh("issue", "edit", str(cache_issue), *repo_flag(), "--body", body)
     except Exception as e:
@@ -109,6 +109,8 @@ def write_cache(cache_issue: str, cache: dict) -> None:
             f"warning: failed to write cache issue {cache_issue}: {e}: {getattr(e, 'stderr', '') or ''}",
             file=sys.stderr,
         )
+        return False
+    return True
 
 
 def update_cache(cache_issue: str, mutate) -> dict | None:
@@ -123,8 +125,10 @@ def update_cache(cache_issue: str, mutate) -> dict | None:
         new_cache = mutate(parse_cache(snapshot))
         if read_cache_raw(cache_issue) != snapshot:
             continue
-        write_cache(cache_issue, new_cache)
-        return new_cache
+        if not write_cache(cache_issue, new_cache):
+            return None
+        if read_cache_raw(cache_issue) == json.dumps(new_cache):
+            return new_cache
     print(
         f"warning: cache issue {cache_issue} changed concurrently "
         f"{CAS_MAX_ATTEMPTS} times; cache not updated",

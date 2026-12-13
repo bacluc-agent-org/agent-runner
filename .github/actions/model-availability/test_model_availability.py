@@ -1884,6 +1884,10 @@ class TestWorkflowOpenRouterSelection:
                             'grep -Ev -f "$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt" "$available_models_file"',
                             mapfile,
                         ),
+                        content.find(
+                            'grep -Ev "$fallback_deny_re" "$available_models_file"',
+                            mapfile,
+                        ),
                     )
                     if index >= 0
                 )

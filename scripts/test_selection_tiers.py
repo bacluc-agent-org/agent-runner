@@ -198,6 +198,10 @@ def test_opencode_selection_skips_openai_without_aisix():
     root = Path(__file__).parents[1]
     opencode = (root / ".github/workflows/opencode.yml").read_text()
     assert '[[ -n "${AISIX_PROXY_URL:-}" ]] || deny_re="${deny_re}|^openai/"' in opencode
+    refine = (root / ".github/workflows/refine-issues.yml").read_text()
+    assert '[[ -n "${AISIX_PROXY_URL:-}" ]] || fallback_deny_re="${fallback_deny_re}|^openai/"' in refine
+    fallback = refine[refine.index('fallback_deny_re=') : refine.index("selection_source='last resort")]
+    assert 'grep -Ev "$fallback_deny_re" "$available_models_file"' in fallback
 
 
 def test_selection_tail_requires_fast_tool_free_selection():

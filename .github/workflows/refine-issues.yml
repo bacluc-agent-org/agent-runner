@@ -146,7 +146,10 @@ jobs:
             break
           done
           if [[ -z "$selection_model" ]]; then
-            selection_model="$(grep -Ev -f scripts/model-deny-list.txt "$available_models_file" | head -n1 || true)"
+            fallback_deny_re="$(awk '!/^[[:space:]]*(#|$)/' scripts/model-deny-list.txt | paste -sd'|' - || true)"
+            [[ -n "$fallback_deny_re" ]] || fallback_deny_re='^$'
+            [[ -n "${AISIX_PROXY_URL:-}" ]] || fallback_deny_re="${fallback_deny_re}|^openai/"
+            selection_model="$(grep -Ev "$fallback_deny_re" "$available_models_file" | head -n1 || true)"
             selection_source='last resort (deny-list filtered)'
             if [[ -z "$selection_model" ]]; then
               printf '%s\n' 'No refinement model is available; not dispatching.' >&2

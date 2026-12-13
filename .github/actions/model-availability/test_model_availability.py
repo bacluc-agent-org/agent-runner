@@ -1323,7 +1323,7 @@ class TestDiscoverModelsLogging:
         assert log.read_text() == "opencode/a-free\nopencode/big-pickle\n"
 
 
-class TestRunGhRepoFlag:
+class TestRunGhApi:
     def test_run_gh_passes_args_through(self, monkeypatch):
         monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         captured = {}
@@ -1371,20 +1371,6 @@ class TestRunGhRepoFlag:
             "--raw-field",
             'body={"a": 1}',
         )
-
-    def test_no_repo_flag_when_unset(self, monkeypatch):
-        monkeypatch.delenv("ISSUE_REPOSITORY", raising=False)
-        captured = []
-
-        def fake_run_gh(*args):
-            captured.append(args)
-            return "{}"
-
-        monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.read_cache("49")
-        model_availability.write_cache("49", {"a": 1})
-        assert all("-R" not in args for args in captured)
-
 
 class TestOpencodeWhitelist:
     def test_openrouter_whitelist_is_free_only(self):

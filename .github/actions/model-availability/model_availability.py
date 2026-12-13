@@ -41,6 +41,10 @@ DISCOVERY_TIMED_OUT = False
 GITHUB_ISSUE_BODY_LIMIT = 65536
 
 
+class ConditionalWriteFailed(Exception):
+    pass
+
+
 def run_gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
@@ -81,10 +85,32 @@ def parse_cache(body: str | None) -> dict:
 
 
 def read_cache_raw(cache_issue: str) -> str | None:
+    snapshot = read_cache_snapshot(cache_issue)
+    return snapshot[0] if snapshot is not None else None
+
+
+def cache_issue_api_path(cache_issue: str) -> str:
+    repo = issue_repo().strip()
+    if not repo:
+        raise ValueError("ISSUE_REPOSITORY not set")
+    return f"repos/{repo}/issues/{cache_issue}"
+
+
+def parse_issue_response(response: str) -> tuple[str, str]:
+    headers, body = re.split(r"\r?\n\r?\n", response, maxsplit=1)
+    etag = next(
+        (line.split(":", 1)[1].strip() for line in headers.splitlines() if line.lower().startswith("etag:")),
+        None,
+    )
+    if etag is None:
+        raise ValueError("GitHub issue response did not include an ETag")
+    return json.loads(body).get("body") or "", etag
+
+
+def read_cache_snapshot(cache_issue: str) -> tuple[str, str] | None:
     try:
-        return run_gh(
-            "issue", "view", str(cache_issue), *repo_flag(), "--json", "body", "--jq", ".body"
-        )
+        response = run_gh("api", cache_issue_api_path(cache_issue), "--include")
+        return parse_issue_response(response)
     except Exception:
         return None
 
@@ -93,7 +119,7 @@ def read_cache(cache_issue: str) -> dict:
     return parse_cache(read_cache_raw(cache_issue))
 
 
-def write_cache(cache_issue: str, cache: dict) -> bool:
+def write_cache(cache_issue: str, cache: dict, etag: str | None = None) -> bool:
     body = json.dumps(cache)
     if len(body.encode("utf-8")) > GITHUB_ISSUE_BODY_LIMIT:
         print(
@@ -103,8 +129,24 @@ def write_cache(cache_issue: str, cache: dict) -> bool:
         )
         return False
     try:
-        run_gh("issue", "edit", str(cache_issue), *repo_flag(), "--body", body)
+        if etag is None:
+            raise ValueError("cache write requires an issue ETag")
+        run_gh(
+            "api",
+            cache_issue_api_path(cache_issue),
+            "--method",
+            "PATCH",
+            "--header",
+            f"If-Match: {etag}",
+            "--raw-field",
+            f"body={body}",
+        )
     except Exception as e:
+        if isinstance(e, subprocess.CalledProcessError) and any(
+            marker in (getattr(e, "stderr", "") or "").lower()
+            for marker in ("412", "precondition")
+        ):
+            raise ConditionalWriteFailed from e
         print(
             f"warning: failed to write cache issue {cache_issue}: {e}: {getattr(e, 'stderr', '') or ''}",
             file=sys.stderr,
@@ -115,20 +157,22 @@ def write_cache(cache_issue: str, cache: dict) -> bool:
 
 def update_cache(cache_issue: str, mutate) -> dict | None:
     for _ in range(CAS_MAX_ATTEMPTS):
-        snapshot = read_cache_raw(cache_issue)
-        if snapshot is None:
+        snapshot_data = read_cache_snapshot(cache_issue)
+        if snapshot_data is None:
             print(
                 f"warning: could not read cache issue {cache_issue}; cache not updated",
                 file=sys.stderr,
             )
             return None
+        snapshot, etag = snapshot_data
         new_cache = mutate(parse_cache(snapshot))
-        if read_cache_raw(cache_issue) != snapshot:
+        try:
+            written = write_cache(cache_issue, new_cache, etag)
+        except ConditionalWriteFailed:
             continue
-        if not write_cache(cache_issue, new_cache):
+        if not written:
             return None
-        if read_cache_raw(cache_issue) == json.dumps(new_cache):
-            return new_cache
+        return new_cache
     print(
         f"warning: cache issue {cache_issue} changed concurrently "
         f"{CAS_MAX_ATTEMPTS} times; cache not updated",

@@ -210,6 +210,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           DISCOVERY_TIMEOUT: ${{ inputs.discovery_timeout_minutes || 5 }}
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          MODEL_TASK_CLUSTERS_CACHE_ISSUE: ${{ vars.MODEL_TASK_CLUSTERS_CACHE_ISSUE }}
         run: |
           set -Eeuo pipefail
           configure_openai_model() {
@@ -217,6 +219,14 @@ jobs:
             local slug="${1#openai/}"
             export OPENCODE_CONFIG_CONTENT
             OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$OPENAI_PROXY_URL" --arg apiKey "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
+          }
+          log_model_recommendation() {
+            [[ -n "${recommended_model:-}" ]] || return 0
+            if [[ "$1" == "$recommended_model" ]]; then
+              printf 'Model recommendation: matched chosen model %s\n' "$1"
+            else
+              printf 'Model recommendation: suggested %s but chose %s\n' "$recommended_model" "$1"
+            fi
           }
 
           requested="${MODEL_TEXT:-}"
@@ -299,15 +309,53 @@ jobs:
           fi
           printf '::%s::\n' "$stop_token"
 
+          recommended_model=''
+          recommendation_kind=''
+          recommendation_cluster=''
+          if [[ -z "${requested:-}" ]]; then
+            issue_num="$INPUT_ISSUE_NUMBER"
+            if [[ -z "$issue_num" ]]; then
+              issue_num=$(printf '%s' "$PROMPT" | grep -oE 'issues/[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)
+            fi
+            if [[ -n "$issue_num" ]]; then
+              recommendation_json=$(timeout 60 python3 "$RUNNER_TEMP/agent-runner/scripts/model_task_clusters.py" \
+                --repo "$ISSUE_REPOSITORY" --recommend-issue "$issue_num" 2>/dev/null || true)
+              [[ -n "$recommendation_json" ]] || recommendation_json='{}'
+              recommended_model=$(jq -r '.model // empty' <<<"$recommendation_json" 2>/dev/null || true)
+              recommendation_kind=$(jq -r '.kind // empty' <<<"$recommendation_json" 2>/dev/null || true)
+              recommendation_cluster=$(jq -r '.cluster // empty' <<<"$recommendation_json" 2>/dev/null || true)
+              if [[ -n "$recommended_model" ]] \
+                && grep -Fxq "$recommended_model" "$available_models_file" \
+                && ! grep -Eq "$deny_re" <<<"$recommended_model"; then
+                printf 'Model recommendation: issue #%s cluster %s favors %s\n' \
+                  "$issue_num" "${recommendation_cluster:-unknown}" "$recommended_model"
+              else
+                if [[ -n "$recommended_model" ]]; then
+                  printf 'Model recommendation: ignoring %s (unavailable or deny-listed)\n' "$recommended_model"
+                fi
+                recommended_model=''
+              fi
+            fi
+          fi
+
           printf '%s\n' 'Model selection reasoning: use the requested model unchanged when provided; otherwise discover an available coordinator model.'
           model="$requested"
           if [[ -z "$model" ]]; then
             discovery_output="$RUNNER_TEMP/model-discovery.out"
+            recommendation_block=''
+            if [[ -n "${recommended_model:-}" ]]; then
+              recommendation_block="$(printf '%s\n' \
+                '<model-recommendation>' \
+                "Historical outcomes for task cluster ${recommendation_cluster:-${recommendation_kind:-unknown}} favor ${recommended_model}." \
+                'Treat this as an explicit model override and return exactly this model when it appears in <available-models>. Only deviate when the user task clearly needs a far stronger model.' \
+                '</model-recommendation>')"
+            fi
             discovery_prompt="$(printf '%s\n' \
               'The following models are already verified available (free models first, then paid Go models):' \
               '<available-models>' \
               "$AVAILABLE_MODELS" \
               '</available-models>' \
+              "$recommendation_block" \
               'Pick one of these models suitable for the user task. Free models are only for simple, mechanical tasks; for complex or reasoning-heavy tasks choose a larger, more powerful model when available. Do not run opencode models, do not probe models, and do not check providers: availability is already verified.' \
               '<user-task>' \
               "$PROMPT" \
@@ -413,6 +461,7 @@ jobs:
             printf 'Model availability: requested %q is openai/* and OpenAI OAuth proxy is ready; skipping fallback\n' "$model"
             echo "model=${model}" >> "$GITHUB_OUTPUT"
             printf '\n\n\n\n\n\n'
+            log_model_recommendation "$model"
             printf 'Chosen model is %s (source: %s)\n' "$model" "$model_source"
             printf 'Now dispatching agent\n'
             printf '\n\n\n\n\n\n'
@@ -462,6 +511,7 @@ jobs:
             model="$fallback_resolved"
           fi
           printf '\n\n\n\n\n\n'
+          log_model_recommendation "$model"
           printf 'Chosen model is %s (source: %s)\n' "$model" "$model_source"
           printf 'Now dispatching agent\n'
           printf '\n\n\n\n\n\n'

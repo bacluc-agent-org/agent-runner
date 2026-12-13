@@ -321,6 +321,99 @@ class TestErrors:
         assert upc.main(_argv("--mode", "ensure")) == 1
 
 
+class TestAnalysis:
+    def test_set_analysis_inserts_before_last_details(self):
+        lines = upc.TEMPLATE.read_text(encoding="utf-8").split("\n")
+        upc.set_analysis(lines, "## Model and task analysis\n\n- 12 rows\n")
+        body = "\n".join(lines)
+        assert body.index(upc.ANALYSIS_START) < body.index(upc.ANALYSIS_END)
+        assert body.index(upc.ANALYSIS_END) < body.rindex("</details>")
+        assert "## Model and task analysis" in body
+
+    def test_set_analysis_replaces_the_existing_block(self):
+        lines = upc.TEMPLATE.read_text(encoding="utf-8").split("\n")
+        upc.set_analysis(lines, "old text")
+        upc.set_analysis(lines, "new text")
+        body = "\n".join(lines)
+        assert body.count(upc.ANALYSIS_START) == 1
+        assert body.count(upc.ANALYSIS_END) == 1
+        assert "new text" in body
+        assert "old text" not in body
+
+    def test_set_analysis_appends_without_a_details_fold(self):
+        lines = ["<!-- agent-progress -->", "### Action runs"]
+        upc.set_analysis(lines, "text")
+        assert lines[-4:] == [upc.ANALYSIS_START, "text", upc.ANALYSIS_END, ""]
+
+    def test_finish_writes_the_marked_block(self, fake_gh, tmp_path):
+        gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
+        analysis = tmp_path / "analysis.md"
+        analysis.write_text("## Model and task analysis\n\n- 12 rows\n", encoding="utf-8")
+
+        assert (
+            upc.main(
+                _argv(
+                    "--result",
+                    "✅ completed",
+                    "--mode",
+                    "finish",
+                    "--analysis-file",
+                    str(analysis),
+                )
+            )
+            == 0
+        )
+
+        body = gh.written[0]
+        assert body.count(upc.ANALYSIS_START) == 1
+        assert body.count(upc.ANALYSIS_END) == 1
+        assert "## Model and task analysis" in body
+        assert body.index(upc.ANALYSIS_START) < body.index("</details>")
+
+    def test_finish_ignores_an_unreadable_analysis_file(self, fake_gh, tmp_path, capsys):
+        gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
+
+        assert (
+            upc.main(
+                _argv(
+                    "--result",
+                    "✅ completed",
+                    "--mode",
+                    "finish",
+                    "--analysis-file",
+                    str(tmp_path / "missing.md"),
+                )
+            )
+            == 0
+        )
+
+        assert upc.ANALYSIS_START not in gh.written[0]
+        assert "cannot read the analysis file" in capsys.readouterr().err
+
+    def test_finish_keeps_the_previous_block_when_the_file_is_missing(self, fake_gh, tmp_path):
+        lines = upc.TEMPLATE.read_text(encoding="utf-8").split("\n")
+        upc.set_analysis(lines, "previous analysis")
+        gh = fake_gh([_comment(333, "\n".join(lines))])
+
+        assert (
+            upc.main(
+                _argv(
+                    "--result",
+                    "✅ completed",
+                    "--mode",
+                    "finish",
+                    "--analysis-file",
+                    str(tmp_path / "missing.md"),
+                )
+            )
+            == 0
+        )
+
+        body = gh.written[0]
+        assert body.count(upc.ANALYSIS_START) == 1
+        assert "previous analysis" in body
+
+
 def test_coordinator_and_subagents_receive_canonical_progress_policy():
     root = upc.TEMPLATE.parent.parent
     workflow = (root / '.github/workflows/opencode.yml').read_text(encoding='utf-8')

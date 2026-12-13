@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 
 MARKER = "<!-- agent-progress -->"
+ANALYSIS_START = "<!-- model-task-analysis:start -->"
+ANALYSIS_END = "<!-- model-task-analysis:end -->"
 TEMPLATE = Path(__file__).with_name("progress-comment-template.md")
 BODY_LIMIT = 65536
 
@@ -69,6 +71,28 @@ def set_open_pr(lines: list[str], pr_urls: list[str]) -> None:
         len(lines),
     )
     lines[start + 1 : end] = ["", *pr_urls, ""]
+
+
+def set_analysis(lines: list[str], text: str) -> None:
+    """Replace the marked analysis block, or insert one before the last '</details>'."""
+    body = text.strip("\n")
+    if not body:
+        return
+    body_lines = body.split("\n")
+    if ANALYSIS_START in lines:
+        start = lines.index(ANALYSIS_START)
+        end = next(
+            (i for i in range(start + 1, len(lines)) if lines[i] == ANALYSIS_END),
+            start + 1,
+        )
+        lines[start + 1 : end] = body_lines
+        return
+    block = [ANALYSIS_START, *body_lines, ANALYSIS_END, ""]
+    closing = [i for i, line in enumerate(lines) if line.strip() == "</details>"]
+    if closing:
+        lines[closing[-1] : closing[-1]] = block
+    else:
+        lines.extend(["", *block])
 
 
 def authenticated_login() -> str:
@@ -156,6 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--result", default="")
     parser.add_argument("--failure-reason", default="")
     parser.add_argument("--pr-url", default="")
+    parser.add_argument("--analysis-file", default="")
     parser.add_argument("--mode", choices=("ensure", "finish"), required=True)
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
     args = parser.parse_args(argv)
@@ -188,6 +213,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())
+            if args.analysis_file:
+                try:
+                    analysis = Path(args.analysis_file).read_text(encoding="utf-8")
+                except OSError as error:
+                    print(
+                        f"warning: cannot read the analysis file {args.analysis_file}: {error}",
+                        file=sys.stderr,
+                    )
+                else:
+                    set_analysis(lines, analysis)
         comment = send_comment(
             args.repo, args.issue, "\n".join(lines), str(comment["id"]) if comment else None
         )

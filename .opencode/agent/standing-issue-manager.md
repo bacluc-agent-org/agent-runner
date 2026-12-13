@@ -183,3 +183,7 @@ A later manager run avoids immediately re-dispatching an issue while it still
 carries `agent-running` or has a progress-comment row whose pending run is not
 completed. A direct workflow dispatch may not provide either signal yet, so do
 not wait for it or create another field or label to compensate.
+
+Never post or edit issue comments, including the `<!-- agent-progress -->`
+comment: the runner appends progress-reporting instructions to every run,
+but progress recording belongs to the coordinator run dispatched for the task.

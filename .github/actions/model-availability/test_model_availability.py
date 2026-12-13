@@ -877,16 +877,24 @@ class TestResolveCacheIssue:
 
 class TestReadCache:
     def test_reads_issue_body(self, monkeypatch):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
+        response = (
+            'HTTP/2 200 OK\n'
+            'etag: "etag-1"\n'
+            '\n'
+            '{"body":"{\\"opencode/a-free\\": {\\"ok\\": true, \\"checked\\": \\"x\\"}}"}'
+        )
         monkeypatch.setattr(
             model_availability,
             "run_gh",
-            lambda *args: '{"opencode/a-free": {"ok": true, "checked": "x"}}',
+            lambda *args: response,
         )
         assert model_availability.read_cache("49") == {
             "opencode/a-free": {"ok": True, "checked": "x"}
         }
 
     def test_returns_empty_on_failure(self, monkeypatch):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         def fail(*args):
             raise RuntimeError("gh failed")
 
@@ -896,22 +904,33 @@ class TestReadCache:
 
 class TestWriteCache:
     def test_writes_issue_body(self, monkeypatch):
-        monkeypatch.delenv("ISSUE_REPOSITORY", raising=False)
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         calls = []
 
         def fake_run_gh(*args):
             calls.append(args)
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.write_cache("49", {"a": 1})
-        assert calls == [("issue", "edit", "49", "--body", '{"a": 1}')]
+        assert model_availability.write_cache("49", {"a": 1}, '"etag-1"')
+        assert calls == [
+            (
+                "api",
+                "repos/bacluc-agent/agent-todo/issues/49",
+                "--method",
+                "PATCH",
+                "--header",
+                'If-Match: "etag-1"',
+                "--raw-field",
+                'body={"a": 1}',
+            )
+        ]
 
     def test_warns_on_failure(self, monkeypatch, capsys):
         def fail(*args):
             raise RuntimeError("gh failed")
 
         monkeypatch.setattr(model_availability, "run_gh", fail)
-        model_availability.write_cache("49", {"a": 1})
+        assert model_availability.write_cache("49", {"a": 1}, "etag") is False
         assert "warning: failed to write cache issue 49" in capsys.readouterr().err
 
     def test_warns_when_body_exceeds_limit(self, monkeypatch, capsys):
@@ -921,19 +940,234 @@ class TestWriteCache:
             calls.append(args)
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.write_cache("49", {"x": "a" * 70000})
+        model_availability.write_cache("49", {"x": "a" * 70000}, "etag")
         assert calls == []
         err = capsys.readouterr().err
         assert "warning: cache body is" in err
         assert str(model_availability.GITHUB_ISSUE_BODY_LIMIT) in err
 
     def test_warns_with_gh_stderr(self, monkeypatch, capsys):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         def fail(*args):
             raise subprocess.CalledProcessError(1, args, "", "gh: not authenticated (add-mask)")
 
         monkeypatch.setattr(model_availability, "run_gh", fail)
-        model_availability.write_cache("49", {"a": 1})
+        model_availability.write_cache("49", {"a": 1}, "etag")
         assert "gh: not authenticated (add-mask)" in capsys.readouterr().err
+
+    def test_raises_on_conditional_write_failure(self, monkeypatch):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
+        def fail(*args):
+            raise subprocess.CalledProcessError(1, args, "", "HTTP 412 Precondition Failed")
+
+        monkeypatch.setattr(model_availability, "run_gh", fail)
+        with pytest.raises(model_availability.ConditionalWriteFailed):
+            model_availability.write_cache("49", {"a": 1}, "etag")
+
+
+class TestUpdateCache:
+    def test_retries_after_conditional_write_failure(self, monkeypatch):
+        snapshots = iter(
+            [
+                ('{"a": 1}', 'etag-1'),
+                ('{"a": 1}', 'etag-2'),
+            ]
+        )
+        writes = []
+
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
+
+        def write(issue, cache, etag):
+            writes.append((issue, cache, etag))
+            if len(writes) == 1:
+                raise model_availability.ConditionalWriteFailed
+            return True
+
+        monkeypatch.setattr(model_availability, "write_cache", write)
+
+        assert model_availability.update_cache("3", lambda cache: {**cache, "b": 2}) == {
+            "a": 1,
+            "b": 2,
+        }
+        assert writes == [
+            ("3", {"a": 1, "b": 2}, "etag-1"),
+            ("3", {"a": 1, "b": 2}, "etag-2"),
+        ]
+
+    def test_writes_when_body_is_unchanged(self, monkeypatch):
+        snapshots = iter(
+            [
+                ('{"a": {"ok": true, "checked": "old"}}', "etag"),
+            ]
+        )
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
+        written = []
+        monkeypatch.setattr(
+            model_availability,
+            "write_cache",
+            lambda issue, cache, etag: written.append((cache, etag)) or True,
+        )
+        merged = model_availability.update_cache(
+            "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
+        )
+        assert merged == {
+            "a": {"ok": True, "checked": "old"},
+            "b": {"ok": True, "checked": "new"},
+        }
+        assert written == [(merged, "etag")]
+
+    def test_retries_and_preserves_concurrent_entries(self, monkeypatch):
+        snapshots = iter(
+            [
+                ('{"a": {"ok": true, "checked": "old"}}', "etag-1"),
+                ('{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}', "etag-2"),
+            ]
+        )
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
+        written = []
+        attempts = 0
+
+        def write(issue, cache, etag):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise model_availability.ConditionalWriteFailed
+            written.append((cache, etag))
+            return True
+
+        monkeypatch.setattr(
+            model_availability,
+            "write_cache",
+            write,
+        )
+        merged = model_availability.update_cache(
+            "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
+        )
+        assert merged["concurrent"] == {"ok": True, "checked": "c"}
+        assert written == [(merged, "etag-2")]
+
+    def test_retry_exhaustion_does_not_write_stale_cache(self, monkeypatch, capsys):
+        snapshots = iter(
+            [(f'{{"version": {count}}}', f"etag-{count}") for count in range(model_availability.CAS_MAX_ATTEMPTS)]
+        )
+
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
+        written = []
+        monkeypatch.setattr(
+            model_availability,
+            "write_cache",
+            lambda issue, cache, etag: (_ for _ in ()).throw(
+                model_availability.ConditionalWriteFailed
+            ),
+        )
+        assert model_availability.update_cache("3", lambda cache: cache) is None
+        assert written == []
+        assert "changed concurrently" in capsys.readouterr().err
+
+    def test_initial_read_failure_does_not_write(self, monkeypatch, capsys):
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: None)
+        written = []
+        monkeypatch.setattr(
+            model_availability, "write_cache", lambda issue, cache, etag: written.append(cache)
+        )
+        assert model_availability.update_cache("3", lambda cache: cache) is None
+        assert written == []
+        assert "could not read cache issue" in capsys.readouterr().err
+
+    def test_write_failure_does_not_report_success(self, monkeypatch, capsys):
+        body = '{"a": 1}'
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: (body, "etag"))
+        monkeypatch.setattr(model_availability, "write_cache", lambda issue, cache, etag: False)
+
+        assert model_availability.update_cache("3", lambda cache: {**cache, "b": 2}) is None
+        assert "failed to write cache" not in capsys.readouterr().err
+
+
+class TestMarkFailed:
+    def test_marks_one_model_only(self, monkeypatch):
+        captured = {}
+
+        def fake_update(issue, mutate):
+            merged = mutate(
+                {
+                    "a/x": {"ok": True, "checked": "old"},
+                    "b/y": {"ok": True, "checked": "old"},
+                }
+            )
+            captured.update(merged)
+            return merged
+
+        monkeypatch.setattr(model_availability, "update_cache", fake_update)
+        assert model_availability.mark_failed("3", model="a/x") is True
+        assert captured["a/x"]["ok"] is False
+        assert "reason" not in captured["a/x"]
+        assert captured["b/y"] == {"ok": True, "checked": "old"}
+
+    def test_marks_provider_entries_only(self, monkeypatch):
+        captured = {}
+
+        def fake_update(issue, mutate):
+            merged = mutate(
+                {
+                    "prov/a": {"ok": True, "checked": "old"},
+                    "prov/b": {"ok": True, "checked": "old"},
+                    "provider/a": {"ok": True, "checked": "old"},
+                    "standalone": {"ok": True, "checked": "old"},
+                }
+            )
+            captured.update(merged)
+            return merged
+
+        monkeypatch.setattr(model_availability, "update_cache", fake_update)
+        assert model_availability.mark_failed("3", provider="prov") is True
+        assert captured["prov/a"]["ok"] is False
+        assert captured["prov/b"]["ok"] is False
+        assert captured["provider/a"]["ok"] is True
+        assert captured["standalone"]["ok"] is True
+
+    def test_reports_cache_update_failure(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "update_cache", lambda issue, mutate: None)
+        assert model_availability.mark_failed("3", model="a/x") is False
+
+
+class TestCli:
+    def test_mark_failed_prefers_explicit_cache_issue(self, monkeypatch):
+        monkeypatch.delenv("MODEL_AVAILABILITY_CACHE_ISSUE", raising=False)
+        calls = []
+        monkeypatch.setattr(
+            model_availability,
+            "mark_failed",
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)) or True,
+        )
+        assert model_availability.cli(["--mark-failed", "--cache-issue", "11", "--model", "a/x"]) == 0
+        assert calls == [("11", "a/x", None)]
+
+    def test_mark_failed_routes_to_model(self, monkeypatch):
+        monkeypatch.setenv("MODEL_AVAILABILITY_CACHE_ISSUE", "7")
+        calls = []
+        monkeypatch.setattr(
+            model_availability,
+            "mark_failed",
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)) or True,
+        )
+        assert model_availability.cli(["--mark-failed", "--model", "a/x"]) == 0
+        assert calls == [("7", "a/x", None)]
+
+    def test_mark_failed_routes_to_provider(self, monkeypatch):
+        monkeypatch.setenv("MODEL_AVAILABILITY_CACHE_ISSUE", "7")
+        calls = []
+        monkeypatch.setattr(
+            model_availability,
+            "mark_failed",
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)) or True,
+        )
+        assert model_availability.cli(["--mark-failed", "--provider", "prov"]) == 0
+        assert calls == [("7", None, "prov")]
+
+    def test_mark_failed_returns_failure_when_cache_update_fails(self, monkeypatch):
+        monkeypatch.setenv("MODEL_AVAILABILITY_CACHE_ISSUE", "7")
+        monkeypatch.setattr(model_availability, "mark_failed", lambda issue, **kwargs: False)
+        assert model_availability.cli(["--mark-failed", "--model", "a/x"]) == 1
 
 
 class TestModelsEndpointFor:
@@ -960,6 +1194,24 @@ class TestModelsEndpointFor:
         )
 
 
+PIPE_STDOUT_LIMIT = 65_536
+
+
+def fake_debug_config(config, kwargs):
+    """Emulate `opencode debug config`: full output when stdout is a file,
+    truncated at the 64KiB pipe limit when stdout is a captured pipe."""
+    output = json.dumps(config)
+    if "stdout" in kwargs:
+        kwargs["stdout"].write(output)
+        kwargs["stdout"].flush()
+        return types.SimpleNamespace(stdout="")
+    return types.SimpleNamespace(
+        stdout=output.encode("utf-8")[:PIPE_STDOUT_LIMIT].decode(
+            "utf-8", errors="ignore"
+        )
+    )
+
+
 class TestLoadProviderBaseUrls:
     def test_returns_base_urls(self, monkeypatch):
         config = {
@@ -969,22 +1221,54 @@ class TestLoadProviderBaseUrls:
                 "no-base-url": {"options": {}},
             }
         }
+        temp_files = []
+
         def fake_run(*args, **kwargs):
-            kwargs["stdout"].write(json.dumps(config))
-            return types.SimpleNamespace(stdout="")
+            if "stdout" in kwargs:
+                temp_files.append(kwargs["stdout"])
+            return fake_debug_config(config, kwargs)
 
         monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
         assert model_availability.load_provider_base_urls() == {
             "opencode-go-openai": "https://opencode.ai/zen/go/v1",
             "opencode-go-anthropic": "https://opencode.ai/zen/go/v1/messages",
         }
+        assert temp_files[0].closed
+        assert not Path(temp_files[0].name).exists()
+
+    def test_reads_output_larger_than_pipe_limit(self, monkeypatch):
+        config = {
+            "provider": {
+                "opencode-go-openai": {"options": {"baseURL": "https://opencode.ai/zen/go/v1"}},
+            },
+            "padding": "x" * PIPE_STDOUT_LIMIT,
+        }
+        payload = json.dumps(config)
+        assert len(payload.encode("utf-8")) > PIPE_STDOUT_LIMIT
+        with pytest.raises(json.JSONDecodeError):
+            json.loads(payload.encode("utf-8")[:PIPE_STDOUT_LIMIT].decode("utf-8"))
+
+        def fake_run(args, **kwargs):
+            assert args == ["opencode", "debug", "config"]
+            return fake_debug_config(config, kwargs)
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        assert model_availability.load_provider_base_urls() == {
+            "opencode-go-openai": "https://opencode.ai/zen/go/v1",
+        }
 
     def test_returns_empty_on_failure(self, monkeypatch):
-        def fail(*args, **kwargs):
+        temp_files = []
+
+        def fail(args, **kwargs):
+            if args == ["opencode", "debug", "config"] and "stdout" in kwargs:
+                temp_files.append(kwargs["stdout"])
             raise RuntimeError("opencode failed")
 
         monkeypatch.setattr(model_availability.subprocess, "run", fail)
         assert model_availability.load_provider_base_urls() == {}
+        assert temp_files[0].closed
+        assert not Path(temp_files[0].name).exists()
 
 
 class TestProbeModelLogging:
@@ -1063,7 +1347,7 @@ class TestDiscoverModelsLogging:
         assert log.read_text() == "opencode/a-free\nopencode/big-pickle\n"
 
 
-class TestRunGhRepoFlag:
+class TestRunGhApi:
     def test_run_gh_passes_args_through(self, monkeypatch):
         monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         captured = {}
@@ -1082,20 +1366,14 @@ class TestRunGhRepoFlag:
 
         def fake_run_gh(*args):
             captured["args"] = args
-            return "{}"
+            return 'HTTP/2 200 OK\netag: "etag"\n\n{"body":"{}"}'
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
         model_availability.read_cache("49")
         assert captured["args"] == (
-            "issue",
-            "view",
-            "49",
-            "-R",
-            "bacluc-agent/agent-todo",
-            "--json",
-            "body",
-            "--jq",
-            ".body",
+            "api",
+            "repos/bacluc-agent/agent-todo/issues/49",
+            "--include",
         )
 
     def test_write_cache_passes_repo_flag_after_subcommand(self, monkeypatch):
@@ -1106,30 +1384,17 @@ class TestRunGhRepoFlag:
             captured["args"] = args
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.write_cache("49", {"a": 1})
+        model_availability.write_cache("49", {"a": 1}, "etag")
         assert captured["args"] == (
-            "issue",
-            "edit",
-            "49",
-            "-R",
-            "bacluc-agent/agent-todo",
-            "--body",
-            '{"a": 1}',
+            "api",
+            "repos/bacluc-agent/agent-todo/issues/49",
+            "--method",
+            "PATCH",
+            "--header",
+            "If-Match: etag",
+            "--raw-field",
+            'body={"a": 1}',
         )
-
-    def test_no_repo_flag_when_unset(self, monkeypatch):
-        monkeypatch.delenv("ISSUE_REPOSITORY", raising=False)
-        captured = []
-
-        def fake_run_gh(*args):
-            captured.append(args)
-            return "{}"
-
-        monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.read_cache("49")
-        model_availability.write_cache("49", {"a": 1})
-        assert all("-R" not in args for args in captured)
-
 
 class TestOpencodeWhitelist:
     def test_openrouter_whitelist_is_free_only(self):
@@ -1401,6 +1666,44 @@ class TestMainDiscoveryTimeout:
             "\nMODELS_EOF", 1
         )[0]
         assert available_block == "opencode/a-free\nopencode/c-stale"
+
+
+class TestMainReReadsCache:
+    def test_cas_exhaustion_falls_back_to_local_merge_for_outputs(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "3")
+        monkeypatch.setattr(
+            model_availability,
+            "read_cache",
+            lambda issue: {"model-a": {"ok": True, "checked": "2026-09-12T00:00:00Z"}},
+        )
+        monkeypatch.setattr(model_availability, "discover_models", lambda: ([], {}))
+        monkeypatch.setattr(
+            model_availability, "build_candidates", lambda *args: ["model-b"]
+        )
+        monkeypatch.setattr(model_availability, "select_pending", lambda *args: (["model-b"], 0))
+        monkeypatch.setattr(
+            model_availability, "probe_candidates", lambda candidates, work_dir: {"model-b": True}
+        )
+        monkeypatch.setattr(model_availability, "update_cache", lambda issue, mutate: None)
+        outputs = []
+        monkeypatch.setattr(model_availability, "write_outputs", lambda *args: outputs.append(args))
+        assert model_availability.main() == 0
+        assert "model-a" in outputs[0][1]
+        assert outputs[0][1]["model-b"]["ok"] is True
+
+
+class TestWorkflowFailureWriters:
+    def test_workflows_route_failures_through_mark_failed_cli(self):
+        root = Path(__file__).parents[3]
+        opencode = (root / ".github/workflows/opencode.yml").read_text()
+        hourly = (root / ".github/workflows/hourly-issue.yml").read_text()
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --provider "$FATAL_PROVIDER"' in opencode
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --model "$MODEL"' in opencode
+        assert 'CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}' in hourly
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --provider "$fatal_provider"' in hourly
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --model "$MODEL"' in hourly
+        assert 'gh issue edit "$CACHE_ISSUE"' not in opencode
+        assert 'gh issue edit "$CACHE_ISSUE"' not in hourly
 
 
 class TestRefineIssuesExitCode:

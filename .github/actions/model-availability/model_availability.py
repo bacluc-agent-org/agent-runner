@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Probe model availability and merge results into the cache issue."""
 
+import argparse
 import concurrent.futures
 import json
 import os
@@ -34,9 +35,14 @@ PROBE_TIMEOUT_SECONDS = 30
 PROBE_BUDGET = 30
 PROBE_PROMPT = "Respond with exactly OK."
 CACHE_ISSUE_TITLE = "model-discovery cache"
+CAS_MAX_ATTEMPTS = 3
 DISCOVERY_TIMEOUT_SECONDS = 120
 DISCOVERY_TIMED_OUT = False
 GITHUB_ISSUE_BODY_LIMIT = 65536
+
+
+class ConditionalWriteFailed(Exception):
+    pass
 
 
 def run_gh(*args: str) -> str:
@@ -45,11 +51,6 @@ def run_gh(*args: str) -> str:
 
 def issue_repo() -> str:
     return os.environ.get("ISSUE_REPOSITORY", "")
-
-
-def repo_flag() -> list[str]:
-    repo = issue_repo().strip()
-    return ["-R", repo] if repo else []
 
 
 def resolve_cache_issue() -> str | None:
@@ -70,18 +71,50 @@ def resolve_cache_issue() -> str | None:
         return None
 
 
-def read_cache(cache_issue: str) -> dict:
+def parse_cache(body: str | None) -> dict:
     try:
-        body = run_gh(
-            "issue", "view", str(cache_issue), *repo_flag(), "--json", "body", "--jq", ".body"
-        )
-        cache = json.loads(body)
+        cache = json.loads(body) if body is not None else None
         return cache if isinstance(cache, dict) else {}
-    except Exception:
+    except (json.JSONDecodeError, TypeError):
         return {}
 
 
-def write_cache(cache_issue: str, cache: dict) -> None:
+def read_cache_raw(cache_issue: str) -> str | None:
+    snapshot = read_cache_snapshot(cache_issue)
+    return snapshot[0] if snapshot is not None else None
+
+
+def cache_issue_api_path(cache_issue: str) -> str:
+    repo = issue_repo().strip()
+    if not repo:
+        raise ValueError("ISSUE_REPOSITORY not set")
+    return f"repos/{repo}/issues/{cache_issue}"
+
+
+def parse_issue_response(response: str) -> tuple[str, str]:
+    headers, body = re.split(r"\r?\n\r?\n", response, maxsplit=1)
+    etag = next(
+        (line.split(":", 1)[1].strip() for line in headers.splitlines() if line.lower().startswith("etag:")),
+        None,
+    )
+    if etag is None:
+        raise ValueError("GitHub issue response did not include an ETag")
+    return json.loads(body).get("body") or "", etag
+
+
+def read_cache_snapshot(cache_issue: str) -> tuple[str, str] | None:
+    try:
+        response = run_gh("api", cache_issue_api_path(cache_issue), "--include")
+        return parse_issue_response(response)
+    except Exception:
+        return None
+
+
+def read_cache(cache_issue: str) -> dict:
+    return parse_cache(read_cache_raw(cache_issue))
+
+
+def write_cache(cache_issue: str, cache: dict, etag: str | None = None) -> bool:
     body = json.dumps(cache)
     if len(body.encode("utf-8")) > GITHUB_ISSUE_BODY_LIMIT:
         print(
@@ -89,14 +122,76 @@ def write_cache(cache_issue: str, cache: dict) -> None:
             f"{GITHUB_ISSUE_BODY_LIMIT}-byte GitHub issue limit; cache not updated",
             file=sys.stderr,
         )
-        return
+        return False
     try:
-        run_gh("issue", "edit", str(cache_issue), *repo_flag(), "--body", body)
+        if etag is None:
+            raise ValueError("cache write requires an issue ETag")
+        run_gh(
+            "api",
+            cache_issue_api_path(cache_issue),
+            "--method",
+            "PATCH",
+            "--header",
+            f"If-Match: {etag}",
+            "--raw-field",
+            f"body={body}",
+        )
     except Exception as e:
+        if isinstance(e, subprocess.CalledProcessError) and any(
+            marker in (getattr(e, "stderr", "") or "").lower()
+            for marker in ("412", "precondition")
+        ):
+            raise ConditionalWriteFailed from e
         print(
             f"warning: failed to write cache issue {cache_issue}: {e}: {getattr(e, 'stderr', '') or ''}",
             file=sys.stderr,
         )
+        return False
+    return True
+
+
+def update_cache(cache_issue: str, mutate) -> dict | None:
+    for _ in range(CAS_MAX_ATTEMPTS):
+        snapshot_data = read_cache_snapshot(cache_issue)
+        if snapshot_data is None:
+            print(
+                f"warning: could not read cache issue {cache_issue}; cache not updated",
+                file=sys.stderr,
+            )
+            return None
+        snapshot, etag = snapshot_data
+        new_cache = mutate(parse_cache(snapshot))
+        try:
+            written = write_cache(cache_issue, new_cache, etag)
+        except ConditionalWriteFailed:
+            continue
+        if not written:
+            return None
+        return new_cache
+    print(
+        f"warning: cache issue {cache_issue} changed concurrently "
+        f"{CAS_MAX_ATTEMPTS} times; cache not updated",
+        file=sys.stderr,
+    )
+    return None
+
+
+def mark_failed(cache_issue: str, *, model: str | None = None, provider: str | None = None) -> bool:
+    checked = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def mutate(cache: dict) -> dict:
+        if provider is not None:
+            return {
+                key: (
+                    {"ok": False, "checked": checked}
+                    if key.split("/")[0] == provider
+                    else value
+                )
+                for key, value in cache.items()
+            }
+        return {**cache, model: {"ok": False, "checked": checked}}
+
+    return update_cache(cache_issue, mutate) is not None
 
 
 def is_whitelisted(model_id: str, patterns: list[str]) -> bool:
@@ -474,12 +569,11 @@ def main() -> int:
         fresh = len(candidates) - skipped
         print(f"probe results: 0 checked, 0 ok, 0 failed ({fresh} candidates fresh)")
     checked = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    # Re-read the cache right before updating to avoid clobbering concurrent runs' updates
     if cache_issue is not None:
-        cache = read_cache(cache_issue) or cache
-    cache = merge_results(cache, results, checked)
-    if cache_issue is not None:
-        write_cache(cache_issue, cache)
+        merged = update_cache(cache_issue, lambda current: merge_results(current, results, checked))
+        cache = merged if merged is not None else merge_results(cache, results, checked)
+    else:
+        cache = merge_results(cache, results, checked)
     available = available_models(cache, whitelisted_models, provider_models)
     write_outputs(cache_issue, cache, available)
     print("Available models:")
@@ -487,5 +581,26 @@ def main() -> int:
     return 0
 
 
+def cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mark-failed", action="store_true")
+    parser.add_argument("--cache-issue")
+    parser.add_argument("--model")
+    parser.add_argument("--provider")
+    args = parser.parse_args(argv)
+    if not args.mark_failed:
+        return main()
+    cache_issue = args.cache_issue or resolve_cache_issue()
+    if cache_issue is None:
+        print("warning: no cache issue resolved; cache not updated", file=sys.stderr)
+        return 0
+    if args.provider:
+        return 0 if mark_failed(cache_issue, provider=args.provider) else 1
+    if args.model:
+        return 0 if mark_failed(cache_issue, model=args.model) else 1
+    print("warning: --mark-failed requires --model or --provider", file=sys.stderr)
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli(sys.argv[1:]))

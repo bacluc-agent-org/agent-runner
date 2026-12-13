@@ -183,32 +183,41 @@ def test_existing_target_gated_steps_keep_their_conditions():
         assert f"if: {TARGET_GATED}" in _step_block(name)
 
 
-def _run_push_step(branch=None, detached=False):
+def _run_push_step(branch=None, detached=False, repositories=None):
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        workspace = root / "workspace"
-        remote = root / "remote.git"
-        subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
-        subprocess.run(["git", "init", str(workspace)], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(workspace), "config", "user.email", "test@example.com"], check=True)
-        subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Test"], check=True)
-        (workspace / "tracked.txt").write_text("before\n")
-        subprocess.run(["git", "-C", str(workspace), "add", "tracked.txt"], check=True)
-        subprocess.run(["git", "-C", str(workspace), "commit", "-m", "initial"], check=True, capture_output=True)
-        subprocess.run(["git", "-C", str(workspace), "branch", "-M", "main"], check=True)
-        subprocess.run(["git", "-C", str(workspace), "remote", "add", "origin", str(remote)], check=True)
-        if branch:
-            subprocess.run(["git", "-C", str(workspace), "checkout", "-b", branch], check=True, capture_output=True)
-        (workspace / "tracked.txt").write_text("after\n")
-        if detached:
-            commit = subprocess.check_output(["git", "-C", str(workspace), "rev-parse", "HEAD"], text=True).strip()
-            subprocess.run(["git", "-C", str(workspace), "checkout", "--detach", commit], check=True, capture_output=True)
+        repositories = repositories or [("workspace", branch, None)]
+        workspaces = []
+        for name, repository_branch, remote_url in repositories:
+            workspace = root / name
+            remote = root / f"{name}.git"
+            subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+            subprocess.run(["git", "init", str(workspace)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(workspace), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Test"], check=True)
+            (workspace / "tracked.txt").write_text("before\n")
+            subprocess.run(["git", "-C", str(workspace), "add", "tracked.txt"], check=True)
+            subprocess.run(["git", "-C", str(workspace), "commit", "-m", "initial"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(workspace), "branch", "-M", "main"], check=True)
+            subprocess.run(["git", "-C", str(workspace), "remote", "add", "origin", remote_url or str(remote)], check=True)
+            if remote_url:
+                subprocess.run(["git", "-C", str(workspace), "remote", "set-url", "--push", "origin", str(remote)], check=True)
+            if repository_branch:
+                subprocess.run(["git", "-C", str(workspace), "checkout", "-b", repository_branch], check=True, capture_output=True)
+            (workspace / "tracked.txt").write_text("after\n")
+            if detached:
+                commit = subprocess.check_output(["git", "-C", str(workspace), "rev-parse", "HEAD"], text=True).strip()
+                subprocess.run(["git", "-C", str(workspace), "checkout", "--detach", commit], check=True, capture_output=True)
+            workspaces.append((workspace, remote))
         environment = {
-            "GITHUB_WORKSPACE": str(workspace),
+            "GITHUB_WORKSPACE": str(root),
             "GITHUB_RUN_ID": "12345",
         }
         result, outputs, _ = _run(_step_body("Ensure work is pushed"), extra_env=environment)
-        pushed = subprocess.check_output(["git", "--git-dir", str(remote), "for-each-ref", "--format=%(refname:short)", "refs/heads"], text=True)
+        pushed = "\n".join(
+            subprocess.check_output(["git", "--git-dir", str(remote), "for-each-ref", "--format=%(refname:short)", "refs/heads"], text=True)
+            for _, remote in workspaces
+        )
         return result, outputs, pushed
 
 
@@ -226,6 +235,36 @@ def test_push_step_uses_generated_branch_for_main_and_detached_work():
         assert result.returncode == 0, result.stderr
         assert "agent-run/99-12345" in pushed
         assert "branch_name=agent-run/99-12345" in outputs
+
+
+def test_push_step_tracks_distinct_branches_per_repository():
+    result, outputs, pushed = _run_push_step(
+        repositories=[
+            ("repo-a", "feature/repo-a", "https://github.com/example/repo-a.git"),
+            ("repo-b", "feature/repo-b", "https://github.com/example/repo-b.git"),
+        ]
+    )
+    assert result.returncode == 0, result.stderr
+    assert "feature/repo-a" in pushed and "feature/repo-b" in pushed
+    assert "pushed_branches<<EOF" in outputs
+    assert "example/repo-a|feature/repo-a" in outputs
+    assert "example/repo-b|feature/repo-b" in outputs
+
+
+def test_post_result_lookup_uses_each_pushed_repository_branch():
+    body = _step_body("Post run-result comment")
+    start = body.index('PR_URL=""')
+    end = body.index('\nif [[ -n "${BRANCH:-}" ]]', start)
+    result, _, calls = _run(
+        body[start:end] + '\nprintf \'%s\\n\' "$PR_URL"\n',
+        extra_env={
+            "PUSHED_BRANCHES": "example/repo-a|feature/repo-a\nexample/repo-b|feature/repo-b",
+            "GH_PR_JSON": '[{"url":"https://github.com/example/pull/1"}]',
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert "pr list -R example/repo-a --head feature/repo-a" in calls
+    assert "pr list -R example/repo-b --head feature/repo-b" in calls
 
 
 def test_claim_labels_the_issue_and_reports_success():

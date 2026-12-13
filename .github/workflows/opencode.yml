@@ -523,7 +523,7 @@ jobs:
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
           # Same matcher as hourly-issue.yml:225, plus the agent-run/ fallback branches.
-          pattern="issue-${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|${ISSUE_REPOSITORY}#${ISSUE_NUMBER}([^0-9]|$)|${ISSUE_REPOSITORY}/issues/${ISSUE_NUMBER}([^0-9]|$)|agent-run/${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)"
+          pattern="issue-${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|${ISSUE_REPOSITORY}#${ISSUE_NUMBER}([^0-9]|$)|${ISSUE_REPOSITORY}/issues/${ISSUE_NUMBER}([^0-9]|$)|(^|[^0-9A-Za-z])#${ISSUE_NUMBER}([^0-9]|$)|agent-run/${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)"
           lookup_failed=false
           repo_list=("$GITHUB_REPOSITORY" "$ISSUE_REPOSITORY" bacluc/provision-machines bacluc-agent/ecamp3)
           body=""

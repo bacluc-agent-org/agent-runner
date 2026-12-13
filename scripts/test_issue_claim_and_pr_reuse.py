@@ -147,6 +147,8 @@ PR_FIXTURES = [
     _pr(155, "agent-run/99-47670083483", "agent-run: automated commit for issue 99"),
     _pr(160, "feature/99-things", "feature: ninety-nine things", "no reference at all"),
     _pr(170, "chore/tidy", "chore: tidy scripts", f"first line\nRefs {ISSUE_REPOSITORY}#99, item h only"),
+    _pr(171, "fix/standalone-reference", "fix: standalone reference", "Fixes #99"),
+    _pr(172, "fix/adjacent-reference", "fix: adjacent reference", "Fixes #990"),
 ]
 
 
@@ -386,7 +388,7 @@ def test_claim_fails_open_when_gh_rejects():
 
 def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue():
     expected = {
-        f"- {pr['url']} (branch {pr['headRefName']})" for pr in PR_FIXTURES if pr["number"] in {151, 153, 154, 155, 170}
+        f"- {pr['url']} (branch {pr['headRefName']})" for pr in PR_FIXTURES if pr["number"] in {151, 153, 154, 155, 170, 171}
     }
     result, outputs, calls = _run(
         _step_body("Find open PRs for the target issue"),

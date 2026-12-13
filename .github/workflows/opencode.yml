@@ -707,7 +707,6 @@ jobs:
           BRANCH_NAME="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
-          WORK_BRANCH=""
 
           # Find all git repos in the workspace (including subdirs)
           stop_token="$(openssl rand -hex 32)"
@@ -720,8 +719,9 @@ jobs:
             # Remember where the coordinator left its work, so the run-result
             # comment can point at it even when there is nothing left to push.
             current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-            if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
-              WORK_BRANCH="$current_branch"
+            work_branch="$BRANCH_NAME"
+            if [[ -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
+              work_branch="$current_branch"
             fi
 
             # Check if there are any changes to commit
@@ -731,17 +731,19 @@ jobs:
               continue
             fi
 
-            git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
+            if [[ "$work_branch" == "$BRANCH_NAME" ]]; then
+              git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
+            fi
             git add -A
             git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true
             remote_url=$(git remote get-url origin 2>/dev/null || true)
-            git push -u origin "$BRANCH_NAME" 2>/dev/null || {
+            git push -u origin "$work_branch" 2>/dev/null || {
               # If origin push fails, try with token
               token_url="${remote_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
               git remote set-url origin "$token_url"
-              git push -u origin "$BRANCH_NAME"
+              git push -u origin "$work_branch"
             }
-            PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${BRANCH_NAME})\n"
+            PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${work_branch})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
             PUSHED_SLUGS="${PUSHED_SLUGS}$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')\n"
             cd - >/dev/null
@@ -757,12 +759,12 @@ jobs:
               echo "pushed_slugs<<EOF"
               printf '%b' "$PUSHED_SLUGS"
               echo "EOF"
-              echo "branch_name=${BRANCH_NAME}"
+              echo "branch_name=${work_branch}"
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No changes to push.\n'
-            if [[ -n "$WORK_BRANCH" ]]; then
-              echo "branch_name=${WORK_BRANCH}" >> "$GITHUB_OUTPUT"
+            if [[ -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
+              echo "branch_name=${current_branch}" >> "$GITHUB_OUTPUT"
             fi
           fi
           printf '::%s::\n' "$stop_token"

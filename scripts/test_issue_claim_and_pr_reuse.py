@@ -6,6 +6,7 @@ The workflow logic lives inline in `.github/workflows/opencode.yml`, so these te
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -183,7 +184,7 @@ def test_existing_target_gated_steps_keep_their_conditions():
         assert f"if: {TARGET_GATED}" in _step_block(name)
 
 
-def _run_push_step(branch=None, detached=False, repositories=None):
+def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         repositories = repositories or [("workspace", branch, None)]
@@ -205,7 +206,14 @@ def _run_push_step(branch=None, detached=False, repositories=None):
                 push_url = push_urls[0] if push_urls else remote_url
                 subprocess.run(["git", "-C", str(workspace), "remote", "set-url", "--push", "origin", push_url], check=True)
                 subprocess.run(
-                    ["git", "-C", str(workspace), "config", f"url.file://{remote}.insteadOf", push_url],
+                    [
+                        "git",
+                        "-C",
+                        str(workspace),
+                        "config",
+                        f"url.file://{remote}.insteadOf",
+                        f"https://x-access-token:token-under-test@{push_url.removeprefix('https://')}",
+                    ],
                     check=True,
                 )
             if repository_branch:
@@ -215,20 +223,41 @@ def _run_push_step(branch=None, detached=False, repositories=None):
                 commit = subprocess.check_output(["git", "-C", str(workspace), "rev-parse", "HEAD"], text=True).strip()
                 subprocess.run(["git", "-C", str(workspace), "checkout", "--detach", commit], check=True, capture_output=True)
             workspaces.append((workspace, remote))
+        extra_env = {}
+        if fail_first_push:
+            git_shim = root / "git"
+            git_shim.write_text(
+                f"""#!/usr/bin/env bash
+if [[ \" $* \" == *\" push \"* ]] && [[ ! -e \"$RUNNER_TEMP/first-push-failed\" ]]; then
+  touch \"$RUNNER_TEMP/first-push-failed\"
+  exit 1
+fi
+exec {shutil.which('git')} \"$@\"
+"""
+            )
+            git_shim.chmod(0o755)
+            extra_env["PATH"] = f"{root}{os.pathsep}{os.environ['PATH']}"
         environment = {
             "GITHUB_WORKSPACE": str(root),
             "GITHUB_RUN_ID": "12345",
         }
+        environment.update(extra_env)
         result, outputs, _ = _run(_step_body("Ensure work is pushed"), extra_env=environment)
         pushed = "\n".join(
             subprocess.check_output(["git", "--git-dir", str(remote), "for-each-ref", "--format=%(refname:short)", "refs/heads"], text=True)
             for _, remote in workspaces
         )
-        return result, outputs, pushed
+        configured_push_url = subprocess.run(
+            ["git", "-C", str(workspaces[0][0]), "config", "--get", "remote.origin.pushurl"],
+            check=False,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        return result, outputs, pushed, configured_push_url
 
 
 def test_push_step_preserves_dirty_existing_branch():
-    result, outputs, pushed = _run_push_step(branch="feature/issue-99")
+    result, outputs, pushed, _ = _run_push_step(branch="feature/issue-99")
     assert result.returncode == 0, result.stderr
     assert "feature/issue-99" in pushed
     assert "agent-run/99-12345" not in pushed
@@ -237,14 +266,14 @@ def test_push_step_preserves_dirty_existing_branch():
 
 def test_push_step_uses_generated_branch_for_main_and_detached_work():
     for detached in (False, True):
-        result, outputs, pushed = _run_push_step(detached=detached)
+        result, outputs, pushed, _ = _run_push_step(detached=detached)
         assert result.returncode == 0, result.stderr
         assert "agent-run/99-12345" in pushed
         assert "branch_name=agent-run/99-12345" in outputs
 
 
 def test_push_step_tracks_distinct_branches_per_repository():
-    result, outputs, pushed = _run_push_step(
+    result, outputs, pushed, _ = _run_push_step(
         repositories=[
             ("repo-a", "feature/repo-a", "https://github.com/example/repo-a.git"),
             ("repo-b", "feature/repo-b", "https://github.com/example/repo-b.git"),
@@ -306,7 +335,7 @@ def test_post_result_lookup_uses_legacy_fallback_after_pushed_branch_miss():
 
 
 def test_push_step_uses_push_remote_for_repository_slug():
-    result, outputs, _ = _run_push_step(
+    result, outputs, _, _ = _run_push_step(
         repositories=[
             (
                 "repo-a",
@@ -321,11 +350,22 @@ def test_push_step_uses_push_remote_for_repository_slug():
     assert "fetch-owner/fetch-repo|feature/repo-a" not in outputs
 
 
-def test_push_step_tokenizes_the_configured_push_remote_on_fallback():
-    body = _step_body("Ensure work is pushed")
-    assert 'token_url="${push_url/https:\\/\\//https:\\/\\/x-access-token:${GITHUB_TOKEN}@}"' in body
-    assert 'git remote set-url --push origin "$token_url"' in body
-    assert 'token_url="${remote_url/https:' not in body
+def test_push_step_retries_with_tokenized_configured_push_remote():
+    result, _, pushed, configured_push_url = _run_push_step(
+        branch="feature/issue-99",
+        fail_first_push=True,
+        repositories=[
+            (
+                "workspace",
+                "feature/issue-99",
+                "https://github.com/fetch-owner/fetch-repo.git",
+                "https://github.com/push-owner/push-repo.git",
+            )
+        ],
+    )
+    assert result.returncode == 0, result.stderr
+    assert "feature/issue-99" in pushed
+    assert configured_push_url == "https://x-access-token:token-under-test@github.com/push-owner/push-repo.git"
 
 
 def test_claim_labels_the_issue_and_reports_success():

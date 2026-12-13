@@ -1,10 +1,6 @@
 """Pins and behavioural checks for the standing-run claim / open-PR reuse steps.
 
-The workflow logic is inlined in `.github/workflows/opencode.yml`: the checkout
-under `$RUNNER_TEMP/agent-runner` has no PR ref, so a new `scripts/*.py` could
-never be exercised by evidence runs. These tests slice the step bodies out of
-the workflow and execute them under bash with a `gh` shim, following
-`scripts/test_workflow_status_precedence.py`.
+The workflow logic lives inline in `.github/workflows/opencode.yml`, so these tests slice the step bodies out of the workflow and execute them under bash with a `gh` shim, following `scripts/test_workflow_status_precedence.py`.
 """
 
 import json
@@ -333,3 +329,8 @@ def test_standing_issue_manager_defers_pr_lookup_to_the_runner():
         assert phrase in text, phrase
     for removed in ("gh pr list -R <repo>", "highest number", "look up its open pull request"):
         assert removed not in text, removed
+
+
+def test_kanban_manager_dispatches_with_explicit_issue_number():
+    text = (ROOT / ".opencode/agent/kanban-manager.md").read_text()
+    assert "-f issue_number=<number>" in text

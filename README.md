@@ -71,6 +71,8 @@ An already-refined issue is re-refined on a subsequent run when a new human
 comment arrives after its refinement marker. For these re-refinements, the
 refiner must acknowledge a digest of the supplied comments; this proves the
 feedback was supplied and acknowledged, not that it was handled semantically.
+If the issue body has no refinement marker, the timestamp of its most recent
+`agent-refined` label event is used instead.
 
 ## The parts
 

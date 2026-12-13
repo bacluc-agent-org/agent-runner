@@ -649,6 +649,10 @@ ACKNOWLEDGING_OPENCODE = r'''#!/usr/bin/env bash
 printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n\n<!-- agent-feedback: %s -->\n' "$FEEDBACK_DIGEST"
 '''
 
+PREAMBLE_WITH_DIGEST_OPENCODE = r'''#!/usr/bin/env bash
+printf 'Here is the refined issue:\n\n## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n\n<!-- agent-feedback: %s -->\n' "$FEEDBACK_DIGEST"
+'''
+
 OMITTING_FEEDBACK_OPENCODE = r'''#!/usr/bin/env bash
 printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n'
 '''
@@ -754,6 +758,18 @@ def test_markerless_feedback_omission_rejects_both_attempts(tmp_path):
     assert result.returncode == 1
     assert "attempt 1 rejected: feedback_not_acknowledged" in result.stdout
     assert "attempt 2 rejected: feedback_not_acknowledged" in result.stdout
+    assert "issue edit 2" not in (run.tmp_path / "gh.log").read_text()
+
+
+def test_markerless_preamble_with_acknowledgement_rejects_both_attempts(tmp_path):
+    run = markerless_feedback_run(tmp_path, PREAMBLE_WITH_DIGEST_OPENCODE)
+    prepare_feedback_digest(run)
+
+    result = run.run(refine_step_block())
+
+    assert result.returncode == 1
+    assert "attempt 1 rejected: preamble" in result.stdout
+    assert "attempt 2 rejected: preamble" in result.stdout
     assert "issue edit 2" not in (run.tmp_path / "gh.log").read_text()
 
 

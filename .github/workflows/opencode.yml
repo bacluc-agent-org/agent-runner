@@ -707,6 +707,7 @@ jobs:
           BRANCH_NAME="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
+          PUSHED_BRANCHES=""
 
           # Find all git repos in the workspace (including subdirs)
           stop_token="$(openssl rand -hex 32)"
@@ -743,9 +744,11 @@ jobs:
               git remote set-url origin "$token_url"
               git push -u origin "$work_branch"
             }
+            remote_slug="$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"
             PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${work_branch})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
-            PUSHED_SLUGS="${PUSHED_SLUGS}$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')\n"
+            PUSHED_SLUGS="${PUSHED_SLUGS}${remote_slug}\n"
+            PUSHED_BRANCHES="${PUSHED_BRANCHES}${remote_slug}|${work_branch}\n"
             cd - >/dev/null
           done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name ".git" -type d 2>/dev/null)
 
@@ -758,6 +761,9 @@ jobs:
               echo "EOF"
               echo "pushed_slugs<<EOF"
               printf '%b' "$PUSHED_SLUGS"
+              echo "EOF"
+              echo "pushed_branches<<EOF"
+              printf '%b' "$PUSHED_BRANCHES"
               echo "EOF"
               echo "branch_name=${work_branch}"
             } >> "$GITHUB_OUTPUT"
@@ -801,6 +807,7 @@ jobs:
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
           PUSHED_SLUGS: ${{ steps.push-work.outputs.pushed_slugs }}
+          PUSHED_BRANCHES: ${{ steps.push-work.outputs.pushed_branches }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -824,13 +831,21 @@ jobs:
           # Check for existing PRs in every repo this run pushed to, not just this one.
           # ponytail: 34 repos scanned per run, cache the repo list in an artifact if this shows up in run times
           PR_URL=""
-          if [[ -n "${BRANCH:-}" ]]; then
+          URLS=""
+          if [[ -n "${PUSHED_BRANCHES:-}" ]]; then
+            while IFS='|' read -r repo branch; do
+              [[ -n "$repo" && -n "$branch" ]] || continue
+              url=$(gh pr list -R "$repo" --head "$branch" --json url --jq '.[0].url' 2>/dev/null || true)
+              if [[ -n "$url" ]]; then
+                URLS="${URLS:+$URLS$'\n'}$url"
+              fi
+            done <<< "$PUSHED_BRANCHES"
+          elif [[ -n "${BRANCH:-}" ]]; then
             if [[ -n "${PUSHED_SLUGS:-}" ]]; then
               SLUGS="$PUSHED_SLUGS"
             else
               SLUGS=$(gh repo list bacluc-agent --limit 200 --json nameWithOwner --jq '.[].nameWithOwner' 2>/dev/null || true)
             fi
-            URLS=""
             while IFS= read -r repo; do
               [[ -n "$repo" ]] || continue
               url=$(gh pr list -R "$repo" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
@@ -838,8 +853,8 @@ jobs:
                 URLS="${URLS:+$URLS$'\n'}$url"
               fi
             done < <(printf '%s\n' "$GITHUB_REPOSITORY" "$SLUGS" | sort -u)
-            PR_URL="${URLS//$'\n'/ }"
           fi
+          PR_URL="${URLS//$'\n'/ }"
 
           if [[ -n "${BRANCH:-}" ]]; then
             RUN_SUMMARY="branch \`$BRANCH\`"

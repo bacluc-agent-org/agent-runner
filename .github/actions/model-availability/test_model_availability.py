@@ -877,10 +877,16 @@ class TestResolveCacheIssue:
 
 class TestReadCache:
     def test_reads_issue_body(self, monkeypatch):
+        response = (
+            'HTTP/2 200 OK\n'
+            'etag: "etag-1"\n'
+            '\n'
+            '{"body":"{\\"opencode/a-free\\": {\\"ok\\": true, \\"checked\\": \\"x\\"}}"}'
+        )
         monkeypatch.setattr(
             model_availability,
             "run_gh",
-            lambda *args: '{"opencode/a-free": {"ok": true, "checked": "x"}}',
+            lambda *args: response,
         )
         assert model_availability.read_cache("49") == {
             "opencode/a-free": {"ok": True, "checked": "x"}
@@ -896,22 +902,33 @@ class TestReadCache:
 
 class TestWriteCache:
     def test_writes_issue_body(self, monkeypatch):
-        monkeypatch.delenv("ISSUE_REPOSITORY", raising=False)
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         calls = []
 
         def fake_run_gh(*args):
             calls.append(args)
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.write_cache("49", {"a": 1})
-        assert calls == [("issue", "edit", "49", "--body", '{"a": 1}')]
+        assert model_availability.write_cache("49", {"a": 1}, '"etag-1"')
+        assert calls == [
+            (
+                "api",
+                "repos/bacluc-agent/agent-todo/issues/49",
+                "--method",
+                "PATCH",
+                "--header",
+                'If-Match: "etag-1"',
+                "--raw-field",
+                'body={"a": 1}',
+            )
+        ]
 
     def test_warns_on_failure(self, monkeypatch, capsys):
         def fail(*args):
             raise RuntimeError("gh failed")
 
         monkeypatch.setattr(model_availability, "run_gh", fail)
-        assert model_availability.write_cache("49", {"a": 1}) is False
+        assert model_availability.write_cache("49", {"a": 1}, "etag") is False
         assert "warning: failed to write cache issue 49" in capsys.readouterr().err
 
     def test_warns_when_body_exceeds_limit(self, monkeypatch, capsys):
@@ -921,7 +938,7 @@ class TestWriteCache:
             calls.append(args)
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.write_cache("49", {"x": "a" * 70000})
+        model_availability.write_cache("49", {"x": "a" * 70000}, "etag")
         assert calls == []
         err = capsys.readouterr().err
         assert "warning: cache body is" in err
@@ -932,23 +949,59 @@ class TestWriteCache:
             raise subprocess.CalledProcessError(1, args, "", "gh: not authenticated (add-mask)")
 
         monkeypatch.setattr(model_availability, "run_gh", fail)
-        model_availability.write_cache("49", {"a": 1})
+        model_availability.write_cache("49", {"a": 1}, "etag")
         assert "gh: not authenticated (add-mask)" in capsys.readouterr().err
+
+    def test_raises_on_conditional_write_failure(self, monkeypatch):
+        def fail(*args):
+            raise subprocess.CalledProcessError(1, args, "", "HTTP 412 Precondition Failed")
+
+        monkeypatch.setattr(model_availability, "run_gh", fail)
+        with pytest.raises(model_availability.ConditionalWriteFailed):
+            model_availability.write_cache("49", {"a": 1}, "etag")
 
 
 class TestUpdateCache:
-    def test_writes_when_body_is_unchanged(self, monkeypatch):
-        bodies = iter(
+    def test_retries_after_conditional_write_failure(self, monkeypatch):
+        snapshots = iter(
             [
-                '{"a": {"ok": true, "checked": "old"}}',
-                '{"a": {"ok": true, "checked": "old"}}',
-                '{"a": {"ok": true, "checked": "old"}, "b": {"ok": true, "checked": "new"}}',
+                ('{"a": 1}', 'etag-1'),
+                ('{"a": 1}', 'etag-2'),
             ]
         )
-        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: next(bodies))
+        writes = []
+
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
+
+        def write(issue, cache, etag):
+            writes.append((issue, cache, etag))
+            if len(writes) == 1:
+                raise model_availability.ConditionalWriteFailed
+            return True
+
+        monkeypatch.setattr(model_availability, "write_cache", write)
+
+        assert model_availability.update_cache("3", lambda cache: {**cache, "b": 2}) == {
+            "a": 1,
+            "b": 2,
+        }
+        assert writes == [
+            ("3", {"a": 1, "b": 2}, "etag-1"),
+            ("3", {"a": 1, "b": 2}, "etag-2"),
+        ]
+
+    def test_writes_when_body_is_unchanged(self, monkeypatch):
+        snapshots = iter(
+            [
+                ('{"a": {"ok": true, "checked": "old"}}', "etag"),
+            ]
+        )
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
         written = []
         monkeypatch.setattr(
-            model_availability, "write_cache", lambda issue, cache: written.append(cache) or True
+            model_availability,
+            "write_cache",
+            lambda issue, cache, etag: written.append((cache, etag)) or True,
         )
         merged = model_availability.update_cache(
             "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
@@ -957,51 +1010,61 @@ class TestUpdateCache:
             "a": {"ok": True, "checked": "old"},
             "b": {"ok": True, "checked": "new"},
         }
-        assert written == [merged]
+        assert written == [(merged, "etag")]
 
     def test_retries_and_preserves_concurrent_entries(self, monkeypatch):
-        bodies = iter(
+        snapshots = iter(
             [
-                '{"a": {"ok": true, "checked": "old"}}',
-                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
-                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
-                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
-                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}, "b": {"ok": true, "checked": "new"}}',
+                ('{"a": {"ok": true, "checked": "old"}}', "etag-1"),
+                ('{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}', "etag-2"),
             ]
         )
-        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: next(bodies))
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
         written = []
+        attempts = 0
+
+        def write(issue, cache, etag):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise model_availability.ConditionalWriteFailed
+            written.append((cache, etag))
+            return True
+
         monkeypatch.setattr(
-            model_availability, "write_cache", lambda issue, cache: written.append(cache) or True
+            model_availability,
+            "write_cache",
+            write,
         )
         merged = model_availability.update_cache(
             "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
         )
         assert merged["concurrent"] == {"ok": True, "checked": "c"}
-        assert written == [merged]
+        assert written == [(merged, "etag-2")]
 
     def test_retry_exhaustion_does_not_write_stale_cache(self, monkeypatch, capsys):
-        reads = {"count": 0}
+        snapshots = iter(
+            [(f'{{"version": {count}}}', f"etag-{count}") for count in range(model_availability.CAS_MAX_ATTEMPTS)]
+        )
 
-        def changing_read(issue):
-            reads["count"] += 1
-            return f'{{"version": {reads["count"]}}}'
-
-        monkeypatch.setattr(model_availability, "read_cache_raw", changing_read)
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: next(snapshots))
         written = []
         monkeypatch.setattr(
-            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+            model_availability,
+            "write_cache",
+            lambda issue, cache, etag: (_ for _ in ()).throw(
+                model_availability.ConditionalWriteFailed
+            ),
         )
         assert model_availability.update_cache("3", lambda cache: cache) is None
         assert written == []
-        assert reads["count"] == model_availability.CAS_MAX_ATTEMPTS * 2
         assert "changed concurrently" in capsys.readouterr().err
 
     def test_initial_read_failure_does_not_write(self, monkeypatch, capsys):
-        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: None)
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: None)
         written = []
         monkeypatch.setattr(
-            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+            model_availability, "write_cache", lambda issue, cache, etag: written.append(cache)
         )
         assert model_availability.update_cache("3", lambda cache: cache) is None
         assert written == []
@@ -1009,8 +1072,8 @@ class TestUpdateCache:
 
     def test_write_failure_does_not_report_success(self, monkeypatch, capsys):
         body = '{"a": 1}'
-        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: body)
-        monkeypatch.setattr(model_availability, "write_cache", lambda issue, cache: False)
+        monkeypatch.setattr(model_availability, "read_cache_snapshot", lambda issue: (body, "etag"))
+        monkeypatch.setattr(model_availability, "write_cache", lambda issue, cache, etag: False)
 
         assert model_availability.update_cache("3", lambda cache: {**cache, "b": 2}) is None
         assert "failed to write cache" not in capsys.readouterr().err
@@ -1279,20 +1342,14 @@ class TestRunGhRepoFlag:
 
         def fake_run_gh(*args):
             captured["args"] = args
-            return "{}"
+            return 'HTTP/2 200 OK\netag: "etag"\n\n{"body":"{}"}'
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
         model_availability.read_cache("49")
         assert captured["args"] == (
-            "issue",
-            "view",
-            "49",
-            "-R",
-            "bacluc-agent/agent-todo",
-            "--json",
-            "body",
-            "--jq",
-            ".body",
+            "api",
+            "repos/bacluc-agent/agent-todo/issues/49",
+            "--include",
         )
 
     def test_write_cache_passes_repo_flag_after_subcommand(self, monkeypatch):
@@ -1303,15 +1360,16 @@ class TestRunGhRepoFlag:
             captured["args"] = args
 
         monkeypatch.setattr(model_availability, "run_gh", fake_run_gh)
-        model_availability.write_cache("49", {"a": 1})
+        model_availability.write_cache("49", {"a": 1}, "etag")
         assert captured["args"] == (
-            "issue",
-            "edit",
-            "49",
-            "-R",
-            "bacluc-agent/agent-todo",
-            "--body",
-            '{"a": 1}',
+            "api",
+            "repos/bacluc-agent/agent-todo/issues/49",
+            "--method",
+            "PATCH",
+            "--header",
+            "If-Match: etag",
+            "--raw-field",
+            'body={"a": 1}',
         )
 
     def test_no_repo_flag_when_unset(self, monkeypatch):

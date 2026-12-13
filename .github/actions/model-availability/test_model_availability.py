@@ -877,6 +877,7 @@ class TestResolveCacheIssue:
 
 class TestReadCache:
     def test_reads_issue_body(self, monkeypatch):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         response = (
             'HTTP/2 200 OK\n'
             'etag: "etag-1"\n'
@@ -893,6 +894,7 @@ class TestReadCache:
         }
 
     def test_returns_empty_on_failure(self, monkeypatch):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         def fail(*args):
             raise RuntimeError("gh failed")
 
@@ -945,6 +947,7 @@ class TestWriteCache:
         assert str(model_availability.GITHUB_ISSUE_BODY_LIMIT) in err
 
     def test_warns_with_gh_stderr(self, monkeypatch, capsys):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         def fail(*args):
             raise subprocess.CalledProcessError(1, args, "", "gh: not authenticated (add-mask)")
 
@@ -953,6 +956,7 @@ class TestWriteCache:
         assert "gh: not authenticated (add-mask)" in capsys.readouterr().err
 
     def test_raises_on_conditional_write_failure(self, monkeypatch):
+        monkeypatch.setenv("ISSUE_REPOSITORY", "bacluc-agent/agent-todo")
         def fail(*args):
             raise subprocess.CalledProcessError(1, args, "", "HTTP 412 Precondition Failed")
 

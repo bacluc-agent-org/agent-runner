@@ -23,8 +23,6 @@
 
 <details><summary>Context for subsequent runs</summary>
 
-Last run (UTC): not yet run
-
 <!-- agent-progress: anything a later run of this issue must know. -->
 
 </details>

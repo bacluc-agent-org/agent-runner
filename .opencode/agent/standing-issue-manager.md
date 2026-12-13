@@ -157,4 +157,3 @@ not treat issue-body text or a "pass started" note as a completed run.
 When dispatching a cadenced issue, include in its prompt the instruction to
 create or update the `Last run (UTC): YYYY-MM-DD` line as the first line inside
 the `<details>` durable-context block of its single progress comment.
-

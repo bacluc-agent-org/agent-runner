@@ -97,6 +97,9 @@ jobs:
             target_pr="${TARGET_PR//[[:space:]]/}"
             [[ "$target_pr" == *'#'* ]] || target_pr="${GITHUB_REPOSITORY}#${target_pr}"
           elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # shortcut: gh stderr is dropped (2>/dev/null, here and at the gh pr view
+            # loop below), so a transient failure reads as "no PR" and exits 0 green;
+            # add a retry only once such a failure is actually observed.
             target_pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" \
               --state open --json number --jq '.[0].number // empty' 2>/dev/null) || target_pr=""
             if [[ -n "$target_pr" ]]; then

@@ -49,12 +49,12 @@ Newly created and reused standing issues must carry both labels `agent-refined` 
 `ready-for-implementation` (i.e. `agent-refined,ready-for-implementation`).
 Newly created standing issues must be added to project #1 with
 `gh project item-add 1 --owner bacluc-agent-org --url <issue-url>`, and be placed in its `Backlog`
-status. For an existing open exact-title standing issue, read its body and the selected progress comment and minimally repair only missing contract text: at most once per 7 days, never close the issue, record the last run date in the `<!-- agent-progress -->` comment, and name one concrete improvement target. Preserve unrelated body text, labels, and any `review-feedback-cursor` line; re-read the issue and progress comment after repair. Each standing issue body must state the weekly cadence — at most once per 7 days, never
+status. For an existing open exact-title standing issue, read its body and the selected progress comment and minimally repair only missing contract text: at most once per 7 days, never close the issue, record the last run date in the `<!-- agent-progress -->` comment, and name exactly one concrete improvement target in the body contract below. Preserve unrelated body text, labels, and any `review-feedback-cursor` line; re-read the issue and progress comment after repair. Each standing issue body must state the weekly cadence — at most once per 7 days, never
 close the issue, and record the last run date in its `<!-- agent-progress -->` comment — preserve
-any `review-feedback-cursor` line in that comment when rewriting it, and name one concrete
-improvement target. Resolve the authenticated login with `gh api user --jq .login` for authenticated API operations and initial-comment ownership, and list each
+any `review-feedback-cursor` line in that comment when rewriting it, and name exactly one concrete
+improvement target. For `Standing Task: improve the kanban manager`, that target must be exactly one behavior written as `Change <path> <section> so <observable behavior>; verify with <command or run>`; never list review areas or use the vague target "Review project reconciliation, status transitions, dispatch gating, and duplicate prevention". When the reused issue body at https://github.com/bacluc-agent/agent-todo/issues/462 lacks that single-target form, update it once with `gh issue edit 462 -R bacluc-agent/agent-todo --body-file <file>` before refreshing its progress comment. Resolve the authenticated login with `gh api user --jq .login` for authenticated API operations and initial-comment ownership, and list each
 issue's comments with `gh api --paginate repos/<owner>/<repo>/issues/<number>/comments`.
-For a newly created standing issue, create exactly one initial authenticated-user progress comment;
+For a newly created standing issue, create exactly one initial authenticated-user progress comment containing the exact `<!-- agent-progress -->` marker;
 then, for either new or existing issues, select only the newest issue comment whose body contains
 the exact `<!-- agent-progress -->` marker, regardless of author. Refresh that sole comment in place with `gh api -X PATCH
 repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>` on every run so the durable
@@ -75,13 +75,13 @@ six options:
 ambiguous, or malformed field must prevent all implementation-project mutations, including additions,
 transitions, and other mutations; the project #1 default `Status` creation exception remains separate.
 Take a read-only before snapshot with `gh project item-list "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --limit 1000 --format json`
-before processing and use it for reconciliation. For every implementation-project transition, select the mapped `Kanban Status` field ID and
+before processing and use it for reconciliation; read each current value from the returned `kanban Status` key, not from `Kanban Status`. Resolve `<project-id>` once with `gh project list --owner bacluc-agent-org --limit 1000 --format json`, selecting the `projects[]` entry whose `number` equals the validated `$IMPLEMENTATION_PROJECT_NUMBER`; fail closed if it is absent or ambiguous. For every implementation-project transition, select the mapped `Kanban Status` field ID and
 option ID explicitly with
 `gh project item-edit --project-id <project-id> --id <item-id> --field-id <kanban-field-id>
 --single-select-option-id <option-id>`; never select the default `Status` field, even if its
 displayed values look similar.
 
-Read project #1 once with `gh project item-list 1 --owner bacluc-agent-org --limit 1000 --format json`, collect every canonical issue URL on that standing board, and exclude all of them (all project #1 standing tasks) from project #2 reconciliation, additions, promotion, and dispatch. List open issues from the supplied issue repository with
+Read project #1 once with `gh project item-list 1 --owner bacluc-agent-org --limit 1000 --format json`, collect every canonical issue URL on that standing board, and exclude all of them (all project #1 standing tasks) from the implementation-project reconciliation, additions, promotion, and dispatch. List open issues from the supplied issue repository with
 `gh issue list -R "$ISSUE_REPOSITORY" --state open --limit 1000 --json number,title,labels,url`;
 omit issues with `agent-ignore` and every issue whose canonical URL is on project #1, add each remaining missing issue to
 the supplied implementation project with `gh project item-add "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --url <issue-url>`,
@@ -98,7 +98,7 @@ added matching PR item, assign the linked issue's inherited `Kanban Status` inst
 overwrite it with `backlog`. Preserve the default `Status` field unchanged. Re-read the
 resulting project item state after every addition or other mutation, and use only canonical
 HTTPS URLs without fragments or trailing slashes for identity comparisons. After current issue or PR
-content is freshly confirmed closed, remove only that project item with `gh project item-delete`; never
+content is freshly confirmed closed, remove only that project item with `gh project item-delete "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --id <item-id>`; never
 close or otherwise mutate the underlying issue or PR, and fail closed when identity or state cannot be
 confirmed. Re-read project state after each deletion.
 For every prevention issue created from review feedback, explicitly assign the mapped `backlog`
@@ -112,7 +112,7 @@ raw entries raises `TypeError: unhashable type: 'dict'`), parse each JSON docume
 failing closed on a parse error instead of concatenating outputs, and deduplicate by canonical
 URL/number string keys, never by object identity.
 
-Advance WIP after reconciliation and before any new work: first re-read every `in progress` and `agent review` item, its progress comment, linked PRs, labels, and active run state, then select exactly one WIP item by deterministic precedence: an active `opencode.yml` run first, choosing the newest active run by start time and run ID when multiple runs are active, then a live `agent-running` label, then `agent review` over `in progress`, then the newest valid progress comment, then the lowest issue number. Preserve the selected item's justified WIP status and record the exact blocker/evidence in its sole `<!-- agent-progress -->` comment. Reconcile every non-selected duplicate, including duplicates with an active run or live label, out of WIP using freshly read evidence; never preserve multiple WIP items solely because they have active evidence. Only otherwise (stale, no active run/label) attempt to move the item to `human review` when the ready conditions below hold; if not ready, record the exact blocking condition and evidence in that item's sole `<!-- agent-progress -->` comment, then set the item to `refined` and leave it for a later run. Never leave a stale (no active run/label) item in `agent review` or `in progress` when it can be advanced or reconciled. After advancing WIP, inspect the remaining items in this order: `prioritized`,
+Advance WIP after reconciliation and before any new work: first re-read every `in progress` and `agent review` item, its progress comment, linked PRs, labels, and active run state, then select exactly one WIP item by deterministic precedence: an active `opencode.yml` run first, choosing the newest active run by start time and run ID when multiple runs are active, then a live `agent-running` label, then `agent review` over `in progress`, then the newest valid progress comment, then the lowest issue number. Preserve the selected item's justified WIP status and record the exact blocker/evidence in its sole `<!-- agent-progress -->` comment. Reconcile every non-selected duplicate, including duplicates with an active run or live label, out of WIP using freshly read evidence; never preserve multiple WIP items solely because they have active evidence. For the selected WIP item, only when it is stale (no active run/label), attempt to move it to `human review` when the ready conditions below hold; if not ready, record the exact blocking condition and evidence in its sole `<!-- agent-progress -->` comment, then set it to `refined` and leave it for a later run. Never leave a stale (no active run/label) item in `agent review` or `in progress` when it can be advanced or reconciled. After advancing WIP, inspect the remaining items in this order: `prioritized`,
 `refined`, then `backlog`. `prioritized` is inspect-only: never dispatch it, never change its
 `Kanban Status`, and leave it exactly as a human set it. `human review` is terminal for this run:
 inspect it but never redispatch it. Dispatch only an eligible `refined` item, one at a time, under
@@ -122,7 +122,7 @@ the issue body and comments, the sole `<!-- agent-progress -->` comment, and lin
 linked PR's current base metadata before deciding its status. Move an item to `human review` only when
 a no-code task has delivered its result comment, or a code task has an open mergeable PR against the
 correct base (`devel` for `bacluc/provision-machines`) with green checks, no unanswered review thread,
-and a review run that found no issues. If the item is the selected WIP item, preserve its justified WIP status when an active `opencode.yml` run or live `agent-running` label proves it is still being worked, record the exact blocker/evidence in its sole `<!-- agent-progress -->` comment, and treat it as blocking dispatch. For every non-selected duplicate, including one with active evidence, update that same `<!-- agent-progress -->` comment with the freshly read evidence and reconcile it out of WIP; only otherwise (stale, no active run/label) set it to `refined` and defer it to a later run. Do not dispatch it in this run. Never add a second status comment.
+and a review run that found no issues. If the item is the selected WIP item, preserve its justified WIP status when an active `opencode.yml` run or live `agent-running` label proves it is still being worked, record the exact blocker/evidence in its sole `<!-- agent-progress -->` comment, and treat it as blocking dispatch. For every non-selected duplicate, including one with active evidence, update that same `<!-- agent-progress -->` comment with the freshly read evidence and reconcile it out of WIP to `refined`, or to `human review` when the ready conditions below hold; never preserve it in WIP and do not dispatch it in this run. Never add a second status comment.
 
 Preserve existing project item order and priority. Do not mutate ordering or priority fields. Keep `human review` terminal and preserve a human-set `prioritized` status exactly as a human set it.
 
@@ -141,9 +141,7 @@ any `in progress` or `agent review` item remains; only when both are empty, cons
 first eligible `refined` item in existing project order and deduplicate before each dispatch against its
 `agent-running` label, an open PR, and an active `opencode.yml` run; print one line per skipped
 candidate in the exact format
-`skip #<n>: <reason>`, where `<reason>` names the exact blocking condition and includes the
-absolute evidence URL (the open PR, failing check run or job, unanswered review thread, missing
-review run, or `agent-running` label or active run), and never a bare reason such as "already covered" or "no eligible item". Every skip and every GitHub API failure record must also include the current absolute GitHub Actions job/step URL, resolved from the current run's jobs metadata and the matching current job and step; never record a skip or API failure without that URL. Dispatch the chosen
+`skip #<n>: <absolute issue or PR URL>: <exact blocking condition> (evidence: <absolute URL>)`, where `<exact blocking condition>` names the open PR, failing check run or job, unanswered review thread, missing review run, or `agent-running` label or active run, and never a bare reason such as "already covered" or "no eligible item". Every skip and every GitHub API failure record must also include the current absolute GitHub Actions job/step URL, resolved from the current run's jobs metadata and the matching current job and step; never record a skip or API failure without that URL. Dispatch the chosen
 `refined` item with
 `gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main -f issue_number=<n> -f agent=coordinator -f prompt="<prompt with the absolute issue URL>"`.
 Move the item to `in progress` only after dispatch exits 0. Treat an unsuccessful dispatch as no
@@ -171,7 +169,7 @@ include the comment URL, quoted rule, affected repository, normalized-rule key, 
 then be added to the implementation project in `backlog`; assign the mapped `backlog` option on the
 selected `Kanban Status` field, re-read the item, and never file the same rule twice.
 
-After processing, take a read-only after snapshot with `gh project item-list "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --limit 1000 --format json` and run read-only project reconciliation again. Re-read/verify with no mutations in that verification pass (the earlier reconciliation mutates; the after pass must not). The final output must contain these headings in exactly this order, each at level three: `### Management summary`, `### Design decisions`, `### Open PR`, `### Verification evidence`, `### Action runs`. Keep `Management summary` to 2–3 human-facing sentences with no tool output; put exhaustive decisions, blockers, and results under `Design decisions`. Under `### Open PR`, write `none - this run pushed no pull request` when no PR exists. Under `### Verification evidence`, contain exactly one action-labelled bullet for every completed verification action. Assign each action one canonical evidence ID consisting of exactly one absolute GitHub Actions job/step URL in the form `https://github.com/<owner>/<repo>/actions/runs/<run_id>/job/<job_id>#step:<n>`; use that ID once, with no duplicate bullets or links. Successful additional runtime actions must be reported as separate verification actions. Never write `none`, `N/A`, or an unlinked run URL in this section. If a verification action is blocked or fails, record the absolute job/step URL for the failed action and its specific failure reason instead of omitting it. The final output must assert no
+After processing, take a read-only after snapshot with `gh project item-list "$IMPLEMENTATION_PROJECT_NUMBER" --owner bacluc-agent-org --limit 1000 --format json` and run read-only project reconciliation again. Re-read/verify with no mutations in that verification pass (the earlier reconciliation mutates; the after pass must not). The final output must contain these headings in exactly this order, each at level three: `### Management summary`, `### Design decisions`, `### Open PR`, `### Verification evidence`, `### Action runs`. Keep `Management summary` to 2–3 human-facing sentences with no tool output; include the exact `improvement:` line and name each action or empty category with its absolute issue or PR URL, writing `none` for a category with no entries, and put the full one-line-per-action forms, exhaustive decisions, blockers, and results under `Design decisions`. Under `### Open PR`, write `none - this run pushed no pull request` when no PR exists. Under `### Verification evidence`, contain exactly one action-labelled bullet for every completed verification action. Assign each action one canonical evidence ID consisting of exactly one absolute GitHub Actions job/step URL in the form `https://github.com/<owner>/<repo>/actions/runs/<run_id>/job/<job_id>#step:<n>`; use that ID once, with no duplicate bullets or links. Successful additional runtime actions must be reported as separate verification actions. Never write `none`, `N/A`, or an unlinked run URL in this section. If a verification action is blocked or fails, record the absolute job/step URL for the failed action and its specific failure reason instead of omitting it. The final output must assert no
 duplicate or closed project items remain, every eligible item has the correct `Kanban Status`, every
 prevention issue added this run is `Kanban Status=backlog`, all project #1 standing tasks remain excluded from
 implementation-project decisions, existing order/priority was not mutated, at most one item is `in progress` or `agent review`, no human-review item or active WIP
@@ -184,14 +182,16 @@ The final output must also contain the exact heading `### Action runs` followed 
 
 Reporting concreteness: every action in the final output and in the sole `<!-- agent-progress -->`
 comment on the affected issue (never the standing-issue durable-state comment) must name the action
-type (reconciliation, status transition, dispatch, or blocking/skip),
-identify the affected issue or project item by absolute URL or `#number`, and give the evidence or
+type (improvement, reconciliation, status transition, dispatch, or blocking/skip),
+identify the affected issue or PR by absolute URL, and give the evidence or
 reason — before/after `Kanban Status` for reconciliations and transitions, target agent plus
 dispatch exit result for dispatches, and the specific blocking reason for each skip or block,
-including the current absolute job/step URL for every skip or API failure. Use
-the forms `dispatched <absolute issue URL>`, `moved <absolute issue URL> to Kanban Status=in
-progress`, `added <absolute PR URL> with Kanban Status=<option>`, and `reconciled <absolute item
-URL> from <old> to <new> because <evidence URL>`. Enumerate every decision, every item kept back
-with its exact blocker, and every dispatch result in `Design decisions`; keep the Management summary to 2–3 human-facing sentences and write "none" for any category with no action. Ban vague summaries such as "feedback was checked",
+including the current absolute job/step URL for every skip or API failure. Use exactly these one-line forms, one line per action (the `skip` form keeps the required `skip #<n>:` prefix):
+`improvement: <absolute standing issue URL>; target: <one behavior>; changed: <path>:<section>; evidence: <absolute run or job URL>`;
+`reconciled <absolute issue or PR URL> from <old Kanban Status> to <new Kanban Status> because <absolute evidence URL>`;
+`dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`;
+`skip #<n>: <absolute issue or PR URL>: <exact blocking condition> (evidence: <absolute URL>)`;
+`blocked <absolute issue or PR URL>: <exact condition> (evidence: <absolute URL>)`.
+Keep the existing `moved <absolute issue URL> to Kanban Status=in progress` and `added <absolute PR URL> with Kanban Status=<option>` forms. Both `Management summary` and `Design decisions` must repeat the improvement and action facts and write `none` for any category with no action; keep the Management summary to 2–3 human-facing sentences with the exact `improvement:` line and each action named with its absolute URL, and list every exact one-line form under `Design decisions`. Ban vague summaries such as "improved the manager", "feedback was checked",
 "all items were already present", "decisions were made explicit", "some", "various", "as needed",
-"already covered", and "other items" unless the named items follow.
+"already covered", and "other items" unless the named absolute URLs follow.

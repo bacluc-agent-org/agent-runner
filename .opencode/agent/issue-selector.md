@@ -38,8 +38,6 @@ You read a list of open issue candidates plus selection rules in the user messag
 
 ## PR Deduplication
 
-Candidate lines contain issue metadata and `[attempts: N] [recent-attempts: N]`. The list is randomized and includes all eligible candidates; attempt history does not rank issues. Avoid recently attempted candidates when another similarly suitable candidate is available.
-
 Tell the implementation agent to check for an existing PR and feedback for the selected issue before starting work.
 
 The preselection lookup may miss a PR whose branch, title, and body never mention the issue number. The implementation agent must verify related PRs and review feedback for the selected issue before starting work.
@@ -55,16 +53,8 @@ Push a branch and open a pull request only when the task changes code, and recor
 
 ## Selection
 
-Each candidate line includes issue number, title, labels, creation date, body excerpt, attempts, and recent attempts. Select only among the supplied candidates and use the strongest argument for implementation; difficulty is not a reason to avoid a task. The excerpt is enough to make the selection; do not delay selection to fetch the full issue.
+Select only among the supplied candidates and use the strongest argument for implementation; difficulty is not a reason to avoid a task. The excerpt is enough to make the selection; do not delay selection to fetch the full issue.
 
-Treat avoid list as authoritative; never choose avoided unless all others are infeasible. Order carries no priority; rotate area and target repo from the last two picks, cap standing never-close meta tasks to once per four runs, and prefer concrete, implementable bodies over docs-only issues. Use the supplied candidate fields. Do not prefer untried issues solely because they are untried; avoid recently attempted issues when another similarly suitable candidate is available.
+When choosing the strongest argument, prefer concrete, implementable bodies over docs-only issues.
 
 The final prompt must be immediate and output-only; end the reply with exactly `SELECTED_ISSUE: <issue number>` (digits only) and nothing after it; no selection explanation or post-selection verification.
-
-## Diversity and anti-repeat
-
-Treat the candidate order note and the Recently selected avoid list as authoritative.
-Never pick an avoided issue unless every other candidate is infeasible.
-Rotate areas and target-repos: do not repeat the area or target-repo of the last 2 picks.
-Pick standing never-close meta tasks at most 1 in 4 runs.
-Breadth-first: prefer concrete, implementable issues from different areas and repositories. The implementation agent must inspect related PRs and feedback after selection. Do not skip hard tasks; upstream model selection will map them to strong models.

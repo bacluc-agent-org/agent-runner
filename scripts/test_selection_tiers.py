@@ -229,6 +229,31 @@ def test_opencode_discovery_receives_only_allowed_models():
     assert '"$AVAILABLE_MODELS"' not in discovery
 
 
+def test_opencode_denies_explicit_bare_alias_after_resolution():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+    resolved_selection = opencode[
+        opencode.index('if [[ "$resolution" == available ]]') : opencode.index(
+            "printf '\\n\\n\\n\\n\\n\\n'", opencode.index('if [[ "$resolution" == available ]]')
+        )
+    ]
+
+    assert 'grep -Eq "$deny_re" <<<"$resolved"' in resolved_selection
+    assert '[[ -z "$requested" ]] && grep -Eq "$deny_re" <<<"$resolved"' not in resolved_selection
+    deny_list = (root / "scripts/model-deny-list.txt").read_text()
+    assert "/deepseek-v4\\.1-flash-free" in deny_list
+    assert "/flint-40b-free" in deny_list
+
+
+def test_opencode_keeps_allowed_bare_alias_resolution():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+
+    assert '"qwen-3.8-flash": "opencode-go-openai/qwen3.8-flash"' in opencode
+    assert 'if [[ "$resolution" == available ]]' in opencode
+    assert 'model="$resolved"' in opencode
+
+
 def test_selection_tail_requires_fast_tool_free_selection():
     tail = (Path(__file__).parents[1] / "scripts/issue-selection-tail.txt").read_text()
     agent = (Path(__file__).parents[1] / ".opencode/agent/issue-selector.md").read_text()

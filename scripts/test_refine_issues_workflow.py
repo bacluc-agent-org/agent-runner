@@ -627,6 +627,24 @@ def refined_feedback_run(tmp_path, opencode_script):
     return run
 
 
+def markerless_feedback_run(tmp_path, opencode_script):
+    run = WorkflowRun(tmp_path, opencode_script=opencode_script)
+    run.searches(refined=[2])
+    run.issue(2, body="## Goal\nOld\n\n## How to implement\nOld steps.\n")
+    run.comments(2, [comment("BacLuc", "2026-11-08T11:00:00Z", "new feedback")])
+    run.events(
+        2,
+        [
+            {
+                "event": "labeled",
+                "label": {"name": "agent-refined"},
+                "created_at": "2026-11-08T10:00:00Z",
+            }
+        ],
+    )
+    return run
+
+
 ACKNOWLEDGING_OPENCODE = r'''#!/usr/bin/env bash
 printf '## Goal\nDo the thing.\n\n## How to implement\nChange the code.\n\n<!-- agent-feedback: %s -->\n' "$FEEDBACK_DIGEST"
 '''
@@ -724,6 +742,18 @@ def test_both_feedback_acknowledgement_attempts_leave_issue_unchanged(tmp_path):
 
     assert result.returncode == 1
     assert "Refinement complete: 0 refined, 1 failed." in result.stdout
+    assert "issue edit 2" not in (run.tmp_path / "gh.log").read_text()
+
+
+def test_markerless_feedback_omission_rejects_both_attempts(tmp_path):
+    run = markerless_feedback_run(tmp_path, OMITTING_FEEDBACK_OPENCODE)
+    prepare_feedback_digest(run)
+
+    result = run.run(refine_step_block())
+
+    assert result.returncode == 1
+    assert "attempt 1 rejected: feedback_not_acknowledged" in result.stdout
+    assert "attempt 2 rejected: feedback_not_acknowledged" in result.stdout
     assert "issue edit 2" not in (run.tmp_path / "gh.log").read_text()
 
 

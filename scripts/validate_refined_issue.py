@@ -70,6 +70,8 @@ def validate_refined_body(text: str) -> tuple[bool, str]:
         return False, "missing_impl_heading"
     if impl_idx < goal_idx:
         return False, "wrong_order"
+    if any(stripped[:goal_idx]):
+        return False, "preamble"
     if _section_empty(stripped, goal_idx):
         return False, "empty_goal"
     if _section_empty(stripped, impl_idx):

@@ -188,7 +188,8 @@ def _run_push_step(branch=None, detached=False, repositories=None):
         root = Path(directory)
         repositories = repositories or [("workspace", branch, None)]
         workspaces = []
-        for name, repository_branch, remote_url in repositories:
+        for repository in repositories:
+            name, repository_branch, remote_url, *push_urls = repository
             workspace = root / name
             remote = root / f"{name}.git"
             subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
@@ -201,7 +202,12 @@ def _run_push_step(branch=None, detached=False, repositories=None):
             subprocess.run(["git", "-C", str(workspace), "branch", "-M", "main"], check=True)
             subprocess.run(["git", "-C", str(workspace), "remote", "add", "origin", remote_url or str(remote)], check=True)
             if remote_url:
-                subprocess.run(["git", "-C", str(workspace), "remote", "set-url", "--push", "origin", str(remote)], check=True)
+                push_url = push_urls[0] if push_urls else remote_url
+                subprocess.run(["git", "-C", str(workspace), "remote", "set-url", "--push", "origin", push_url], check=True)
+                subprocess.run(
+                    ["git", "-C", str(workspace), "config", f"url.file://{remote}.insteadOf", push_url],
+                    check=True,
+                )
             if repository_branch:
                 subprocess.run(["git", "-C", str(workspace), "checkout", "-b", repository_branch], check=True, capture_output=True)
             (workspace / "tracked.txt").write_text("after\n")
@@ -265,6 +271,54 @@ def test_post_result_lookup_uses_each_pushed_repository_branch():
     assert result.returncode == 0, result.stderr
     assert "pr list -R example/repo-a --head feature/repo-a" in calls
     assert "pr list -R example/repo-b --head feature/repo-b" in calls
+
+
+def test_post_result_lookup_ignores_empty_pr_list_null():
+    body = _step_body("Post run-result comment")
+    start = body.index('PR_URL=""')
+    end = body.index('\nif [[ -n "${BRANCH:-}" ]]', start)
+    result, _, _ = _run(
+        body[start:end] + '\nprintf \'%s\\n\' "$PR_URL"\n',
+        extra_env={"PUSHED_BRANCHES": "example/repo|feature/repo"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "\n"
+
+
+def test_post_result_lookup_uses_legacy_fallback_after_pushed_branch_miss():
+    body = _step_body("Post run-result comment")
+    start = body.index('PR_URL=""')
+    end = body.index('\nif [[ -n "${BRANCH:-}" ]]', start)
+    result, _, calls = _run(
+        body[start:end] + '\nprintf \'%s\\n\' "$PR_URL"\n',
+        extra_env={
+            "BRANCH": "agent-run/99-12345",
+            "PUSHED_BRANCHES": "example/pushed|feature/repo",
+            "PUSHED_SLUGS": "example/legacy",
+            "GH_PR_JSON_BY_REPO": json.dumps(
+                {"example/legacy": [{"url": "https://github.com/example/legacy/pull/1"}]}
+            ),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert "https://github.com/example/legacy/pull/1" in result.stdout
+    assert "pr list -R example/legacy --head agent-run/99-12345" in calls
+
+
+def test_push_step_uses_push_remote_for_repository_slug():
+    result, outputs, _ = _run_push_step(
+        repositories=[
+            (
+                "repo-a",
+                "feature/repo-a",
+                "https://github.com/fetch-owner/fetch-repo.git",
+                "https://github.com/push-owner/push-repo.git",
+            )
+        ]
+    )
+    assert result.returncode == 0, result.stderr
+    assert "push-owner/push-repo|feature/repo-a" in outputs
+    assert "fetch-owner/fetch-repo|feature/repo-a" not in outputs
 
 
 def test_claim_labels_the_issue_and_reports_success():

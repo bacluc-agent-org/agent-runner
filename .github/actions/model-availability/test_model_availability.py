@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import textwrap
 import time
 import types
 from datetime import datetime, timezone
@@ -1764,6 +1765,30 @@ class TestRefineIssuesExitCode:
 
     def test_partial_success_still_succeeds(self):
         assert self._run(self._completion_tail(), 1, 2).returncode == 0
+
+    def test_last_resort_rejects_openai_without_aisix_proxy(self, tmp_path):
+        available_models = tmp_path / "available-models.txt"
+        available_models.write_text("openai/gpt-5.1\n")
+        content = self.WORKFLOW.read_text()
+        start = content.index('          if [[ -z "$selection_model" ]]; then')
+        end = content.index("          printf 'Refinement model:", start)
+        fallback = textwrap.dedent(content[start:end])
+        result = subprocess.run(
+            [
+                "bash",
+                "-Eeuo",
+                "pipefail",
+                "-c",
+                "selection_model=''\n"
+                f"available_models_file={str(available_models)!r}\n"
+                f"{fallback}",
+            ],
+            capture_output=True,
+            text=True,
+            env={key: value for key, value in os.environ.items() if key not in {"AISIX_PROXY_URL", "AISIX_CALLER_KEY"}},
+        )
+        assert result.returncode == 1
+        assert "No refinement model is available; not dispatching." in result.stderr
 
 
 class TestRefineIssuesNoCandidates:

@@ -304,10 +304,11 @@ jobs:
           model="$requested"
           if [[ -z "$model" ]]; then
             discovery_output="$RUNNER_TEMP/model-discovery.out"
+            discovery_available_models="$(grep -Ev "$deny_re" "$available_models_file" || true)"
             discovery_prompt="$(printf '%s\n' \
               'The following models are already verified available (free models first, then paid Go models):' \
               '<available-models>' \
-              "$AVAILABLE_MODELS" \
+              "$discovery_available_models" \
               '</available-models>' \
               'Pick one of these models suitable for the user task. Free models are only for simple, mechanical tasks; for complex or reasoning-heavy tasks choose a larger, more powerful model when available. Do not run opencode models, do not probe models, and do not check providers: availability is already verified.' \
               '<user-task>' \
@@ -803,7 +804,7 @@ jobs:
                 '{kind:"work",branch:$branch,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
             fi
             gh pr list -R "$GITHUB_REPOSITORY" --state open --json url,headRefName,body 2>/dev/null |
-              jq -r --arg issue "$issue_url" --arg run "$run_url" \
+              jq -c -r --arg issue "$issue_url" --arg run "$run_url" \
                 '.[] | select((.body // "") | contains($issue) or contains($run)) | {url:.url,branch:.headRefName,attribution:(if (.body // "") | contains($run) then "run" else "issue" end)}' |
               while IFS= read -r record; do
                 branch=$(jq -r .branch <<<"$record")

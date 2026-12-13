@@ -229,6 +229,7 @@ def test_workflow_reconciles_before_fallback_push_and_reports_classification():
     assert "reconcile_runner.py" in workflow
     assert "COORDINATOR_STATUS" in workflow
     assert "RECONCILED_STATUS" in workflow
+    assert "-c '.[] | select((.body // \"\") | contains($issue) or contains($run))" in workflow
 
 
 def test_fallback_push_is_limited_to_validated_target_repository():

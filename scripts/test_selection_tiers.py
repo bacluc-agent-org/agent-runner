@@ -204,6 +204,15 @@ def test_opencode_selection_skips_openai_without_aisix():
     assert 'grep -Ev "$fallback_deny_re" "$available_models_file"' in fallback
 
 
+def test_opencode_discovery_receives_only_allowed_models():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+    discovery = opencode[opencode.index('discovery_available_models=') : opencode.index('stop_token="$(openssl rand -hex 32)"', opencode.index('discovery_available_models='))]
+    assert 'discovery_available_models="$(grep -Ev "$deny_re" "$available_models_file" || true)"' in discovery
+    assert '"$discovery_available_models"' in discovery
+    assert '"$AVAILABLE_MODELS"' not in discovery
+
+
 def test_selection_tail_requires_fast_tool_free_selection():
     tail = (Path(__file__).parents[1] / "scripts/issue-selection-tail.txt").read_text()
     agent = (Path(__file__).parents[1] / ".opencode/agent/issue-selector.md").read_text()

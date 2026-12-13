@@ -1098,7 +1098,7 @@ class TestMarkFailed:
             return merged
 
         monkeypatch.setattr(model_availability, "update_cache", fake_update)
-        model_availability.mark_failed("3", model="a/x")
+        assert model_availability.mark_failed("3", model="a/x") is True
         assert captured["a/x"]["ok"] is False
         assert "reason" not in captured["a/x"]
         assert captured["b/y"] == {"ok": True, "checked": "old"}
@@ -1119,11 +1119,15 @@ class TestMarkFailed:
             return merged
 
         monkeypatch.setattr(model_availability, "update_cache", fake_update)
-        model_availability.mark_failed("3", provider="prov")
+        assert model_availability.mark_failed("3", provider="prov") is True
         assert captured["prov/a"]["ok"] is False
         assert captured["prov/b"]["ok"] is False
         assert captured["provider/a"]["ok"] is True
         assert captured["standalone"]["ok"] is True
+
+    def test_reports_cache_update_failure(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "update_cache", lambda issue, mutate: None)
+        assert model_availability.mark_failed("3", model="a/x") is False
 
 
 class TestCli:
@@ -1133,7 +1137,7 @@ class TestCli:
         monkeypatch.setattr(
             model_availability,
             "mark_failed",
-            lambda issue, model=None, provider=None: calls.append((issue, model, provider)),
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)) or True,
         )
         assert model_availability.cli(["--mark-failed", "--model", "a/x"]) == 0
         assert calls == [("7", "a/x", None)]
@@ -1144,10 +1148,15 @@ class TestCli:
         monkeypatch.setattr(
             model_availability,
             "mark_failed",
-            lambda issue, model=None, provider=None: calls.append((issue, model, provider)),
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)) or True,
         )
         assert model_availability.cli(["--mark-failed", "--provider", "prov"]) == 0
         assert calls == [("7", None, "prov")]
+
+    def test_mark_failed_returns_failure_when_cache_update_fails(self, monkeypatch):
+        monkeypatch.setenv("MODEL_AVAILABILITY_CACHE_ISSUE", "7")
+        monkeypatch.setattr(model_availability, "mark_failed", lambda issue, **kwargs: False)
+        assert model_availability.cli(["--mark-failed", "--model", "a/x"]) == 1
 
 
 class TestModelsEndpointFor:

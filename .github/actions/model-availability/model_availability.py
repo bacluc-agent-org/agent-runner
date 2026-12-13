@@ -176,7 +176,7 @@ def update_cache(cache_issue: str, mutate) -> dict | None:
     return None
 
 
-def mark_failed(cache_issue: str, *, model: str | None = None, provider: str | None = None) -> None:
+def mark_failed(cache_issue: str, *, model: str | None = None, provider: str | None = None) -> bool:
     checked = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def mutate(cache: dict) -> dict:
@@ -191,7 +191,7 @@ def mark_failed(cache_issue: str, *, model: str | None = None, provider: str | N
             }
         return {**cache, model: {"ok": False, "checked": checked}}
 
-    update_cache(cache_issue, mutate)
+    return update_cache(cache_issue, mutate) is not None
 
 
 def is_whitelisted(model_id: str, patterns: list[str]) -> bool:
@@ -594,11 +594,10 @@ def cli(argv: list[str]) -> int:
         print("warning: no cache issue resolved; cache not updated", file=sys.stderr)
         return 0
     if args.provider:
-        mark_failed(cache_issue, provider=args.provider)
-    elif args.model:
-        mark_failed(cache_issue, model=args.model)
-    else:
-        print("warning: --mark-failed requires --model or --provider", file=sys.stderr)
+        return 0 if mark_failed(cache_issue, provider=args.provider) else 1
+    if args.model:
+        return 0 if mark_failed(cache_issue, model=args.model) else 1
+    print("warning: --mark-failed requires --model or --provider", file=sys.stderr)
     return 0
 
 

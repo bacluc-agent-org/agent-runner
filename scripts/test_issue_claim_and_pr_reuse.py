@@ -183,6 +183,51 @@ def test_existing_target_gated_steps_keep_their_conditions():
         assert f"if: {TARGET_GATED}" in _step_block(name)
 
 
+def _run_push_step(branch=None, detached=False):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        workspace = root / "workspace"
+        remote = root / "remote.git"
+        subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+        subprocess.run(["git", "init", str(workspace)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(workspace), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(workspace), "config", "user.name", "Test"], check=True)
+        (workspace / "tracked.txt").write_text("before\n")
+        subprocess.run(["git", "-C", str(workspace), "add", "tracked.txt"], check=True)
+        subprocess.run(["git", "-C", str(workspace), "commit", "-m", "initial"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(workspace), "branch", "-M", "main"], check=True)
+        subprocess.run(["git", "-C", str(workspace), "remote", "add", "origin", str(remote)], check=True)
+        if branch:
+            subprocess.run(["git", "-C", str(workspace), "checkout", "-b", branch], check=True, capture_output=True)
+        (workspace / "tracked.txt").write_text("after\n")
+        if detached:
+            commit = subprocess.check_output(["git", "-C", str(workspace), "rev-parse", "HEAD"], text=True).strip()
+            subprocess.run(["git", "-C", str(workspace), "checkout", "--detach", commit], check=True, capture_output=True)
+        environment = {
+            "GITHUB_WORKSPACE": str(workspace),
+            "GITHUB_RUN_ID": "12345",
+        }
+        result, outputs, _ = _run(_step_body("Ensure work is pushed"), extra_env=environment)
+        pushed = subprocess.check_output(["git", "--git-dir", str(remote), "for-each-ref", "--format=%(refname:short)", "refs/heads"], text=True)
+        return result, outputs, pushed
+
+
+def test_push_step_preserves_dirty_existing_branch():
+    result, outputs, pushed = _run_push_step(branch="feature/issue-99")
+    assert result.returncode == 0, result.stderr
+    assert "feature/issue-99" in pushed
+    assert "agent-run/99-12345" not in pushed
+    assert "branch_name=feature/issue-99" in outputs
+
+
+def test_push_step_uses_generated_branch_for_main_and_detached_work():
+    for detached in (False, True):
+        result, outputs, pushed = _run_push_step(detached=detached)
+        assert result.returncode == 0, result.stderr
+        assert "agent-run/99-12345" in pushed
+        assert "branch_name=agent-run/99-12345" in outputs
+
+
 def test_claim_labels_the_issue_and_reports_success():
     result, outputs, calls = _run(_step_body("Claim the issue for this run"))
     assert result.returncode == 0, result.stderr

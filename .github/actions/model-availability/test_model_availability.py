@@ -936,6 +936,141 @@ class TestWriteCache:
         assert "gh: not authenticated (add-mask)" in capsys.readouterr().err
 
 
+class TestUpdateCache:
+    def test_writes_when_body_is_unchanged(self, monkeypatch):
+        monkeypatch.setattr(
+            model_availability,
+            "read_cache_raw",
+            lambda issue: '{"a": {"ok": true, "checked": "old"}}',
+        )
+        written = []
+        monkeypatch.setattr(
+            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+        )
+        merged = model_availability.update_cache(
+            "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
+        )
+        assert merged == {
+            "a": {"ok": True, "checked": "old"},
+            "b": {"ok": True, "checked": "new"},
+        }
+        assert written == [merged]
+
+    def test_retries_and_preserves_concurrent_entries(self, monkeypatch):
+        bodies = iter(
+            [
+                '{"a": {"ok": true, "checked": "old"}}',
+                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
+                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
+                '{"a": {"ok": true, "checked": "old"}, "concurrent": {"ok": true, "checked": "c"}}',
+            ]
+        )
+        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: next(bodies))
+        written = []
+        monkeypatch.setattr(
+            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+        )
+        merged = model_availability.update_cache(
+            "3", lambda cache: {**cache, "b": {"ok": True, "checked": "new"}}
+        )
+        assert merged["concurrent"] == {"ok": True, "checked": "c"}
+        assert written == [merged]
+
+    def test_retry_exhaustion_does_not_write_stale_cache(self, monkeypatch, capsys):
+        reads = {"count": 0}
+
+        def changing_read(issue):
+            reads["count"] += 1
+            return f'{{"version": {reads["count"]}}}'
+
+        monkeypatch.setattr(model_availability, "read_cache_raw", changing_read)
+        written = []
+        monkeypatch.setattr(
+            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+        )
+        assert model_availability.update_cache("3", lambda cache: cache) is None
+        assert written == []
+        assert reads["count"] == model_availability.CAS_MAX_ATTEMPTS * 2
+        assert "changed concurrently" in capsys.readouterr().err
+
+    def test_initial_read_failure_does_not_write(self, monkeypatch, capsys):
+        monkeypatch.setattr(model_availability, "read_cache_raw", lambda issue: None)
+        written = []
+        monkeypatch.setattr(
+            model_availability, "write_cache", lambda issue, cache: written.append(cache)
+        )
+        assert model_availability.update_cache("3", lambda cache: cache) is None
+        assert written == []
+        assert "could not read cache issue" in capsys.readouterr().err
+
+
+class TestMarkFailed:
+    def test_marks_one_model_only(self, monkeypatch):
+        captured = {}
+
+        def fake_update(issue, mutate):
+            merged = mutate(
+                {
+                    "a/x": {"ok": True, "checked": "old"},
+                    "b/y": {"ok": True, "checked": "old"},
+                }
+            )
+            captured.update(merged)
+            return merged
+
+        monkeypatch.setattr(model_availability, "update_cache", fake_update)
+        model_availability.mark_failed("3", model="a/x")
+        assert captured["a/x"]["ok"] is False
+        assert "reason" not in captured["a/x"]
+        assert captured["b/y"] == {"ok": True, "checked": "old"}
+
+    def test_marks_provider_entries_only(self, monkeypatch):
+        captured = {}
+
+        def fake_update(issue, mutate):
+            merged = mutate(
+                {
+                    "prov/a": {"ok": True, "checked": "old"},
+                    "prov/b": {"ok": True, "checked": "old"},
+                    "provider/a": {"ok": True, "checked": "old"},
+                    "standalone": {"ok": True, "checked": "old"},
+                }
+            )
+            captured.update(merged)
+            return merged
+
+        monkeypatch.setattr(model_availability, "update_cache", fake_update)
+        model_availability.mark_failed("3", provider="prov")
+        assert captured["prov/a"]["ok"] is False
+        assert captured["prov/b"]["ok"] is False
+        assert captured["provider/a"]["ok"] is True
+        assert captured["standalone"]["ok"] is True
+
+
+class TestCli:
+    def test_mark_failed_routes_to_model(self, monkeypatch):
+        monkeypatch.setenv("MODEL_AVAILABILITY_CACHE_ISSUE", "7")
+        calls = []
+        monkeypatch.setattr(
+            model_availability,
+            "mark_failed",
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)),
+        )
+        assert model_availability.cli(["--mark-failed", "--model", "a/x"]) == 0
+        assert calls == [("7", "a/x", None)]
+
+    def test_mark_failed_routes_to_provider(self, monkeypatch):
+        monkeypatch.setenv("MODEL_AVAILABILITY_CACHE_ISSUE", "7")
+        calls = []
+        monkeypatch.setattr(
+            model_availability,
+            "mark_failed",
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)),
+        )
+        assert model_availability.cli(["--mark-failed", "--provider", "prov"]) == 0
+        assert calls == [("7", None, "prov")]
+
+
 class TestModelsEndpointFor:
     def test_openai_style(self):
         assert (
@@ -1454,24 +1589,40 @@ class TestMainDiscoveryTimeout:
 
 
 class TestMainReReadsCache:
-    def test_reread_preserves_concurrent_updates(self, monkeypatch):
+    def test_cas_exhaustion_falls_back_to_local_merge_for_outputs(self, monkeypatch):
         monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "3")
-        reads = iter(
-            [
-                {},
-                {"model-a": {"ok": True, "checked": "2026-09-12T00:00:00Z"}},
-            ]
-        )
-        monkeypatch.setattr(model_availability, "read_cache", lambda issue: next(reads))
-        monkeypatch.setattr(model_availability, "discover_models", lambda: ([], {}))
-        monkeypatch.setattr(model_availability, "probe_candidates", lambda c, w: {})
-        written = {}
         monkeypatch.setattr(
-            model_availability, "write_cache", lambda issue, cache: written.update(cache)
+            model_availability,
+            "read_cache",
+            lambda issue: {"model-a": {"ok": True, "checked": "2026-09-12T00:00:00Z"}},
         )
-        monkeypatch.setattr(model_availability, "write_outputs", lambda *a: None)
+        monkeypatch.setattr(model_availability, "discover_models", lambda: ([], {}))
+        monkeypatch.setattr(
+            model_availability, "build_candidates", lambda *args: ["model-b"]
+        )
+        monkeypatch.setattr(model_availability, "select_pending", lambda *args: (["model-b"], 0))
+        monkeypatch.setattr(
+            model_availability, "probe_candidates", lambda candidates, work_dir: {"model-b": True}
+        )
+        monkeypatch.setattr(model_availability, "update_cache", lambda issue, mutate: None)
+        outputs = []
+        monkeypatch.setattr(model_availability, "write_outputs", lambda *args: outputs.append(args))
         assert model_availability.main() == 0
-        assert "model-a" in written
+        assert "model-a" in outputs[0][1]
+        assert outputs[0][1]["model-b"]["ok"] is True
+
+
+class TestWorkflowFailureWriters:
+    def test_workflows_route_failures_through_mark_failed_cli(self):
+        root = Path(__file__).parents[3]
+        opencode = (root / ".github/workflows/opencode.yml").read_text()
+        hourly = (root / ".github/workflows/hourly-issue.yml").read_text()
+        assert 'python3 "$script" --mark-failed --provider "$FATAL_PROVIDER"' in opencode
+        assert 'python3 "$script" --mark-failed --model "$MODEL"' in opencode
+        assert 'python3 "$script" --mark-failed --provider "$fatal_provider"' in hourly
+        assert 'python3 "$script" --mark-failed --model "$MODEL"' in hourly
+        assert 'gh issue edit "$CACHE_ISSUE"' not in opencode
+        assert 'gh issue edit "$CACHE_ISSUE"' not in hourly
 
 
 class TestRefineIssuesExitCode:

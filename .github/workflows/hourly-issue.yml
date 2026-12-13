@@ -315,12 +315,9 @@ jobs:
         shell: bash
         env:
           MODEL: ${{ steps.pick.outputs.selection_model }}
-          CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
-          cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
-          checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           fatal_model=""
           fatal_reason=""
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
@@ -331,14 +328,12 @@ jobs:
           fi
           fatal_provider="${fatal_model%/*}"
           MODEL="${fatal_model:-$MODEL}"
+          script=.github/actions/model-availability/model_availability.py
           if [[ "$fatal_reason" == balance || "$fatal_reason" == auth ]]; then
-            new_cache=$(echo "$cache_json" | jq --arg provider "$fatal_provider" --arg checked "$checked" \
-              'with_entries(if (.key | split("/")[0]) == $provider then .value = {"ok": false, "checked": $checked} else . end)')
+            python3 "$script" --mark-failed --provider "$fatal_provider"
           else
-            new_cache=$(echo "$cache_json" | jq --arg model "$MODEL" --arg checked "$checked" \
-              '. + {($model): {"ok": false, "checked": $checked}}')
+            python3 "$script" --mark-failed --model "$MODEL"
           fi
-          gh issue edit "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --body "$new_cache" || true
 
       - name: Dump debug output
         if: always()

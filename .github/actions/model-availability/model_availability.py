@@ -53,11 +53,6 @@ def issue_repo() -> str:
     return os.environ.get("ISSUE_REPOSITORY", "")
 
 
-def repo_flag() -> list[str]:
-    repo = issue_repo().strip()
-    return ["-R", repo] if repo else []
-
-
 def resolve_cache_issue() -> str | None:
     """Cache issue number: MODEL_AVAILABILITY_CACHE_ISSUE env, else auto-detect by title."""
     env_issue = os.environ.get("MODEL_AVAILABILITY_CACHE_ISSUE", "").strip()

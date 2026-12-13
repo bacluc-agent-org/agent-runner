@@ -315,6 +315,7 @@ jobs:
         shell: bash
         env:
           MODEL: ${{ steps.pick.outputs.selection_model }}
+          CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
@@ -330,9 +331,9 @@ jobs:
           MODEL="${fatal_model:-$MODEL}"
           script=.github/actions/model-availability/model_availability.py
           if [[ "$fatal_reason" == balance || "$fatal_reason" == auth ]]; then
-            python3 "$script" --mark-failed --provider "$fatal_provider"
+            python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --provider "$fatal_provider"
           else
-            python3 "$script" --mark-failed --model "$MODEL"
+            python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --model "$MODEL"
           fi
 
       - name: Dump debug output

@@ -1131,6 +1131,17 @@ class TestMarkFailed:
 
 
 class TestCli:
+    def test_mark_failed_prefers_explicit_cache_issue(self, monkeypatch):
+        monkeypatch.delenv("MODEL_AVAILABILITY_CACHE_ISSUE", raising=False)
+        calls = []
+        monkeypatch.setattr(
+            model_availability,
+            "mark_failed",
+            lambda issue, model=None, provider=None: calls.append((issue, model, provider)) or True,
+        )
+        assert model_availability.cli(["--mark-failed", "--cache-issue", "11", "--model", "a/x"]) == 0
+        assert calls == [("11", "a/x", None)]
+
     def test_mark_failed_routes_to_model(self, monkeypatch):
         monkeypatch.setenv("MODEL_AVAILABILITY_CACHE_ISSUE", "7")
         calls = []
@@ -1686,10 +1697,11 @@ class TestWorkflowFailureWriters:
         root = Path(__file__).parents[3]
         opencode = (root / ".github/workflows/opencode.yml").read_text()
         hourly = (root / ".github/workflows/hourly-issue.yml").read_text()
-        assert 'python3 "$script" --mark-failed --provider "$FATAL_PROVIDER"' in opencode
-        assert 'python3 "$script" --mark-failed --model "$MODEL"' in opencode
-        assert 'python3 "$script" --mark-failed --provider "$fatal_provider"' in hourly
-        assert 'python3 "$script" --mark-failed --model "$MODEL"' in hourly
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --provider "$FATAL_PROVIDER"' in opencode
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --model "$MODEL"' in opencode
+        assert 'CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}' in hourly
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --provider "$fatal_provider"' in hourly
+        assert 'python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --model "$MODEL"' in hourly
         assert 'gh issue edit "$CACHE_ISSUE"' not in opencode
         assert 'gh issue edit "$CACHE_ISSUE"' not in hourly
 

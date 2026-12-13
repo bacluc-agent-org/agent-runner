@@ -565,9 +565,9 @@ jobs:
           set -Eeuo pipefail
           script=.github/actions/model-availability/model_availability.py
           if [[ "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ]]; then
-            python3 "$script" --mark-failed --provider "$FATAL_PROVIDER"
+            python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --provider "$FATAL_PROVIDER"
           else
-            python3 "$script" --mark-failed --model "$MODEL"
+            python3 "$script" --mark-failed --cache-issue "$CACHE_ISSUE" --model "$MODEL"
           fi
 
       - name: Dump debug output

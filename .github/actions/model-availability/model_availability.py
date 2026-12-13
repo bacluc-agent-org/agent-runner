@@ -584,12 +584,13 @@ def main() -> int:
 def cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mark-failed", action="store_true")
+    parser.add_argument("--cache-issue")
     parser.add_argument("--model")
     parser.add_argument("--provider")
     args = parser.parse_args(argv)
     if not args.mark_failed:
         return main()
-    cache_issue = resolve_cache_issue()
+    cache_issue = args.cache_issue or resolve_cache_issue()
     if cache_issue is None:
         print("warning: no cache issue resolved; cache not updated", file=sys.stderr)
         return 0

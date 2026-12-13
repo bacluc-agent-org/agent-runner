@@ -20,6 +20,20 @@ commands and ordinary REST `gh api` endpoints. Never call GraphQL directly excep
 repository's approved guarded path documented below for project item positioning.
 Print concise inspection and dispatch results so the workflow log is useful.
 
+## Discovery
+
+Resolve a standing issue by exact title before creating or adding anything. List
+open issues in the todo repository with exactly:
+
+```bash
+gh issue list -R "$ISSUE_REPOSITORY" --state open --search "<exact title> in:title" --json number,title,labels,url
+```
+
+Select only the first entry whose `title` exactly equals the requested title;
+ignore near, substring, or fuzzy matches. Reuse that issue. Create a new issue
+only when no open issue's title exactly equals the requested title. A reused
+issue still follows the cadence rule below.
+
 The project has one status: `backlog`. Ensure the standing issues are on this
 project and preserve their priority order. A completed item moves to the end
 of the backlog. If the top item is explicitly deferred or not due yet, swap it with

@@ -321,6 +321,13 @@ def test_push_step_uses_push_remote_for_repository_slug():
     assert "fetch-owner/fetch-repo|feature/repo-a" not in outputs
 
 
+def test_push_step_tokenizes_the_configured_push_remote_on_fallback():
+    body = _step_body("Ensure work is pushed")
+    assert 'token_url="${push_url/https:\\/\\//https:\\/\\/x-access-token:${GITHUB_TOKEN}@}"' in body
+    assert 'git remote set-url --push origin "$token_url"' in body
+    assert 'token_url="${remote_url/https:' not in body
+
+
 def test_claim_labels_the_issue_and_reports_success():
     result, outputs, calls = _run(_step_body("Claim the issue for this run"))
     assert result.returncode == 0, result.stderr

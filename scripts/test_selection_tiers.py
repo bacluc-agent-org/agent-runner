@@ -204,6 +204,22 @@ def test_opencode_selection_skips_openai_without_aisix():
     assert 'grep -Ev "$fallback_deny_re" "$available_models_file"' in fallback
 
 
+def test_opencode_prefers_paid_models_before_free_big_pickle():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+    preferred = opencode[
+        opencode.index("for candidate in ") : opencode.index("; do", opencode.index("for candidate in "))
+    ]
+    assert (
+        preferred.index("'opencode-go-openai/qwen3.8-flash'")
+        < preferred.index('"${openai_models[@]}"')
+        < preferred.index("'opencode/big-pickle'")
+    )
+    openai_case = opencode[opencode.index("openai/*)") : opencode.index(";;", opencode.index("openai/*)"))]
+    assert '[[ -z "${AISIX_PROXY_URL:-}" || -z "${AISIX_CALLER_KEY:-}" ]]' in openai_case
+    assert "auth.json" not in openai_case
+
+
 def test_opencode_discovery_receives_only_allowed_models():
     root = Path(__file__).parents[1]
     opencode = (root / ".github/workflows/opencode.yml").read_text()

@@ -249,10 +249,10 @@ jobs:
           mapfile -t free_models < <(grep -E '^(opencode|openrouter)/[^[:space:]]+(-free|:free)$' "$available_models_file" | grep -Ev "$deny_re" | awk '!seen[$0]++')
           mapfile -t openai_models < <(grep -E '^openai/' "$available_models_file" | grep -Ev "$deny_re" | awk '!seen[$0]++')
           for candidate in \
-            'opencode/big-pickle' \
             'opencode-go-openai/qwen3.8-flash' \
             'opencode-go-openai-2/qwen3.8-flash' \
             "${openai_models[@]}" \
+            'opencode/big-pickle' \
             "${free_models[@]}"; do
             case "$candidate" in
               opencode-go-openai/qwen3.8-flash)
@@ -269,8 +269,7 @@ jobs:
                 [[ -n "$OPENROUTER_API_KEY" ]] || continue
                 ;;
               openai/*)
-                if [[ ! -s "$HOME/.local/share/opencode/auth.json" ]] \
-                  || ! jq -e '.openai.type == "oauth" and .openai.access != "" and .openai.refresh != ""' "$HOME/.local/share/opencode/auth.json" >/dev/null; then
+                if [[ -z "${AISIX_PROXY_URL:-}" || -z "${AISIX_CALLER_KEY:-}" ]]; then
                   continue
                 fi
                 ;;

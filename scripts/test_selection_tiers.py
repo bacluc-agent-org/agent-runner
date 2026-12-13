@@ -181,6 +181,25 @@ def test_setup_opencode_refreshes_tokens_outside_opencode_and_starts_aisix():
     assert "Materialize OpenCode auth" not in setup
 
 
+def test_setup_opencode_degrades_when_oauth_refresh_fails():
+    root = Path(__file__).parents[1]
+    setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
+    assert "::warning::ChatGPT OAuth refresh failed; continuing without AISIX/OpenAI models" in setup
+    assert 'rm -f "$RUNNER_TEMP/chatgpt-oauth.json"' in setup
+    assert "printf 'OPENAI_ACCESS_TOKEN=\\n'" in setup
+    assert "printf 'OPENAI_REFRESH_TOKEN=\\n'" in setup
+    assert "printf 'OPENCODE_AUTH_CONTENT=\\n'" in setup
+    failure = setup[setup.index("if ! OPENAI_REFRESH_TOKEN=") : setup.index("AISIX_CALLER_KEY=")]
+    assert "exit 0" in failure
+    assert "CHATGPT_ACCESS_TOKEN" not in failure
+
+
+def test_opencode_selection_skips_openai_without_aisix():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+    assert '[[ -n "${AISIX_PROXY_URL:-}" ]] || deny_re="${deny_re}|^openai/"' in opencode
+
+
 def test_selection_tail_requires_fast_tool_free_selection():
     tail = (Path(__file__).parents[1] / "scripts/issue-selection-tail.txt").read_text()
     agent = (Path(__file__).parents[1] / ".opencode/agent/issue-selector.md").read_text()

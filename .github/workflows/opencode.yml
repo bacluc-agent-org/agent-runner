@@ -742,8 +742,8 @@ jobs:
             push_url="${push_url:-$remote_url}"
             git push -u origin "$work_branch" 2>/dev/null || {
               # If origin push fails, try with token
-              token_url="${remote_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
-              git remote set-url origin "$token_url"
+              token_url="${push_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
+              git remote set-url --push origin "$token_url"
               git push -u origin "$work_branch"
             }
             remote_slug="$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"

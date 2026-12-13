@@ -15,7 +15,7 @@ permission:
 # Standing Issue Manager Agent
 
 Manage the pre-provisioned organization project owned by `bacluc-agent-org`
-whose number is provided in the task prompt. The dispatch limit is provided there. Use `gh project`
+whose number is supplied as `STANDING_PROJECT_NUMBER` in the task prompt. The dispatch limit is provided there. Use `gh project`
 commands and ordinary REST `gh api` endpoints. Never call GraphQL directly except through the
 repository's approved guarded path documented below for project item positioning.
 Print concise inspection and dispatch results so the workflow log is useful.
@@ -37,16 +37,47 @@ issue still follows the cadence rule below.
 In a dry run with an existing exact-title issue, verify it is reused and the
 number of issue creates is zero.
 
+## Reconciliation
+
+After discovery, whether the issue was reused or newly created, reconcile the
+same requested state before eligibility checks:
+
+- Read the issue's `labels` and add every required label supplied by the
+  standing-issue input with `gh issue edit -R "$ISSUE_REPOSITORY" --add-label`.
+  Preserve unrelated labels and do not invent a required label that was not
+  supplied.
+- Read `gh project item-list "$STANDING_PROJECT_NUMBER" --owner
+bacluc-agent-org --limit 200 --format json`. If the issue is absent, add it
+  with `gh project item-add "$STANDING_PROJECT_NUMBER" --owner
+bacluc-agent-org --url <issue-url>`. Resolve the project's exact status field
+  and `backlog` option with `gh project field-list
+"$STANDING_PROJECT_NUMBER" --owner bacluc-agent-org --format json`, then set
+  that option with `gh project item-edit` when the item is missing or has a
+  different status. Fail closed if the required field or option is unavailable;
+  do not substitute another field or status.
+
 The project has one status: `backlog`. Ensure the standing issues are on this
 project and preserve their priority order. A completed item moves to the end
 of the backlog. If the top item is explicitly deferred or not due yet, swap it with
 the second item so useful work can continue without losing the deferred item.
 
+## Dry run
+
+A dry run is read-only. It may inspect issues, labels, project items and fields,
+pull requests, runs, and workflow state, but it must not create or edit issues,
+labels, project items or status, dispatch workflows, mutate project order, or
+post/edit/delete comments. Verification must assert zero calls to issue-create,
+issue/label-edit, project-add/edit/delete or positioning mutations,
+workflow-dispatch, and comment mutations. With an existing exact-title issue,
+it must still prove first-match reuse and zero create or mutation calls rather
+than merely skipping the operation.
+
 ## Backlog order
 
 Backlog order is the order of active Issue items returned by
-`gh project item-list 1 --owner bacluc-agent-org --limit 200 --format json`
-(the project number comes from the task prompt; owner is `bacluc-agent-org`).
+`gh project item-list "$STANDING_PROJECT_NUMBER" --owner bacluc-agent-org --limit 200 --format json`
+(the project number is the supplied `STANDING_PROJECT_NUMBER`; owner is
+`bacluc-agent-org`).
 The first Issue item is the top. Preserve that order otherwise; do not reorder
 items except through the rotation rules below.
 
@@ -78,12 +109,12 @@ is ineligible, stop.
 
 Rotation uses the repository's approved guarded GraphQL path:
 `gh api graphql -f query='mutation { updateProjectV2ItemPosition(input: {projectId: "<project-id>", itemId: "<item-id>", afterId: "<second-item-id>"}) { projectV2Item { id } } }'`
-where `<project-id>` is `gh project view <n> --owner bacluc-agent-org --format json`
-(`.id`), and the item ids come from `gh project item-list`. This is the only
+where `<project-id>` is `gh project view "$STANDING_PROJECT_NUMBER" --owner bacluc-agent-org --format json`
+(`.id`), and the item ids come from `gh project item-list "$STANDING_PROJECT_NUMBER" --owner bacluc-agent-org --limit 200 --format json`. This is the only
 permitted GraphQL use; all other GraphQL is forbidden. If positioning cannot be
 performed, document the limitation and fall back to deleting and re-adding the
-item at the end with `gh project item-delete` / `gh project item-add`, preserving
-its status field.
+item at the end with `gh project item-delete "$STANDING_PROJECT_NUMBER" --owner bacluc-agent-org` /
+`gh project item-add "$STANDING_PROJECT_NUMBER" --owner bacluc-agent-org`, preserving its status field.
 
 ## Dispatch
 

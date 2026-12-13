@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Probe model availability and merge results into the cache issue."""
 
+import argparse
 import concurrent.futures
 import json
 import os
@@ -34,6 +35,7 @@ PROBE_TIMEOUT_SECONDS = 30
 PROBE_BUDGET = 30
 PROBE_PROMPT = "Respond with exactly OK."
 CACHE_ISSUE_TITLE = "model-discovery cache"
+CAS_MAX_ATTEMPTS = 3
 DISCOVERY_TIMEOUT_SECONDS = 120
 DISCOVERY_TIMED_OUT = False
 GITHUB_ISSUE_BODY_LIMIT = 65536
@@ -70,15 +72,25 @@ def resolve_cache_issue() -> str | None:
         return None
 
 
-def read_cache(cache_issue: str) -> dict:
+def parse_cache(body: str | None) -> dict:
     try:
-        body = run_gh(
+        cache = json.loads(body) if body is not None else None
+        return cache if isinstance(cache, dict) else {}
+    except (json.JSONDecodeError, TypeError):
+        return {}
+
+
+def read_cache_raw(cache_issue: str) -> str | None:
+    try:
+        return run_gh(
             "issue", "view", str(cache_issue), *repo_flag(), "--json", "body", "--jq", ".body"
         )
-        cache = json.loads(body)
-        return cache if isinstance(cache, dict) else {}
     except Exception:
-        return {}
+        return None
+
+
+def read_cache(cache_issue: str) -> dict:
+    return parse_cache(read_cache_raw(cache_issue))
 
 
 def write_cache(cache_issue: str, cache: dict) -> None:
@@ -97,6 +109,46 @@ def write_cache(cache_issue: str, cache: dict) -> None:
             f"warning: failed to write cache issue {cache_issue}: {e}: {getattr(e, 'stderr', '') or ''}",
             file=sys.stderr,
         )
+
+
+def update_cache(cache_issue: str, mutate) -> dict | None:
+    for _ in range(CAS_MAX_ATTEMPTS):
+        snapshot = read_cache_raw(cache_issue)
+        if snapshot is None:
+            print(
+                f"warning: could not read cache issue {cache_issue}; cache not updated",
+                file=sys.stderr,
+            )
+            return None
+        new_cache = mutate(parse_cache(snapshot))
+        if read_cache_raw(cache_issue) != snapshot:
+            continue
+        write_cache(cache_issue, new_cache)
+        return new_cache
+    print(
+        f"warning: cache issue {cache_issue} changed concurrently "
+        f"{CAS_MAX_ATTEMPTS} times; cache not updated",
+        file=sys.stderr,
+    )
+    return None
+
+
+def mark_failed(cache_issue: str, *, model: str | None = None, provider: str | None = None) -> None:
+    checked = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def mutate(cache: dict) -> dict:
+        if provider is not None:
+            return {
+                key: (
+                    {"ok": False, "checked": checked}
+                    if key.split("/")[0] == provider
+                    else value
+                )
+                for key, value in cache.items()
+            }
+        return {**cache, model: {"ok": False, "checked": checked}}
+
+    update_cache(cache_issue, mutate)
 
 
 def is_whitelisted(model_id: str, patterns: list[str]) -> bool:
@@ -474,12 +526,11 @@ def main() -> int:
         fresh = len(candidates) - skipped
         print(f"probe results: 0 checked, 0 ok, 0 failed ({fresh} candidates fresh)")
     checked = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    # Re-read the cache right before updating to avoid clobbering concurrent runs' updates
     if cache_issue is not None:
-        cache = read_cache(cache_issue) or cache
-    cache = merge_results(cache, results, checked)
-    if cache_issue is not None:
-        write_cache(cache_issue, cache)
+        merged = update_cache(cache_issue, lambda current: merge_results(current, results, checked))
+        cache = merged if merged is not None else merge_results(cache, results, checked)
+    else:
+        cache = merge_results(cache, results, checked)
     available = available_models(cache, whitelisted_models, provider_models)
     write_outputs(cache_issue, cache, available)
     print("Available models:")
@@ -487,5 +538,26 @@ def main() -> int:
     return 0
 
 
+def cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mark-failed", action="store_true")
+    parser.add_argument("--model")
+    parser.add_argument("--provider")
+    args = parser.parse_args(argv)
+    if not args.mark_failed:
+        return main()
+    cache_issue = resolve_cache_issue()
+    if cache_issue is None:
+        print("warning: no cache issue resolved; cache not updated", file=sys.stderr)
+        return 0
+    if args.provider:
+        mark_failed(cache_issue, provider=args.provider)
+    elif args.model:
+        mark_failed(cache_issue, model=args.model)
+    else:
+        print("warning: --mark-failed requires --model or --provider", file=sys.stderr)
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli(sys.argv[1:]))

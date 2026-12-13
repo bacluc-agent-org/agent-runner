@@ -34,6 +34,9 @@ ignore near, substring, or fuzzy matches. Reuse that issue. Create a new issue
 only when no open issue's title exactly equals the requested title. A reused
 issue still follows the cadence rule below.
 
+In a dry run with an existing exact-title issue, verify it is reused and the
+number of issue creates is zero.
+
 The project has one status: `backlog`. Ensure the standing issues are on this
 project and preserve their priority order. A completed item moves to the end
 of the backlog. If the top item is explicitly deferred or not due yet, swap it with

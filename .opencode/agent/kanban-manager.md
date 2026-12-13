@@ -71,8 +71,9 @@ state justified by freshly read evidence. Re-read project state after each recon
 nothing until at most one WIP item remains and its state is consistent. Then consider only the
 highest-priority eligible `refined` item and deduplicate
 before each dispatch against its `agent-running` label, an open PR, and an active `opencode.yml`
-run; print `skip #<n>: <reason>` for every skipped candidate. Dispatch with the supplied issue
-number, an absolute issue URL, `agent=coordinator`, and the absolute repository target. Move the
+run; print `skip #<n>: <reason>` for every skipped candidate. Dispatch the `opencode.yml`
+workflow with the issue number explicitly (`-f issue_number=<number>`), a precise implementation
+prompt, the absolute issue URL, `agent=coordinator`, and the absolute repository target. Move the
 item to `in progress` only after dispatch exits 0. Treat an unsuccessful dispatch as no dispatch;
 do not consume the cap or mark it in progress. Use `MAX_AGENT_DISPATCHES`, defaulting to 5 when
 empty or invalid, and never exceed it.

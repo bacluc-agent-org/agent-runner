@@ -119,7 +119,7 @@ dispatching when no allowed model is available.
   `<details>` fold (reason `too_long`); extra detail goes into a
   `<details>` fold inside the implementation section.
 - `selection_tiers.py` — ranks candidate issues into deterministic selection tiers for the selector.
-- `rewrite_issue_repo_references.py` — rewrites issue/PR references for cross-repo mirrors and dry-runs.
+- `rewrite_issue_repo_references.py` — rewrites current-repo references in todo issue titles/bodies for the cross-repo mirror (historical PR/run links preserved); dry-run by default, `--apply` to edit.
 - `loop_metrics.py` — emits loop-termination metrics from the `LOOP_*`
   environment variables or the `loop-metrics.json` artifact.
 - `update_progress_comment.py` — updates the canonical issue progress comment in place.
@@ -193,7 +193,7 @@ pull requests, and workflow dispatches.
 
 ### Standing-task and research mirrors
 
-- [bacluc-agent-org/agent-runner#173](https://github.com/bacluc-agent-org/agent-runner/issues/173) mirrors [bacluc-agent/agent-todo#76](https://github.com/bacluc-agent/agent-todo/issues/76) (standing task body + never-close marker + newest synthesis comment captured 2026-12-07). Never close it.
+- [bacluc-agent-org/agent-runner#173](https://github.com/bacluc-agent-org/agent-runner/issues/173) mirrors [bacluc-agent/agent-todo#76](https://github.com/bacluc-agent/agent-todo/issues/76) (standing task body + never-close marker + newest synthesis comment 7474390474 captured 2026-12-07). Never close it.
 - [bacluc-agent-org/agent-runner#174](https://github.com/bacluc-agent-org/agent-runner/issues/174) mirrors research-derived [bacluc-agent/agent-todo#227](https://github.com/bacluc-agent/agent-todo/issues/227).
 - [bacluc-agent-org/agent-runner#175](https://github.com/bacluc-agent-org/agent-runner/issues/175) is a **dated** model-discovery cache snapshot of [bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) (captured 2026-12-14T06:58:44Z UTC, 258 entries, 19 `ok:true`).
 

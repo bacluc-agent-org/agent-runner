@@ -288,6 +288,8 @@ Contrast — old code (main): hourly run 34665106771 took **29 min 38 s** in the
 +PROBE_BUDGET = 30
 ```
 
+The PR description links the GitHub Actions runs that prove the change works — this is the convention required by `AGENTS.md` in this repository. The change reduced the model-availability check from ~16–25 min to under 5 min (and often under 1 min) by fixing cache persistence, adding a probe budget, and including OpenRouter free models in selection.
+
 ### Standing research snapshots
 
 These are dated, unedited snapshots of the source issues, not new work items.
@@ -426,12 +428,16 @@ These are dated, unedited snapshots of the source issues, not new work items.
 **Proposed issues for bacluc-agent-org/agent-runner:** 4 proposals above (executable-orchestration accept gate; debate measurement-validity harness; memory operation-level faithfulness; meta-RSI editor-vs-target measurement). None duplicate open [#227](https://github.com/bacluc-agent/agent-todo/issues/227)/[#228](https://github.com/bacluc-agent/agent-todo/issues/228)/[#230](https://github.com/bacluc-agent/agent-todo/issues/230)/[#332](https://github.com/bacluc-agent/agent-todo/issues/332).
 
 **Final note:** _No code, branch, commit, push, or PR was created. Issue #76 remains open and unedited by this run beyond this synthesis comment._
+
+
 ```
 
 ```text
 ## Weekly research note — 2026-12-07 (no delta)
 
 The required 20/20/20 searches, the additional date query (0 results), and checks of [#227](https://github.com/bacluc-agent/agent-todo/issues/227), [#228](https://github.com/bacluc-agent/agent-todo/issues/228), [#230](https://github.com/bacluc-agent/agent-todo/issues/230), and [#332](https://github.com/bacluc-agent/agent-todo/issues/332) found no verified post-cutoff delta beyond the latest [canonical synthesis](https://github.com/bacluc-agent/agent-todo/issues/76#issuecomment-7474390474). COS, Lian, DISSENT, formal stopping, DoubtMem, E2Mem, NovaHarness, Waiting for Gödel, trajectory survey, Agree-or-Ask, EVoDSH, Live-Evo, Paper2Agent, and Agent_REC remain covered as previously recorded; runnable status and licenses are unchanged. Archive #493 has 10 subsequent research/process comments, below the archive threshold, so no archive was created.
+
+
 
 ```
 
@@ -468,11 +474,12 @@ Add a runnable, stdlib-only bounded ReAct loop demo at `scripts/react_loop.py` i
 
 </details>
 
+
 ```
 
 #### Agent-ignore model-cache snapshot #49
 
-[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**. This subsection reproduces the current JSON body from the source issue, whose current API update timestamp is **2026-12-14T03:24:59Z** and which lists **120 entries** (**18** with `"ok": true`), faithfully; the repository's prettier formatting pretty-prints it, and the JSON's per-entry `checked` timestamps are preserved. The similarly numbered [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49) is unrelated: it mirrors research [#76](https://github.com/bacluc-agent/agent-todo/issues/76), not this model cache. Neither source is an implementation request. Do not treat this cache as research-derived or implement it.
+[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**. This subsection reproduces the JSON body captured from the source issue at **2026-12-14T03:24:59Z** (120 entries, 18 with `"ok": true`) as a pinned snapshot; the repository's prettier formatting pretty-prints it, and the JSON's per-entry `checked` timestamps are preserved. The similarly numbered [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49) is unrelated: it mirrors research [#76](https://github.com/bacluc-agent/agent-todo/issues/76), not this model cache. Neither source is an implementation request. Do not treat this cache as research-derived or implement it.
 
 ```json
 {

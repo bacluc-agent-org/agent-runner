@@ -80,8 +80,6 @@ OTP_SELECTORS = [
     'input[data-testid*="code"]',
 ]
 
-TWO_FA_TEXTS = ["Two-factor", "Two-factor authentication", "authenticator"]
-
 def _is_headless() -> bool:
     return os.environ.get("CHATGPT_HEADLESS", "").lower() in ("1", "true")
 
@@ -333,10 +331,6 @@ def _generate_pkce() -> tuple[str, str]:
 
 
 STATE_FILE = Path.home() / ".local" / "share" / "opencode" / "chatgpt-login-state.json"
-
-
-def _state_path() -> Path:
-    return STATE_FILE
 
 
 def _read_state() -> dict | None:

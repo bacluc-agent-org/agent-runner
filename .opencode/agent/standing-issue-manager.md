@@ -50,7 +50,7 @@ Before each decision, read the current top candidate from the supplied issue
 repository:
 
 ```bash
-gh issue view <n> -R <issue-owner>/<issue-repo> --json state,labels,body
+gh issue view state,labels,body < n > -R < issue-owner > / < issue-repo > --json
 gh api --paginate "repos/<issue-owner>/<issue-repo>/issues/<n>/comments?per_page=100"
 ```
 
@@ -76,7 +76,7 @@ from the fixed runner repository and inspecting non-completed runs:
 
 ```bash
 gh api --paginate "repos/bacluc-agent-org/agent-runner/actions/workflows/opencode.yml/runs?event=workflow_dispatch&per_page=100"
-gh run view <run-id> -R bacluc-agent-org/agent-runner --json databaseId,status,workflowName,event,headBranch,url
+gh run view bacluc-agent-org/agent-runner --json databaseId,status,workflowName,event,headBranch,url < run-id > -R
 ```
 
 Never use `--log` for active runs. Associate a run with an item only by the
@@ -160,7 +160,7 @@ this repository (`bacluc-agent-org/agent-runner`), not from the issue
 repository. Run:
 
 ```bash
-gh pr list -R <repo> --state open --limit 100 --json number,url,headRefName,title,body
+gh pr list -R open --limit 100 --json number,url,headRefName,title,body < repo > --state
 ```
 
 Match either branches like `issue-<number>` or `fix/issue-<number>-...` in

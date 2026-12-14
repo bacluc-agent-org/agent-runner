@@ -25,14 +25,18 @@ concise inspection, skip, dispatch, failure, and final-order results.
 
 ## Order and scope
 
-Read the active `Issue` items in the order returned by:
+Read the active project items with this guarded command:
 
 ```bash
-gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json
+items="$(gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json)" || {
+  printf '%s\n' 'project items acquisition failed'
+  exit 1
+}
 ```
 
-If the listing command fails, print `project items acquisition failed` and stop;
-never treat a failure as an empty backlog.
+Parse `$items`. If the listing command exits nonzero, print
+`project items acquisition failed` and stop; never treat a failure as an empty
+backlog.
 
 The commands below use shell variables set from the task, the current project
 item, or the current run: `$project` is the project number, `$issue_repo` is
@@ -43,9 +47,11 @@ the work belongs, `$run_id` is each candidate run's `databaseId` (not this
 manager run's own run), and `$prompt` is the dispatch prompt.
 
 Treat the `.items` array order as backlog order (the REST projectsV2 items
-endpoint currently returns the same order). The first active `Issue` item is the
-top. Filter to `content.type == "Issue"`; never sort by title or number. The
-item `id` is the `PVTI_...` node ID; `content.number`, `content.repository`, and
+endpoint currently returns the same order). Scope is only active `Issue` items
+whose `status` is `Backlog` (the project currently has one status). Filter to
+`content.type == "Issue"` and `status == "Backlog"`, and keep the project
+order; never sort by title or number. The first such item is the top. The item
+`id` is the `PVTI_...` node ID; `content.number`, `content.repository`, and
 `content.url` identify the issue.
 
 The issue repository is the repository supplied in the task prompt; do not
@@ -78,14 +84,21 @@ own execution. Ignore a keyword that appears only in a keyword list, code span,
 quotation, or definition. Ignore progress comments (`<!-- agent-progress -->`)
 as instruction text, but use their timestamps as anchors when needed.
 
-- `weekly` or `once per seven days`: use the newest `<!-- agent-progress -->`
-  comment timestamp as the anchor, or the newest comment timestamp when no
-  progress comment exists; ineligible only if fewer than seven days have
-  elapsed from that anchor.
+Use a comment's `updated_at` as the cadence/deferral anchor. If the issue's
+cadence names a marker (for example `Tested:` on
+https://github.com/bacluc-agent/agent-todo/issues/165 or `Fixed:` on
+https://github.com/bacluc-agent/agent-todo/issues/367), use the newest comment
+whose body starts with that marker; otherwise use the newest
+`<!-- agent-progress -->` comment; otherwise the newest comment. Use
+`created_at` only to select or sort comments, never as the cadence anchor.
+
+- `weekly` or `once per seven days`: ineligible only if fewer than seven days
+  have elapsed since that anchor's `updated_at`.
 - `wait until`, `deferred`, `next eligible`: require an explicit ISO date or
   timestamp; future means ineligible, past means elapsed. If there is no date
-  and the sentence directly says the work is deferred, treat as ineligible;
-  otherwise ignore.
+  and the sentence directly defers the work, treat as ineligible and use the
+  same anchor rule (`updated_at` of the marker/progress/newest comment) as the
+  deferral time; otherwise ignore.
 - `blocked`: if the body or a non-progress comment directly states the work is
   blocked (with or without a date), treat as ineligible; a bare keyword in a
   list, definition, code span, or quotation is not a deferral.
@@ -126,11 +139,18 @@ If it is the only item, do not mutate; end with `no eligible item`.
 
 Track inspected item IDs and inspect each item at most once per run. Add
 dispatched items to the inspected set. Stop when an already-inspected item
-returns to top, the cap is reached, a dispatch or rotation failure occurs, or no
-eligible item remains. Print `no eligible item` whenever the stop reason is that
-no eligible item remains, including a multi-item all-ineligible queue. Do not
-swap the first two back and forth. Do not close issues, edit comments, add or
-remove labels, or remove, re-add, archive, or delete project items.
+returns to top, a dispatch or rotation failure occurs, or no eligible item
+remains. The dispatch cap is evaluated only immediately before a dispatch: a
+reached cap or literal `0` means no dispatch occurs, but inspection and
+rotation still run until an eligible top is found, all items are inspected, or
+a failure occurs.
+
+Print `no eligible item` when no dispatch occurred and every inspected item was
+ineligible, including the multi-item all-ineligible case where the stop reason
+is "already-inspected item returned to top." Do not print `no eligible item`
+after a successful dispatch. Do not swap the first two back and forth. Do not
+close issues, edit comments, add or remove labels, or remove, re-add, archive,
+or delete project items.
 
 ## Guarded project id and position mutation
 
@@ -157,8 +177,12 @@ the item is already last, do not mutate but still print `moved #<n> to end`.
 ## Dispatch
 
 Parse `MAX_AGENT_DISPATCHES` as a non-negative integer: absent, empty, invalid,
-or negative means 5; a received literal `0` disables dispatches but inspection
-and rotation still run. Do not use a defaulting expression that turns zero into 5. When dispatches are disabled, print `dispatches disabled (0)`.
+or negative means 5; a received literal `0` disables dispatches. Do not use a
+defaulting expression that turns zero into 5. Evaluate the cap only immediately
+before a dispatch: when dispatches are disabled or the cap is reached, print
+`dispatches disabled (0)` or the cap reason, do not dispatch, but inspection and
+rotation still run until an eligible top is found, all items are inspected, or a
+failure occurs.
 
 When the top is eligible and the cap is not reached, build the prompt in a
 quoted shell variable only. The prompt must include the canonical absolute
@@ -179,20 +203,29 @@ record the canonical issue URL, and increment the dispatch count. On a nonzero
 exit, print `dispatch failed #<n>`, leave the order unchanged, and stop
 dispatching.
 
-At the end, re-read the project with the same `gh project item-list` command and
-print `final order: <issue numbers in current project order>` and
+At the end, re-read the project with the same guarded `gh project item-list`
+command and print `final order: <issue numbers in current project order>` and
 `dispatched issue URLs: <comma-separated absolute URLs>` (or `none`).
 
 ## PR reuse (do not overwrite)
 
-For each issue, look up its open pull request in the repository where the work
-belongs: the repo named in the issue body or implementation prompt, defaulting
-to this repository when none is named. Never query the issue repository for
-implementation pull requests when it is the todo repository
-`bacluc-agent/agent-todo`; if the issue repository is itself the implementation
-repository (for example when `ISSUE_REPOSITORY` is unset and the workflow
-defaults to `bacluc-agent-org/agent-runner`), it is a valid lookup target. The
-`opencode.yml` workflow is dispatched from this repository
+For each issue, derive the implementation repository: the repo named in the
+issue body or implementation prompt, defaulting to this repository when none is
+named. Never query the issue repository for implementation pull requests when
+it is the todo repository `bacluc-agent/agent-todo`; if the issue repository is
+itself the implementation repository (for example when `ISSUE_REPOSITORY` is
+unset and the workflow defaults to `bacluc-agent-org/agent-runner`), it is a
+valid lookup target.
+
+If the implementation repository is not owned by `BacLuc`, `bacluc-agent`, or
+`bacluc-agent-org`, apply the absolute outsider-repository fork/PR policy: look
+up open pull requests only in `bacluc-agent/<repo-name>` and instruct the
+coordinator to check out, push to, and update only that fork pull request.
+Never query or update the upstream repository for pull requests. For an
+outsider implementation repository, set `$repo` to `bacluc-agent/<repo-name>`
+before the lookup.
+
+The `opencode.yml` workflow is dispatched from this repository
 (`bacluc-agent-org/agent-runner`), not from the issue repository. Run:
 
 ```bash
@@ -221,4 +254,4 @@ items back and forth.
 
 ## Verification
 
-For verification, run the same read-only `gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json` command before and after a test run, record both orders, and confirm that every successful dispatch and every rotated ineligible top moved to the end. Do not use the read-only checks to mutate project state.
+For verification, run the same guarded read-only `gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json` command before and after a test run, record both orders, and confirm that every successful dispatch and every rotated ineligible top moved to the end. Do not use the read-only checks to mutate project state.

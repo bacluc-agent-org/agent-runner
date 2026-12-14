@@ -45,7 +45,7 @@ anything.
    `agent-run/<issue-number>-<run-id>` only as a fallback for uncommitted work.
 
    Standing dispatches claim the issue with `agent-running` for the run too, so the
-   project manager never starts a second run for the same issue, and the runner
+   project manager does not start a second run for the same issue, and the runner
    injects the issue's open pull requests into the prompt so an existing branch is
    reused instead of a duplicate pull request.
 

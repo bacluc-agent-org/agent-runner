@@ -193,7 +193,7 @@ pull requests, and workflow dispatches.
 
 ### Standing-task and research mirrors
 
-- [bacluc-agent-org/agent-runner#173](https://github.com/bacluc-agent-org/agent-runner/issues/173) mirrors [bacluc-agent/agent-todo#76](https://github.com/bacluc-agent/agent-todo/issues/76) (standing task body + never-close marker + newest synthesis comment 7474390474 captured 2026-12-07). Never close it.
+- [bacluc-agent-org/agent-runner#173](https://github.com/bacluc-agent-org/agent-runner/issues/173) mirrors [bacluc-agent/agent-todo#76](https://github.com/bacluc-agent/agent-todo/issues/76) (standing task body + never-close marker + synthesis DELTA comment 7474390474 captured 2026-12-07). Never close it.
 - [bacluc-agent-org/agent-runner#174](https://github.com/bacluc-agent-org/agent-runner/issues/174) mirrors research-derived [bacluc-agent/agent-todo#227](https://github.com/bacluc-agent/agent-todo/issues/227).
 - [bacluc-agent-org/agent-runner#175](https://github.com/bacluc-agent-org/agent-runner/issues/175) is a **dated** model-discovery cache snapshot of [bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) (captured 2026-12-14T06:58:44Z UTC, 258 entries, 19 `ok:true`).
 

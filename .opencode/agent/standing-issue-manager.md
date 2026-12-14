@@ -26,7 +26,7 @@ inspection, skip, dispatch, failure, and final-order results.
 Read the active `Issue` items in exactly this order:
 
 ```bash
-gh project item-list bacluc-agent-org --limit 200 --format json < project > --owner
+gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json
 ```
 
 The first active `Issue` item is the top. Ignore non-`Issue` items. The issue
@@ -77,7 +77,7 @@ Dispatch eligible issues in order, up to `MAX_AGENT_DISPATCHES` (default 5 when
 empty, invalid, or negative; literal `0` disables dispatches):
 
 ```bash
-gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main -f issue_number= agent=coordinator -f "prompt=$prompt" < n > -f
+gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main -f "issue_number=$n" -f "agent=coordinator" -f "prompt=$prompt"
 ```
 
 Build the prompt in a shell variable using quoted expansions only. It must

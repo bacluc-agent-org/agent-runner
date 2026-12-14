@@ -120,7 +120,8 @@ dispatching when no allowed model is available.
   `<details>` fold inside the implementation section.
 - `selection_tiers.py` — ranks candidate issues into deterministic selection tiers for the selector.
 - `rewrite_issue_repo_references.py` — rewrites issue/PR references for cross-repo mirrors and dry-runs.
-- `loop_metrics.py` — computes loop/dispatch metrics from workflow run data.
+- `loop_metrics.py` — emits loop-termination metrics from the `LOOP_*`
+  environment variables or the `loop-metrics.json` artifact.
 - `update_progress_comment.py` — updates the canonical issue progress comment in place.
 - `dump_subagent_transcripts.py` — dumps agent session transcripts for
   debugging.
@@ -194,7 +195,7 @@ pull requests, and workflow dispatches.
 
 - [bacluc-agent-org/agent-runner#173](https://github.com/bacluc-agent-org/agent-runner/issues/173) mirrors [bacluc-agent/agent-todo#76](https://github.com/bacluc-agent/agent-todo/issues/76) (standing task body + never-close marker + newest synthesis comment captured 2026-12-07). Never close it.
 - [bacluc-agent-org/agent-runner#174](https://github.com/bacluc-agent-org/agent-runner/issues/174) mirrors research-derived [bacluc-agent/agent-todo#227](https://github.com/bacluc-agent/agent-todo/issues/227).
-- [bacluc-agent-org/agent-runner#175](https://github.com/bacluc-agent-org/agent-runner/issues/175) is a pinned model-discovery cache snapshot of [bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) (captured 2026-12-14T06:58:44Z UTC, 258 entries, 19 `ok:true`).
+- [bacluc-agent-org/agent-runner#175](https://github.com/bacluc-agent-org/agent-runner/issues/175) is a **dated** model-discovery cache snapshot of [bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) (captured 2026-12-14T06:58:44Z UTC, 258 entries, 19 `ok:true`).
 
 These are dated copies, not new work items; sources remain canonical and open. The source cache updates hourly, so #175 is a snapshot. Managers remain inert until project-number variables are set.
 

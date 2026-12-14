@@ -296,7 +296,7 @@ These are dated, unedited snapshots of the source issues, not new work items.
 
 [bacluc-agent/agent-todo#76](https://github.com/bacluc-agent/agent-todo/issues/76) remains **open and unedited**. The following exact snapshot preserves the full synthesis from [comment 7474390474](https://github.com/bacluc-agent/agent-todo/issues/76#issuecomment-7474390474), posted 2026-12-07, followed by the later exact **no-delta** note from [comment 7476823934](https://github.com/bacluc-agent/agent-todo/issues/76#issuecomment-7476823934), also posted 2026-12-07. The source issue was not edited.
 
-```markdown
+```text
 # Weekly synthesis DELTA — 2026-12-01 → 2026-12-07 (UTC): measurable loops, executable orchestration, memory faithfulness
 
 **Delta, not duplicate.** Per the thread's rule (new material + how it changes the picture), this synthesizes the window against the canonical baseline [#issuecomment-7329144856](https://github.com/bacluc-agent/agent-todo/issues/76#issuecomment-7329144856) (posted 2026-12-01T23:16:37Z, “the harness-level RSI wave”). The baseline's own delta window closed at that point; this run re-checked material new since 2026-12-01.
@@ -309,13 +309,13 @@ These are dated, unedited snapshots of the source issues, not new work items.
 
 **Exact search keywords (discovery only):**
 
-| Exact query string                                                  | Tool             | Results returned |
-| ------------------------------------------------------------------- | ---------------- | ---------------- |
-| `agent self-improvement harness new paper December 2026`            | Brave web search | 8                |
-| `LLM agent memory failure modes new research December 2026`         | Brave web search | 8                |
-| `multi-agent debate stopping rule new paper December 2026`          | Brave web search | 8                |
-| `agent orchestration executable script self-evolving December 2026` | Brave web search | 8                |
-| `LLM agent sequential stopping rule reasoning December 2026`        | Brave web search | 8                |
+| Exact query string | Tool | Results returned |
+|---|---|---|
+| `agent self-improvement harness new paper December 2026` | Brave web search | 8 |
+| `LLM agent memory failure modes new research December 2026` | Brave web search | 8 |
+| `multi-agent debate stopping rule new paper December 2026` | Brave web search | 8 |
+| `agent orchestration executable script self-evolving December 2026` | Brave web search | 8 |
+| `LLM agent sequential stopping rule reasoning December 2026` | Brave web search | 8 |
 
 ## Headline: the loop-verifiability stack (2026-12-01 → 2026-12-07)
 
@@ -323,7 +323,7 @@ These are dated, unedited snapshots of the source issues, not new work items.
 
 ### 1) Executable orchestration becomes a concrete RSI mutation target — [arXiv:2612.03504](https://arxiv.org/abs/2612.03504)
 
-- **Core idea:** _Code as Orchestration: Self-Evolving Multi-Agent Collaboration through Executable Scripts_ (Hu et al., submitted 2026-12-02): orchestration expressed as executable scripts, self-regeneration on failure, fact store across rounds.
+- **Core idea:** *Code as Orchestration: Self-Evolving Multi-Agent Collaboration through Executable Scripts* (Hu et al., submitted 2026-12-02): orchestration expressed as executable scripts, self-regeneration on failure, fact store across rounds.
 - **Loop anatomy:** multi-agent collaboration loop → script-level loop; changes limited to orchestration strategy; failure diagnosed from execution traces.
 - **Runnable open-source examples:** COS evaluated against ReAct / Frontier Agent / DeepSeek Harness ([arXiv:2612.03504](https://arxiv.org/abs/2612.03504)); independent runnable status not confirmed from this run.
 - **Learnings:** “code as orchestration” is a concrete realization of the baseline’s code/harness-rewriting axis with frozen weights.
@@ -342,40 +342,38 @@ These are dated, unedited snapshots of the source issues, not new work items.
 
 ## Secondary deltas by pattern (all 12 rundown)
 
-| #   | Pattern                  | In-window delta (2026-12-01 → 2026-12-07)                                                                                                                            | Loop anatomy delta                   | Runnable open-source example                                                 | Learnings                                                 | Cost/latency           |
-| --- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------- |
-| 1   | Reflection / Self-Refine | none load-bearing surfaced                                                                                                                                           | —                                    | —                                                                            | baseline stands (external checks > prose critique)        | Medium                 |
-| 2   | Reflexion                | Fang v2 paired acceptance; E2Mem [arXiv:2612.05645](https://arxiv.org/abs/2612.05645); DoubtMem [arXiv:2612.06943](https://arxiv.org/abs/2612.06943)                 | memory evolution + faithfulness      | —                                                                            | re-eval noise and extraction hallucination are loop risks | Very High              |
-| 3   | ReAct                    | Agbeyegbe [arXiv:2612.04034]; Jiang [arXiv:2612.01097]                                                                                                               | stopping rules formalized            | [github.com/HanlingJ/agree-or-ask](https://github.com/HanlingJ/agree-or-ask) | entropy heuristic insufficient                            | Medium                 |
-| 4   | LATS                     | none load-bearing surfaced                                                                                                                                           | —                                    | —                                                                            | —                                                         | Very High              |
-| 5   | ReWOO                    | none load-bearing surfaced                                                                                                                                           | —                                    | —                                                                            | —                                                         | Low–Medium             |
-| 6   | RISE / STaR              | none load-bearing surfaced                                                                                                                                           | —                                    | —                                                                            | —                                                         | training-heavy         |
-| 7   | Self-Challenging         | none load-bearing surfaced                                                                                                                                           | —                                    | —                                                                            | —                                                         | training/eval-heavy    |
-| 8   | SEAL                     | none load-bearing surfaced                                                                                                                                           | —                                    | —                                                                            | —                                                         | high update cost       |
-| 9   | STO / SICA               | Zhao & Ou [arXiv:2612.04773](https://arxiv.org/abs/2612.04773); Surina [arXiv:2612.06167](https://arxiv.org/abs/2612.06167)                                          | self-modification ≠ self-improvement | —                                                                            | matched-budget gate needed                                | training/compute-heavy |
-| 10  | Voyager                  | EVoDSH [github.com/Yanyin-Guo/EVoDSH](https://github.com/Yanyin-Guo/EVoDSH); NovaHarness [arXiv:2612.07186](https://arxiv.org/abs/2612.07186)                        | skill/harness loop                   | EVoDSH (Apache-2.0), NovaHarness code unverified                             | trace→workflow; +13.4% over Self-Harness                  | Medium                 |
-| 11  | Multi-Agent Debate       | Lian [arXiv:2612.04570]; Kong [arXiv:2612.03780]; Jiang [arXiv:2612.01097]; Agbeyegbe [arXiv:2612.04034]; NatureSwarm [arXiv:2612.06455]; Steging [arXiv:2606.30906] | stopping + measurement validity      | [github.com/HanlingJ/agree-or-ask](https://github.com/HanlingJ/agree-or-ask) | debate conditional on validity                            | High                   |
-| 12  | STORM / Co-STORM         | none load-bearing surfaced                                                                                                                                           | —                                    | —                                                                            | —                                                         | High                   |
+| # | Pattern | In-window delta (2026-12-01 → 2026-12-07) | Loop anatomy delta | Runnable open-source example | Learnings | Cost/latency |
+|---|---|---|---|---|---|---|
+| 1 | Reflection / Self-Refine | none load-bearing surfaced | — | — | baseline stands (external checks > prose critique) | Medium |
+| 2 | Reflexion | Fang v2 paired acceptance; E2Mem [arXiv:2612.05645](https://arxiv.org/abs/2612.05645); DoubtMem [arXiv:2612.06943](https://arxiv.org/abs/2612.06943) | memory evolution + faithfulness | — | re-eval noise and extraction hallucination are loop risks | Very High |
+| 3 | ReAct | Agbeyegbe [arXiv:2612.04034]; Jiang [arXiv:2612.01097] | stopping rules formalized | [github.com/HanlingJ/agree-or-ask](https://github.com/HanlingJ/agree-or-ask) | entropy heuristic insufficient | Medium |
+| 4 | LATS | none load-bearing surfaced | — | — | — | Very High |
+| 5 | ReWOO | none load-bearing surfaced | — | — | — | Low–Medium |
+| 6 | RISE / STaR | none load-bearing surfaced | — | — | — | training-heavy |
+| 7 | Self-Challenging | none load-bearing surfaced | — | — | — | training/eval-heavy |
+| 8 | SEAL | none load-bearing surfaced | — | — | — | high update cost |
+| 9 | STO / SICA | Zhao & Ou [arXiv:2612.04773](https://arxiv.org/abs/2612.04773); Surina [arXiv:2612.06167](https://arxiv.org/abs/2612.06167) | self-modification ≠ self-improvement | — | matched-budget gate needed | training/compute-heavy |
+| 10 | Voyager | EVoDSH [github.com/Yanyin-Guo/EVoDSH](https://github.com/Yanyin-Guo/EVoDSH); NovaHarness [arXiv:2612.07186](https://arxiv.org/abs/2612.07186) | skill/harness loop | EVoDSH (Apache-2.0), NovaHarness code unverified | trace→workflow; +13.4% over Self-Harness | Medium |
+| 11 | Multi-Agent Debate | Lian [arXiv:2612.04570]; Kong [arXiv:2612.03780]; Jiang [arXiv:2612.01097]; Agbeyegbe [arXiv:2612.04034]; NatureSwarm [arXiv:2612.06455]; Steging [arXiv:2606.30906] | stopping + measurement validity | [github.com/HanlingJ/agree-or-ask](https://github.com/HanlingJ/agree-or-ask) | debate conditional on validity | High |
+| 12 | STORM / Co-STORM | none load-bearing surfaced | — | — | — | High |
 
 ## New material vs the established 12-pattern baseline
 
-| Dimension             | Baseline (S1–S5)                                    | In-window change                                                                                                |
-| --------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Critique/retry signal | LLM self-critique, verbal reflection, peer critique | now needs verifier/acceptance or formal stopping; self-scored improvement suspect (Waiting for Gödel)           |
-| External verification | execution/tests reward, environment feedback        | becomes the named accept mechanism via script-level (COS) and formal (stopping) designs                         |
-| Persistent memory     | Reflexion episodes, Voyager store, SICA candidates  | extraction hallucination + outcome-only reward failure mode named (DoubtMem); paired acceptance (+3–5 held-out) |
-| Trials                | single / multi / tree                               | debate vs sampling/private-revision re-analysis; memory paired acceptance                                       |
+| Dimension | Baseline (S1–S5) | In-window change |
+|---|---|---|
+| Critique/retry signal | LLM self-critique, verbal reflection, peer critique | now needs verifier/acceptance or formal stopping; self-scored improvement suspect (Waiting for Gödel) |
+| External verification | execution/tests reward, environment feedback | becomes the named accept mechanism via script-level (COS) and formal (stopping) designs |
+| Persistent memory | Reflexion episodes, Voyager store, SICA candidates | extraction hallucination + outcome-only reward failure mode named (DoubtMem); paired acceptance (+3–5 held-out) |
+| Trials | single / multi / tree | debate vs sampling/private-revision re-analysis; memory paired acceptance |
 
 ## Commonalities versus differences
 
 **Commonalities across the in-window load-bearing deltas:**
-
 - External or formal verification / acceptance is the decisive loop mechanism (COS script-level; eBPF Z3 verifier from baseline; formal stopping rules; paired acceptance; operation-level faithfulness).
 - Self-scored or outcome-only improvement signals are suspect or require faithfulness supervision (Waiting for Gödel; DoubtMem; Fang v2; eBPF RL reward design).
 - Harness/code rewriting is the dominant mutation axis, mostly with frozen weights (COS; NovaHarness; eBPF).
 
 **Differences across patterns:**
-
 - Debate (P11): measurement validity now quantified (Lian) — “debate buys accuracy” is conditional; stopping moved to evidence/acceptance-based methods.
 - Memory (P2/P10): failure mode shifted from re-eval noise (baseline) to extraction hallucination with outcome-only rewards (DoubtMem).
 - RSI meta-quality (P9): evolved improvers do not consistently beat initial editors (Surina et al.).
@@ -402,24 +400,24 @@ These are dated, unedited snapshots of the source issues, not new work items.
 
 ## References (full citations; every URL resolved and date verified; access date 2026-12-07 unless noted)
 
-1. Hu, Xuanwei, et al. _Code as Orchestration: Self-Evolving Multi-Agent Collaboration through Executable Scripts._ arXiv:[2612.03504](https://arxiv.org/abs/2612.03504) (2026-12-02).
-2. Lian, Yongsheng. _Does Multi-Agent Debate Beat Sampling? Correction, Dependence and Measurement Error._ arXiv:[2612.04570](https://arxiv.org/abs/2612.04570) (2026-12-02).
-3. Kong, Chuyi, et al. _DISSERT: Breaking False Consensus in Multi-Agent Debate via Evidence-Grounded Adaptive Control._ arXiv:[2612.03780](https://arxiv.org/abs/2612.03780) (2026-12-02).
-4. Jiang, Hanling, et al. _When Is Information Seeking Enough? An Agreement-Based Stopping Rule for Text-Only Agentic LLMs on Visual Questions._ arXiv:[2612.01097](https://arxiv.org/abs/2612.01097) (2026-12-01).
-5. Agbeyegbe, Terence D., and Toneukarin G. Agbeyegbe. _Sequential Stopping Rules for LLM Reasoning._ arXiv:[2612.04034](https://arxiv.org/abs/2612.04034) (2026-12-02).
-6. Zhu, Kunlun, et al. _NatureSwarm: Nature-Inspired Coordination for Large-Scale LLM Multi-Agent Systems._ arXiv:[2612.06455](https://arxiv.org/abs/2612.06455) (2026-12-03).
-7. Steging, Cor, et al. _Investigating Multi-Agent Deliberation in Law._ arXiv:[2606.30906](https://arxiv.org/abs/2606.30906) (v2, 2026-12-04).
-8. He, Ziyang, and Yong Hu. _Recursive Self-Improvement of Financial Agent Harnesses._ arXiv:[2612.07186](https://arxiv.org/abs/2612.07186) (2026-12-04).
-9. Surina, Anja, et al. _Waiting for Gödel: Do Self-Improving Agents Improve at Improving?_ arXiv:[2612.06167](https://arxiv.org/abs/2612.06167) (2026-12-03).
-10. Zhao, Yin Ching, and Harrison Ou. _Self-Modification Without Self-Improvement? Self-Applying Improvers under Matched Budgets in LLM-Driven Algorithm Design._ arXiv:[2612.04773](https://arxiv.org/abs/2612.04773) (2026-12-03).
-11. Fang, Bowen, et al. _Where Self-Evolving Memory Systems Lose Their Gains: Failure Modes of the Evolution Loop._ arXiv:[2611.39847](https://arxiv.org/abs/2611.39847) (v2, 2026-12-02).
-12. Bao, Zepeng, et al. _DoubtMem: Operation-Level Faithfulness Rewards for Hallucination-Resistant Memory Extraction._ arXiv:[2612.06943](https://arxiv.org/abs/2612.06943) (2026-12-07).
-13. Wiedemann, Luis, et al. _Agents Are Systems, Not Models: Rethinking Agentic Evaluation._ arXiv:[2610.01618](https://arxiv.org/abs/2610.01618) (v2, 2026-12-01).
-14. Wang, Junjie, et al. _A Survey for LLM Agent Trajectory Analysis: From Failure Attribution to Enhancement._ arXiv:[2612.05702](https://arxiv.org/abs/2612.05702) (2026-12-05).
-15. UT Austin / InfraAI & LDOS. _Agent Harnesses Need Their eBPF._ [ut-infraai.github.io/2026/12/01/agent-harnesses-need-their-ebpf](https://ut-infraai.github.io/2026/12/01/agent-harnesses-need-their-ebpf/) (2026-12-01).
-16. Hatchery. _Raw Event Logs vs Engineered Agent Memory._ [www.maximem.ai/blog/raw-event-log-vs-agent-memory](https://www.maximem.ai/blog/raw-event-log-vs-agent-memory) (2026-12-02).
-17. HanlingJ. _Agree-or-Ask._ [github.com/HanlingJ/agree-or-ask](https://github.com/HanlingJ/agree-or-ask) (2026-12-01); arXiv:[2612.01097](https://arxiv.org/abs/2612.01097).
-18. Yanyin-Guo. _EVoDSH._ [github.com/Yanyin-Guo/EVoDSH](https://github.com/Yanyin-Guo/EVoDSH) (2026-12-03).
+1. Hu, Xuanwei, et al. *Code as Orchestration: Self-Evolving Multi-Agent Collaboration through Executable Scripts.* arXiv:[2612.03504](https://arxiv.org/abs/2612.03504) (2026-12-02).
+2. Lian, Yongsheng. *Does Multi-Agent Debate Beat Sampling? Correction, Dependence and Measurement Error.* arXiv:[2612.04570](https://arxiv.org/abs/2612.04570) (2026-12-02).
+3. Kong, Chuyi, et al. *DISSERT: Breaking False Consensus in Multi-Agent Debate via Evidence-Grounded Adaptive Control.* arXiv:[2612.03780](https://arxiv.org/abs/2612.03780) (2026-12-02).
+4. Jiang, Hanling, et al. *When Is Information Seeking Enough? An Agreement-Based Stopping Rule for Text-Only Agentic LLMs on Visual Questions.* arXiv:[2612.01097](https://arxiv.org/abs/2612.01097) (2026-12-01).
+5. Agbeyegbe, Terence D., and Toneukarin G. Agbeyegbe. *Sequential Stopping Rules for LLM Reasoning.* arXiv:[2612.04034](https://arxiv.org/abs/2612.04034) (2026-12-02).
+6. Zhu, Kunlun, et al. *NatureSwarm: Nature-Inspired Coordination for Large-Scale LLM Multi-Agent Systems.* arXiv:[2612.06455](https://arxiv.org/abs/2612.06455) (2026-12-03).
+7. Steging, Cor, et al. *Investigating Multi-Agent Deliberation in Law.* arXiv:[2606.30906](https://arxiv.org/abs/2606.30906) (v2, 2026-12-04).
+8. He, Ziyang, and Yong Hu. *Recursive Self-Improvement of Financial Agent Harnesses.* arXiv:[2612.07186](https://arxiv.org/abs/2612.07186) (2026-12-04).
+9. Surina, Anja, et al. *Waiting for Gödel: Do Self-Improving Agents Improve at Improving?* arXiv:[2612.06167](https://arxiv.org/abs/2612.06167) (2026-12-03).
+10. Zhao, Yin Ching, and Harrison Ou. *Self-Modification Without Self-Improvement? Self-Applying Improvers under Matched Budgets in LLM-Driven Algorithm Design.* arXiv:[2612.04773](https://arxiv.org/abs/2612.04773) (2026-12-03).
+11. Fang, Bowen, et al. *Where Self-Evolving Memory Systems Lose Their Gains: Failure Modes of the Evolution Loop.* arXiv:[2611.39847](https://arxiv.org/abs/2611.39847) (v2, 2026-12-02).
+12. Bao, Zepeng, et al. *DoubtMem: Operation-Level Faithfulness Rewards for Hallucination-Resistant Memory Extraction.* arXiv:[2612.06943](https://arxiv.org/abs/2612.06943) (2026-12-07).
+13. Wiedemann, Luis, et al. *Agents Are Systems, Not Models: Rethinking Agentic Evaluation.* arXiv:[2610.01618](https://arxiv.org/abs/2610.01618) (v2, 2026-12-01).
+14. Wang, Junjie, et al. *A Survey for LLM Agent Trajectory Analysis: From Failure Attribution to Enhancement.* arXiv:[2612.05702](https://arxiv.org/abs/2612.05702) (2026-12-05).
+15. UT Austin / InfraAI & LDOS. *Agent Harnesses Need Their eBPF.* [ut-infraai.github.io/2026/12/01/agent-harnesses-need-their-ebpf](https://ut-infraai.github.io/2026/12/01/agent-harnesses-need-their-ebpf/) (2026-12-01).
+16. Hatchery. *Raw Event Logs vs Engineered Agent Memory.* [www.maximem.ai/blog/raw-event-log-vs-agent-memory](https://www.maximem.ai/blog/raw-event-log-vs-agent-memory) (2026-12-02).
+17. HanlingJ. *Agree-or-Ask.* [github.com/HanlingJ/agree-or-ask](https://github.com/HanlingJ/agree-or-ask) (2026-12-01); arXiv:[2612.01097](https://arxiv.org/abs/2612.01097).
+18. Yanyin-Guo. *EVoDSH.* [github.com/Yanyin-Guo/EVoDSH](https://github.com/Yanyin-Guo/EVoDSH) (2026-12-03).
 
 ---
 
@@ -430,10 +428,11 @@ These are dated, unedited snapshots of the source issues, not new work items.
 **Final note:** _No code, branch, commit, push, or PR was created. Issue #76 remains open and unedited by this run beyond this synthesis comment._
 ```
 
-```markdown
+```text
 ## Weekly research note — 2026-12-07 (no delta)
 
 The required 20/20/20 searches, the additional date query (0 results), and checks of [#227](https://github.com/bacluc-agent/agent-todo/issues/227), [#228](https://github.com/bacluc-agent/agent-todo/issues/228), [#230](https://github.com/bacluc-agent/agent-todo/issues/230), and [#332](https://github.com/bacluc-agent/agent-todo/issues/332) found no verified post-cutoff delta beyond the latest [canonical synthesis](https://github.com/bacluc-agent/agent-todo/issues/76#issuecomment-7474390474). COS, Lian, DISSENT, formal stopping, DoubtMem, E2Mem, NovaHarness, Waiting for Gödel, trajectory survey, Agree-or-Ask, EVoDSH, Live-Evo, Paper2Agent, and Agent_REC remain covered as previously recorded; runnable status and licenses are unchanged. Archive #493 has 10 subsequent research/process comments, below the archive threshold, so no archive was created.
+
 ```
 
 #### Research-derived refined issue #227
@@ -463,399 +462,499 @@ Add a runnable, stdlib-only bounded ReAct loop demo at `scripts/react_loop.py` i
 
 8. Verify: `uv run python scripts/react_loop.py` prints a terminating trace with per-step costs and exits 0; `uv run pytest scripts/test_react_loop.py` passes.
 
-<details><summary>Extra context</summary>
 
+<details><summary>Extra context</summary>
 9. Per repo AGENTS.md, the PR description must link an Actions run showing the script and the pytest file executing successfully (a feature, so no bug-repro link is needed, but a green run of the changed path is required) and reference the requesting issue https://github.com/bacluc-agent/agent-todo/issues/227 and the origin research https://github.com/bacluc-agent/agent-todo/issues/76.
 
 </details>
+
 ```
 
 #### Agent-ignore model-cache snapshot #49
 
-[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**. This subsection reproduces the current JSON body from the source issue, whose current API update timestamp is **2026-12-12T17:13:17Z**, faithfully; the repository's prettier formatting pretty-prints it, and the JSON's per-entry `checked` timestamps are preserved. The similarly numbered [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49) is unrelated: it mirrors research [#76](https://github.com/bacluc-agent/agent-todo/issues/76), not this model cache. Neither source is an implementation request. Do not treat this cache as research-derived or implement it.
+[bacluc-agent/agent-todo#49](https://github.com/bacluc-agent/agent-todo/issues/49) is **agent-ignore** and **data-only**. This subsection reproduces the current JSON body from the source issue, whose current API update timestamp is **2026-12-14T03:24:59Z** and which lists **120 entries** (**18** with `"ok": true`), faithfully; the repository's prettier formatting pretty-prints it, and the JSON's per-entry `checked` timestamps are preserved. The similarly numbered [bacluc-agent-org/agent-runner-2#49](https://github.com/bacluc-agent-org/agent-runner-2/issues/49) is unrelated: it mirrors research [#76](https://github.com/bacluc-agent/agent-todo/issues/76), not this model cache. Neither source is an implementation request. Do not treat this cache as research-derived or implement it.
 
 ```json
 {
-  "openai/gpt-5.4": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-5.4-fast": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-5.4-flex": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-5.4-mini": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
+  "openai/gpt-5-search-api": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.2": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.2-fast": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.2-flex": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.2-pro": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.4": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.4-fast": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.4-flex": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.4-mini": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
   "openai/gpt-5.4-mini-fast": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:07:41Z"
   },
   "openai/gpt-5.4-mini-flex": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:07:41Z"
   },
-  "openai/gpt-5.5": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-5.5-fast": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-5.5-flex": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-5.6-luna": { "ok": true, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-5.6-luna-fast": { "ok": true, "checked": "2026-12-12T16:20:26Z" },
+  "openai/gpt-5.4-pro": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.5": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.5-fast": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.5-flex": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.5-pro": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.6": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.6-cyber": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.6-fast": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.6-luna": {
+    "ok": true,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.6-luna-fast": {
+    "ok": true,
+    "checked": "2026-12-14T03:07:41Z"
+  },
   "openai/gpt-5.6-luna-flex": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:07:41Z"
   },
-  "openai/gpt-6-luna": { "ok": true, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-6-luna-fast": { "ok": true, "checked": "2026-12-12T16:20:26Z" },
-  "openai/gpt-6-luna-flex": { "ok": false, "checked": "2026-12-12T16:20:26Z" },
+  "openai/gpt-5.6-luna-pro": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-5.6-pro": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-6-luna": {
+    "ok": true,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-6-luna-fast": {
+    "ok": true,
+    "checked": "2026-12-14T03:07:41Z"
+  },
+  "openai/gpt-6-luna-flex": {
+    "ok": false,
+    "checked": "2026-12-14T03:07:41Z"
+  },
   "openai/gpt-6-luna-healthcare": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openai/gpt-6-luna-healthcare-fast": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
-  "opencode-go-openai-2/deepseek-v4-flash": {
+  "openai/gpt-6-luna-pro": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
-  "opencode-go-openai-2/deepseek-v4-flash-vision-exp": {
+  "openai/gpt-audio-1.5": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:18:02Z"
+  },
+  "openai/gpt-reserve": {
+    "ok": true,
+    "checked": "2026-12-14T03:18:02Z"
+  },
+  "opencode-go-openai-2/beam-contributor": {
+    "ok": false,
+    "checked": "2026-12-14T03:24:13Z"
+  },
+  "opencode-go-openai-2/claude-haiku-5-5": {
+    "ok": false,
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/deepseek-v4-pro": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/glm-5": {
+  "opencode-go-openai-2/deepseek-v4.1-flash": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/glm-5.1": {
+  "opencode-go-openai-2/gemini-4-argon": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/glm-5.2": {
+  "opencode-go-openai-2/gemini-decision-1": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
+  },
+  "opencode-go-openai-2/gemini-embedding-2": {
+    "ok": false,
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/glm-5.3": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/glm-5.3-flash": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
+  },
+  "opencode-go-openai-2/glm-5.4": {
+    "ok": false,
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/gpt-5.6-luna": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode-go-openai-2/gpt-6-luna": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode-go-openai-2/gpt-6-luna-decision": {
     "ok": false,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
-  "opencode-go-openai-2/grok-4.5": {
+  "opencode-go-openai-2/grok-4.7": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/grok-4.6": {
+  "opencode-go-openai-2/hy4": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/hy3": {
+  "opencode-go-openai-2/hy4-flash": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/hy3-preview": {
+  "opencode-go-openai-2/iceman-contributor-free": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/hy4-preview": {
+  "opencode-go-openai-2/jev-1.14": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/kimi-k2.5": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/kimi-k2.6": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/kimi-k2.7-code": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/kimi-k3": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/longcat-2.0": {
+  "opencode-go-openai-2/kimi-k3.1-pro": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/mimo-v2-omni": {
+  "opencode-go-openai-2/longcat-2.5": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/mimo-v2-pro": {
+  "opencode-go-openai-2/mimo-v2.6-flash": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode-go-openai-2/mimo-v2.5": {
+  "opencode-go-openai-2/mimo-v2.6-pro": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/mimo-v2.5-pro": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/minimax-m2.5": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/minimax-m2.7": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/minimax-m3": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
+  },
+  "opencode-go-openai-2/minimax-m3.1-flash": {
+    "ok": false,
+    "checked": "2026-12-14T03:24:13Z"
+  },
+  "opencode-go-openai-2/minimax-m4": {
+    "ok": false,
+    "checked": "2026-12-14T03:24:13Z"
+  },
+  "opencode-go-openai-2/muse-ember-1.1-free": {
+    "ok": false,
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/muse-spark-1.2-contributor": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/muse-spark-1.3-contributor": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
-  },
-  "opencode-go-openai-2/omen-alpha": {
-    "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai-2/qwen3.8-flash": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:07:41Z"
   },
   "opencode-go-openai/beam-contributor": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/claude-haiku-5-5": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/deepseek-v4-pro": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/deepseek-v4.1-flash": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/gemini-4-argon": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/gemini-decision-1": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/gemini-embedding-2": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/glm-5.3": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/glm-5.3-flash": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/glm-5.4": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/gpt-5.6-luna": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode-go-openai/gpt-6-luna": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode-go-openai/gpt-6-luna-decision": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode-go-openai/grok-4.7": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
-  "opencode-go-openai/hy4": { "ok": false, "checked": "2026-12-12T16:52:30Z" },
+  "opencode-go-openai/hy4": {
+    "ok": false,
+    "checked": "2026-12-14T03:19:53Z"
+  },
   "opencode-go-openai/hy4-flash": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/iceman-contributor-free": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/jev-1.14": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/kimi-k3": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/kimi-k3.1-pro": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/longcat-2.5": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/mimo-v2.6-flash": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/mimo-v2.6-pro": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/minimax-m3": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/minimax-m3.1-flash": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/minimax-m4": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/muse-ember-1.1-free": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/muse-spark-1.2-contributor": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/muse-spark-1.3-contributor": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/qwen3-embedding-8b": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/qwen3.7-plus": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "opencode-go-openai/qwen3.8-flash": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:07:41Z"
   },
   "opencode-go-openai/qwen3.8-max": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai/qwen4-max": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai/step-5": {
     "ok": false,
-    "checked": "2026-12-12T16:52:30Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai/subq-savant-1.4-free": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
   "opencode-go-openai/text-embedding-3-small": {
     "ok": false,
-    "checked": "2026-12-12T17:12:35Z"
+    "checked": "2026-12-14T03:24:13Z"
   },
-  "opencode/big-pickle": { "ok": true, "checked": "2026-12-12T14:54:15Z" },
+  "opencode/big-pickle": {
+    "ok": false,
+    "checked": "2026-12-14T03:22:13Z"
+  },
   "opencode/deepseek-v4.1-flash-free": {
-    "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "ok": false,
+    "checked": "2026-12-14T03:24:58Z"
   },
-  "opencode/flint-v1.1-free": { "ok": true, "checked": "2026-12-12T14:54:15Z" },
-  "opencode/hy4-flash-free": { "ok": true, "checked": "2026-12-12T14:54:15Z" },
-  "opencode/iceman-free": { "ok": true, "checked": "2026-12-12T14:54:15Z" },
+  "opencode/flint-v1.1-free": {
+    "ok": false,
+    "checked": "2026-12-14T03:18:02Z"
+  },
+  "opencode/hy4-flash-free": {
+    "ok": true,
+    "checked": "2026-12-14T03:18:02Z"
+  },
+  "opencode/iceman-free": {
+    "ok": true,
+    "checked": "2026-12-14T03:18:02Z"
+  },
   "opencode/mimo-v2.6-flash-free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode/muse-ember-1.1-free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode/nemotron-3.5-lightning-free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode/nemotron-3.5-super-vl-free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode/subq-savant-1.4-free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "opencode/tidepool-alpha-free": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/google/gemma-4-26b-a4b-it:free": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/google/gemma-4-31b-it:free": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/liquid/lfm-3-1.7b:free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/meta/muse-ember-1.1:free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/nvidia/nemotron-3.5-lightning:free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/nvidia/nemotron-3.5-super-vl:free": {
     "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/recursive/flint-v1.1:free": {
-    "ok": true,
-    "checked": "2026-12-12T14:54:15Z"
+    "ok": false,
+    "checked": "2026-12-14T03:18:02Z"
   },
   "openrouter/scaledown/toolcall:free": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:19:53Z"
   },
   "openrouter/~recursive/flint-latest:free": {
     "ok": false,
-    "checked": "2026-12-12T16:20:26Z"
+    "checked": "2026-12-14T03:19:53Z"
   }
 }
 ```

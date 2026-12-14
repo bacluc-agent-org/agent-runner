@@ -186,7 +186,7 @@ def test_existing_target_gated_steps_keep_their_conditions():
         assert f"if: {TARGET_GATED}" in _step_block(name)
 
 
-def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False):
+def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False, open_prs=""):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         repositories = repositories or [("workspace", branch, None)]
@@ -242,6 +242,7 @@ exec {shutil.which('git')} \"$@\"
         environment = {
             "GITHUB_WORKSPACE": str(root),
             "GITHUB_RUN_ID": "12345",
+            "OPEN_PRS": open_prs,
         }
         environment.update(extra_env)
         result, outputs, _ = _run(_step_body("Ensure work is pushed"), extra_env=environment)
@@ -259,11 +260,35 @@ exec {shutil.which('git')} \"$@\"
 
 
 def test_push_step_preserves_dirty_existing_branch():
-    result, outputs, pushed, _ = _run_push_step(branch="feature/issue-99")
+    result, outputs, pushed, _ = _run_push_step(
+        branch="feature/issue-99",
+        open_prs="- https://github.com/example/repo/pull/1 (branch feature/issue-99)",
+    )
     assert result.returncode == 0, result.stderr
     assert "feature/issue-99" in pushed
     assert "agent-run/99-12345" not in pushed
     assert "branch_name=feature/issue-99" in outputs
+
+
+def test_push_step_falls_back_for_branches_that_are_not_open_prs():
+    for branch in ("devel", "master"):
+        result, outputs, pushed, _ = _run_push_step(branch=branch)
+        assert result.returncode == 0, result.stderr
+        assert "agent-run/99-12345" in pushed
+        assert branch not in pushed.splitlines()
+        assert "branch_name=agent-run/99-12345" in outputs
+
+
+def test_push_step_reuses_injected_open_pr_branch():
+    branch = "issue-99-item-h-2026-12-05"
+    result, outputs, pushed, _ = _run_push_step(
+        branch=branch,
+        open_prs=f"- https://github.com/example/repo/pull/151 (branch {branch})",
+    )
+    assert result.returncode == 0, result.stderr
+    assert branch in pushed
+    assert "agent-run/99-12345" not in pushed
+    assert f"branch_name={branch}" in outputs
 
 
 def test_push_step_uses_generated_branch_for_main_and_detached_work():
@@ -279,7 +304,11 @@ def test_push_step_tracks_distinct_branches_per_repository():
         repositories=[
             ("repo-a", "feature/repo-a", "https://github.com/example/repo-a.git"),
             ("repo-b", "feature/repo-b", "https://github.com/example/repo-b.git"),
-        ]
+        ],
+        open_prs=(
+            "- https://github.com/example/repo-a/pull/1 (branch feature/repo-a)\n"
+            "- https://github.com/example/repo-b/pull/2 (branch feature/repo-b)"
+        ),
     )
     assert result.returncode == 0, result.stderr
     assert "feature/repo-a" in pushed and "feature/repo-b" in pushed
@@ -345,7 +374,8 @@ def test_push_step_uses_push_remote_for_repository_slug():
                 "https://github.com/fetch-owner/fetch-repo.git",
                 "https://github.com/push-owner/push-repo.git",
             )
-        ]
+        ],
+        open_prs="- https://github.com/fetch-owner/fetch-repo/pull/1 (branch feature/repo-a)",
     )
     assert result.returncode == 0, result.stderr
     assert "push-owner/push-repo|feature/repo-a" in outputs
@@ -364,6 +394,7 @@ def test_push_step_retries_with_tokenized_configured_push_remote():
                 "https://github.com/push-owner/push-repo.git",
             )
         ],
+        open_prs="- https://github.com/fetch-owner/fetch-repo/pull/1 (branch feature/issue-99)",
     )
     assert result.returncode == 0, result.stderr
     assert "feature/issue-99" in pushed
@@ -463,6 +494,8 @@ def test_prompt_injects_open_prs_before_the_task():
     assert result.returncode == 0, result.stderr
     assert "Open pull requests for this issue:\n- https://x/pull/1 (branch b1)\n- https://x/pull/2 (branch b2)\n" in result.stdout
     assert "Never open a duplicate pull request for the same item." in result.stdout
+    assert "only reuse a pull request whose URL is in the bacluc-agent/<repo-name> fork" in result.stdout
+    assert "never push to an upstream pull request" in result.stdout
     assert result.stdout.startswith("model: M \nOpen pull requests for this issue:")
     assert result.stdout.index("Open pull requests") < result.stdout.index("TASK")
 

@@ -31,6 +31,12 @@ Read the active `Issue` items in the order returned by:
 gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json
 ```
 
+The commands below use shell variables set from the task, the current project
+item, or the current run: `$project` is the project number, `$issue_repo` is
+the supplied issue repository in `owner/repo` form, `$n` is the current item's
+issue number, `$repo` is the repository where the work belongs, `$run_id` is
+the current run's database id, and `$prompt` is the dispatch prompt.
+
 Treat the `.items` array order as backlog order (the REST projectsV2 items
 endpoint currently returns the same order). The first active `Issue` item is the
 top. Filter to `content.type == "Issue"`; never sort by title or number. The
@@ -39,7 +45,7 @@ item `id` is the `PVTI_...` node ID; `content.number`, `content.repository`, and
 
 The issue repository is the repository supplied in the task prompt; do not
 treat `bacluc-agent-org/agent-runner` as the issue repository merely because it
-is where `opencode.yml` is dispatched. Do not propose direct GraphQL content
+is where `opencode.yml` is dispatched. Do not use direct GraphQL content
 reads: the wrapper allowlist does not expose `content`/`Issue`/`repository`/`url`
 tokens, so use `gh project item-list`, `gh issue view`, and REST for
 identity/comments/runs.
@@ -50,8 +56,8 @@ Before each decision, read the current top candidate from the supplied issue
 repository:
 
 ```bash
-gh issue view state,labels,body < n > -R < issue-owner > / < issue-repo > --json
-gh api --paginate "repos/<issue-owner>/<issue-repo>/issues/<n>/comments?per_page=100"
+gh issue view "$n" -R "$issue_repo" --json state,labels,body
+gh api --paginate "repos/$issue_repo/issues/$n/comments?per_page=100"
 ```
 
 A candidate is eligible only when it is an active `Issue` item in the supplied
@@ -76,7 +82,7 @@ from the fixed runner repository and inspecting non-completed runs:
 
 ```bash
 gh api --paginate "repos/bacluc-agent-org/agent-runner/actions/workflows/opencode.yml/runs?event=workflow_dispatch&per_page=100"
-gh run view bacluc-agent-org/agent-runner --json databaseId,status,workflowName,event,headBranch,url < run-id > -R
+gh run view "$run_id" -R bacluc-agent-org/agent-runner --json databaseId,status,workflowName,event,headBranch,url
 ```
 
 Never use `--log` for active runs. Associate a run with an item only by the
@@ -160,7 +166,7 @@ this repository (`bacluc-agent-org/agent-runner`), not from the issue
 repository. Run:
 
 ```bash
-gh pr list -R open --limit 100 --json number,url,headRefName,title,body < repo > --state
+gh pr list -R "$repo" --state open --limit 100 --json number,url,headRefName,title,body
 ```
 
 Match either branches like `issue-<number>` or `fix/issue-<number>-...` in

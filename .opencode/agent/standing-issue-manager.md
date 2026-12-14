@@ -180,9 +180,11 @@ gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) {
 On mutation failure, print an explicit rotation failure, skip all further
 dispatch and rotation, but still perform the final read-only
 `gh project item-list` and print `final order:` and `dispatched issue URLs:`.
-Update the in-memory order only after a successful mutation. For post-dispatch
-rotation, if
-the item is already last, do not mutate but still print `moved #<n> to end`.
+That final `dispatched issue URLs:` list still includes any issue dispatched
+earlier in the run, including one whose own post-dispatch move failed, because
+recording the URL precedes the move. Update the in-memory order only after a
+successful mutation. For post-dispatch rotation, if the item is already last,
+do not mutate but still print `moved #<n> to end`.
 
 ## Dispatch
 
@@ -207,9 +209,11 @@ Dispatch exactly:
 gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main -f "issue_number=$n" -f "agent=coordinator" -f "prompt=$prompt"
 ```
 
-Exit 0 means started successfully; do not wait for the run. After success, move
-the item to the end (mutation unless already last), print `moved #<n> to end`,
-record the canonical issue URL, and increment the dispatch count. On a nonzero
+Exit 0 means started successfully; do not wait for the run. Immediately after
+success, before attempting to move the item to the end, record the canonical
+issue URL and increment the dispatch count. Then move the item to the end
+(mutation unless already last) and print `moved #<n> to end` only after a
+successful move or when the item is already last (no mutation). On a nonzero
 exit, print `dispatch failed #<n>`, leave the order unchanged, and stop
 dispatching.
 

@@ -47,12 +47,11 @@ the work belongs, `$run_id` is each candidate run's `databaseId` (not this
 manager run's own run), and `$prompt` is the dispatch prompt.
 
 Treat the `.items` array order as backlog order (the REST projectsV2 items
-endpoint currently returns the same order). Scope is only active `Issue` items
-whose `status` is `Backlog` (the project currently has one status). Filter to
-`content.type == "Issue"` and `status == "Backlog"`, and keep the project
-order; never sort by title or number. The first such item is the top. The item
-`id` is the `PVTI_...` node ID; `content.number`, `content.repository`, and
-`content.url` identify the issue.
+endpoint currently returns the same order). Scope is all active (non-archived)
+`Issue` items regardless of status. Filter to `content.type == "Issue"` and
+keep the project `.items` order; never sort by title or number. The first such
+item is the top. The item `id` is the `PVTI_...` node ID; `content.number`,
+`content.repository`, and `content.url` identify the issue.
 
 The issue repository is the repository supplied in the task prompt; do not
 treat `bacluc-agent-org/agent-runner` as the issue repository merely because it
@@ -118,8 +117,12 @@ gh run view "$run_id" -R bacluc-agent-org/agent-runner --json databaseId,status,
 
 Never use `--log` for active runs. Associate a run with an item only by the
 `agent-running` label or a validated canonical active-run URL in the newest
-authenticated `<!-- agent-progress -->` comment on that issue. Ignore markers
-from other authors. Ignore runs this manager run dispatched itself. Never treat
+authenticated `<!-- agent-progress -->` comment on that issue. Define
+authenticated deterministically by first obtaining
+`authenticated_login="$(gh api user --jq .login)"`; from the paginated issue
+comments, use only the newest comment whose `user.login` equals that login and
+whose body contains `<!-- agent-progress -->`. Ignore markers from all other
+authors. Ignore runs this manager run dispatched itself. Never treat
 a comment as the run list. Never edit or create comments. An active run with
 neither an `agent-running` label nor a canonical progress-comment URL can be
 missed; keep this conservative label/comment association and do not invent new
@@ -154,14 +157,18 @@ or delete project items.
 
 ## Guarded project id and position mutation
 
-Acquire the project id once before the first rotation with the guarded query
-(use `-F` typed variables) and reuse it for every mutation:
+Acquire the project id once before the first project-position mutation,
+whether that mutation rotates an ineligible top item or moves a successfully
+dispatched issue to the end, and reuse it for every mutation. Use the guarded
+query with `-F` typed variables:
 
 ```bash
 if ! project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id' 2> /dev/null)"; then project_id=""; fi
 ```
 
-If it is empty, print `project id acquisition failed` and stop.
+If it is empty, print `project id acquisition failed`, skip all further
+dispatch and rotation, but still perform the final read-only
+`gh project item-list` and print `final order:` and `dispatched issue URLs:`.
 
 Move an item to the end by passing the current last item's node ID as `afterId`.
 Use only this mutation and typed variables, selecting only `clientMutationId`:
@@ -170,8 +177,11 @@ Use only this mutation and typed variables, selecting only `clientMutationId`:
 gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$after_id"
 ```
 
-On mutation failure, print an explicit rotation failure and stop. Update the
-in-memory order only after a successful mutation. For post-dispatch rotation, if
+On mutation failure, print an explicit rotation failure, skip all further
+dispatch and rotation, but still perform the final read-only
+`gh project item-list` and print `final order:` and `dispatched issue URLs:`.
+Update the in-memory order only after a successful mutation. For post-dispatch
+rotation, if
 the item is already last, do not mutate but still print `moved #<n> to end`.
 
 ## Dispatch

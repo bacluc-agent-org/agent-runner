@@ -38,8 +38,8 @@ anything.
    agent picks one ready issue, claims it with `agent-running` for the run, and
    writes the implementation prompt for the next step. The claim is removed
    when the run ends. When `KANBAN_PROJECT_NUMBER` or `STANDING_PROJECT_NUMBER`
-   is set, the project managers dispatch ready project items at :32/:42 instead
-   of the hourly selector.
+   is set, the project managers additionally dispatch ready project items at
+   :32/:42; the hourly selector keeps running.
 4. **The issue is implemented** (right after selection). The _coordinator_
    agent checks which AI models are currently available (using a cache so it
    stays fast), picks a model, and implements the issue. It keeps a single
@@ -58,7 +58,7 @@ anything.
 ```text
 idea (issue in agent-todo)
   → refine (every 4 hours at :07)
-  → select (hourly at :37) or project managers (:32/:42, if configured)
+  → select (hourly at :37; project managers also dispatch at :32/:42 when configured)
   → implement (coordinator agent)
   → pull request (opened by the agent, when code changed)
   → review comments → fixes (every 4 h)

@@ -474,7 +474,6 @@ Add a runnable, stdlib-only bounded ReAct loop demo at `scripts/react_loop.py` i
 
 </details>
 
-
 ```
 
 #### Agent-ignore model-cache snapshot #49

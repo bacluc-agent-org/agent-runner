@@ -104,6 +104,7 @@ def _run_find(mode, *, event="schedule", target_pr=""):
             "args = sys.argv[1:]\n"
             "if args and args[0] == 'api':\n"
             "    if mode == 'api-fail': sys.exit(9)\n"
+            "    if mode == 'api-second-fail' and any('reviewed-by:bacluc-agent' in arg for arg in args): sys.exit(10)\n"
             "    if mode in ('target', 'view-fail'): print('bacluc-agent-org/agent-runner#152')\n"
             "    sys.exit(0)\n"
             "if args[:2] == ['pr', 'list']:\n"
@@ -166,6 +167,12 @@ def test_successful_empty_search_keeps_noop():
 
 def test_failed_search_is_visible():
     result, _ = _run_find("api-fail")
+    assert result.returncode != 0
+    assert "gh api failed" in result.stderr
+
+
+def test_failed_second_search_is_visible():
+    result, _ = _run_find("api-second-fail")
     assert result.returncode != 0
     assert "gh api failed" in result.stderr
 

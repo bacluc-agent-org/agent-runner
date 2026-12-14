@@ -31,11 +31,16 @@ Read the active `Issue` items in the order returned by:
 gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json
 ```
 
+If the listing command fails, print `project items acquisition failed` and stop;
+never treat a failure as an empty backlog.
+
 The commands below use shell variables set from the task, the current project
 item, or the current run: `$project` is the project number, `$issue_repo` is
 the supplied issue repository in `owner/repo` form, `$n` is the current item's
-issue number, `$repo` is the repository where the work belongs, `$run_id` is
-the current run's database id, and `$prompt` is the dispatch prompt.
+issue number, `$item_id` is the current item's `PVTI_...` node ID, `$after_id`
+is the current last item's `PVTI_...` node ID, `$repo` is the repository where
+the work belongs, `$run_id` is each candidate run's `databaseId` (not this
+manager run's own run), and `$prompt` is the dispatch prompt.
 
 Treat the `.items` array order as backlog order (the REST projectsV2 items
 endpoint currently returns the same order). The first active `Issue` item is the
@@ -64,16 +69,29 @@ A candidate is eligible only when it is an active `Issue` item in the supplied
 issue repository, the issue is open, it has no `agent-running` label, it has no
 associated non-completed (`queued`/`in_progress`/`waiting`/`requested`/`pending`)
 workflow-dispatch `opencode.yml` run in `bacluc-agent-org/agent-runner`, and
-neither its body nor its latest comments state an unelapsed cadence or deferral.
+neither its body nor a non-progress comment states an unelapsed cadence or
+deferral for that issue's own execution.
 
-Recognize `weekly`, `next eligible`, `wait until`, `deferred`, and `blocked`.
-Compare recognized dates to the current UTC time. An explicit future ISO date or
-timestamp is unelapsed; an explicit past date or timestamp is elapsed. A
-date-only value means 00:00 UTC on that date. A `weekly` statement is unelapsed
-only when it has an explicit ISO date or timestamp anchor and fewer than seven
-days have elapsed from that anchor. A bare or unparseable phrase is ambiguous
-and must be treated conservatively as ineligible. State the exact reason in the
-skip line.
+Recognize `weekly`, `next eligible`, `wait until`, `deferred`, and `blocked`
+only when the issue body or a non-progress comment states them for that issue's
+own execution. Ignore a keyword that appears only in a keyword list, code span,
+quotation, or definition. Ignore progress comments (`<!-- agent-progress -->`)
+as instruction text, but use their timestamps as anchors when needed.
+
+- `weekly` or `once per seven days`: use the newest `<!-- agent-progress -->`
+  comment timestamp as the anchor, or the newest comment timestamp when no
+  progress comment exists; ineligible only if fewer than seven days have
+  elapsed from that anchor.
+- `wait until`, `deferred`, `next eligible`: require an explicit ISO date or
+  timestamp; future means ineligible, past means elapsed. If there is no date
+  and the sentence directly says the work is deferred, treat as ineligible;
+  otherwise ignore.
+- `blocked`: if the body or a non-progress comment directly states the work is
+  blocked (with or without a date), treat as ineligible; a bare keyword in a
+  list, definition, code span, or quotation is not a deferral.
+
+Compare recognized dates to the current UTC time. A date-only value means 00:00
+UTC on that date. State the exact reason in the skip line.
 
 An open pull request never makes an issue ineligible.
 
@@ -89,7 +107,10 @@ Never use `--log` for active runs. Associate a run with an item only by the
 `agent-running` label or a validated canonical active-run URL in the newest
 authenticated `<!-- agent-progress -->` comment on that issue. Ignore markers
 from other authors. Ignore runs this manager run dispatched itself. Never treat
-a comment as the run list. Never edit or create comments.
+a comment as the run list. Never edit or create comments. An active run with
+neither an `agent-running` label nor a canonical progress-comment URL can be
+missed; keep this conservative label/comment association and do not invent new
+APIs.
 
 ## Inspection and rotation
 
@@ -97,22 +118,27 @@ Inspect the current top repeatedly. For each ineligible top, print exactly
 `skip #<n>: <reason>`.
 
 If there is more than one item, move that ineligible top to the END of the
-backlog using the guarded mutation with `afterId` set to the current last
-item's node ID, then update the in-memory order only after success and inspect
-the new top. If it is the only item, do not mutate; end with `no eligible item`.
+backlog using the guarded Project V2 queries and position mutation below with
+`afterId` set to the current last item's node ID, then update the in-memory
+order only after success and inspect the new top. Moving to END is intentional:
+it satisfies "rotate further down" and avoids a swap-with-second oscillation.
+If it is the only item, do not mutate; end with `no eligible item`.
 
-Track inspected item IDs and inspect each item at most once per run. Stop when
-an already-inspected item returns to top, the cap is reached, a dispatch or
-rotation failure occurs, or no items remain. Do not swap the first two back and
-forth. Do not close issues, edit comments, add or remove labels, or remove,
-re-add, archive, or delete project items.
+Track inspected item IDs and inspect each item at most once per run. Add
+dispatched items to the inspected set. Stop when an already-inspected item
+returns to top, the cap is reached, a dispatch or rotation failure occurs, or no
+eligible item remains. Print `no eligible item` whenever the stop reason is that
+no eligible item remains, including a multi-item all-ineligible queue. Do not
+swap the first two back and forth. Do not close issues, edit comments, add or
+remove labels, or remove, re-add, archive, or delete project items.
 
 ## Guarded project id and position mutation
 
-Acquire the project id with the guarded query (use `-F` typed variables):
+Acquire the project id once before the first rotation with the guarded query
+(use `-F` typed variables) and reuse it for every mutation:
 
 ```bash
-project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id')"
+if ! project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login=bacluc-agent-org -F number="$project" --jq '.data.organization.projectV2.id' 2> /dev/null)"; then project_id=""; fi
 ```
 
 If it is empty, print `project id acquisition failed` and stop.
@@ -138,7 +164,8 @@ When the top is eligible and the cap is not reached, build the prompt in a
 quoted shell variable only. The prompt must include the canonical absolute
 issue URL `https://github.com/<issue-owner>/<issue-repo>/issues/<n>`, name the
 issue repository, and instruct the coordinator to read the issue and comments
-before working. Include the coordinator progress rules verbatim.
+before working. Do not duplicate or paraphrase the progress-reporting rules; the
+dispatched workflow appends them automatically.
 
 Dispatch exactly:
 
@@ -161,9 +188,12 @@ print `final order: <issue numbers in current project order>` and
 For each issue, look up its open pull request in the repository where the work
 belongs: the repo named in the issue body or implementation prompt, defaulting
 to this repository when none is named. Never query the issue repository for
-implementation pull requests. The `opencode.yml` workflow is dispatched from
-this repository (`bacluc-agent-org/agent-runner`), not from the issue
-repository. Run:
+implementation pull requests when it is the todo repository
+`bacluc-agent/agent-todo`; if the issue repository is itself the implementation
+repository (for example when `ISSUE_REPOSITORY` is unset and the workflow
+defaults to `bacluc-agent-org/agent-runner`), it is a valid lookup target. The
+`opencode.yml` workflow is dispatched from this repository
+(`bacluc-agent-org/agent-runner`), not from the issue repository. Run:
 
 ```bash
 gh pr list -R "$repo" --state open --limit 100 --json number,url,headRefName,title,body
@@ -180,13 +210,7 @@ existing pull request instead of opening a new one.
 
 ## Coordinator progress rules
 
-Every coordinator prompt must also include the following rules verbatim:
-
-Progress rules, verbatim and mandatory: The runner ensures one canonical progress comment before the coordinator starts. Use only the newest issue comment authored by the authenticated user whose body contains the HTML marker <!-- agent-progress -->; never select or edit another user's marker. Find the authenticated login with gh api user --jq .login and list comments with gh api --paginate repos/<owner>/<repo>/issues/<number>/comments. Edit that comment in place with gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>. Use -F, never -f: -f is --raw-field and would send the literal text @<file> and wipe the comment. Never create another marked or unmarked progress or status comment, including per run, per step, per milestone, or by a subagent; the runner adds the run rows itself. If the canonical comment is missing, do not create one: the runner handles it.
-
-Fill these sections and keep the headings, each verbatim with three hashes at level three: "### Management summary" (2-3 sentences for a human, no tool output), "### Design decisions" (the decisions that shaped the change, and why), "### Open PR" (the pull request of this run; write "none - this run pushed no pull request"), "### Verification evidence" (absolute action-run links with job/step anchors, per AGENTS.md; never cite the automatic ci.yml or ./scripts/completion-check as your own testing), "### Action runs" (one row per run: Run | Model | What happened | Result | Failure reason). A heading at another level makes that step lose this run's result row, and the job still reports success.
-
-Add run history ONLY as rows of the Action runs table, keyed by the run URL; never a heading or prose block per run. Put durable context for later runs inside the collapsible <details> block; keep it short. Post a separate comment ONLY as a short reply to a human comment: quote the human comment and add one acknowledgement line. Never the run report.
+The dispatched `opencode.yml` workflow automatically appends `scripts/progress-reporting.txt` to the coordinator prompt. Do not duplicate or paraphrase those rules in this agent or in the dispatch prompt.
 
 ## Limits
 
@@ -197,4 +221,4 @@ items back and forth.
 
 ## Verification
 
-For verification, run the same read-only `gh project item-list <project> --owner bacluc-agent-org --limit 200 --format json` command before and after a test run, record both orders, and confirm that every successful dispatch and every rotated ineligible top moved to the end. Do not use the read-only checks to mutate project state.
+For verification, run the same read-only `gh project item-list "$project" --owner bacluc-agent-org --limit 200 --format json` command before and after a test run, record both orders, and confirm that every successful dispatch and every rotated ineligible top moved to the end. Do not use the read-only checks to mutate project state.

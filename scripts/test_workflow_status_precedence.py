@@ -1,4 +1,3 @@
-import re
 import os
 import subprocess
 from tempfile import TemporaryDirectory
@@ -6,17 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).parents[1]
-HOURLY_WORKFLOW = ROOT / ".github/workflows/hourly-issue.yml"
 OPENCODE_WORKFLOW = ROOT / ".github/workflows/opencode.yml"
-
-
-def test_selector_status_precedes_tee_status():
-    content = HOURLY_WORKFLOW.read_text()
-    block = content[content.index("selection_statuses=") : content.index("if ! grep -q", content.index("selection_statuses="))]
-
-    assert block.index("if (( selection_status != 0 )); then") < block.index("if (( selection_tee_status != 0 )); then")
-    assert re.search(r'if \(\( selection_status != 0 \)\); then.*?exit "\$selection_status"', block, re.S)
-    assert 'exit "$selection_tee_status"' in block
 
 
 def test_model_discovery_status_precedes_tee_status_and_falls_back():
@@ -64,22 +53,6 @@ def _run_fragment(fragment, command_status, tee_status, command_output=""):
         )
         output_text = github_output.read_text() if github_output.exists() else ""
         return result, output_text
-
-
-def test_selector_status_handling_executes_all_command_and_tee_combinations():
-    content = HOURLY_WORKFLOW.read_text()
-    status_start = content.index("selection_statuses=")
-    start = content.rindex("set +e", 0, status_start)
-    end = content.index("          if ! grep -q", start)
-    fragment = content[start:end]
-    for command_status, tee_status, expected in [(0, 0, 0), (124, 0, 124), (7, 0, 7), (0, 9, 9), (124, 9, 124), (7, 9, 7)]:
-        result, _ = _run_fragment(
-            "selection=/tmp/selection.out\nselection_model=model\nprompt=prompt\nSELECTION_TIMEOUT_MINUTES=10\n" + fragment,
-            command_status,
-            tee_status,
-        )
-        assert result.returncode == expected, result.stderr
-        assert f"opencode={command_status} tee={tee_status}" in result.stdout
 
 
 def test_model_discovery_status_handling_executes_all_command_and_tee_combinations():

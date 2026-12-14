@@ -1487,7 +1487,6 @@ class TestRefineIssuesNoCandidates:
 class TestWorkflowOpenRouterSelection:
     WORKFLOWS = [
         ".github/workflows/opencode.yml",
-        ".github/workflows/hourly-issue.yml",
         ".github/workflows/refine-issues.yml",
     ]
 

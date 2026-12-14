@@ -29,7 +29,10 @@ status=0
 # entry, while regular untracked files of this repository stay checked.
 prettier_ignore=".prettierignore.completion-check"
 trap 'rm -f "$prettier_ignore"' EXIT
-cat .gitignore .prettierignore 2> /dev/null > "$prettier_ignore" || true
+# Embed the essential patterns so the check still ignores generated dirs
+# even if .gitignore/.prettierignore are unavailable in the run environment.
+printf '%s\n' '.venv/' '.pytest_cache/' '__pycache__/' 'node_modules/' '.opencode/.gitignore' > "$prettier_ignore"
+cat .gitignore .prettierignore 2> /dev/null >> "$prettier_ignore" || true
 printf '%s\n' "$prettier_ignore" >> "$prettier_ignore"
 while IFS= read -r entry; do
   if [[ -e "${entry%/}/.git" ]]; then printf '%s\n' "${entry%/}/"; fi
@@ -47,7 +50,7 @@ check() {
   fi
 }
 
-check 'formatting (prettier --check .)' docker run --rm "${mount[@]}" "ghcr.io/bacluc/prettier-image/prettier-image:${PRETTIER_VERSION}" --ignore-path "$prettier_ignore" --check .
+check 'formatting (prettier --check .)' docker run --rm "${mount[@]}" "ghcr.io/bacluc/prettier-image/prettier-image:${PRETTIER_VERSION}" --ignore-path "/workspace/$prettier_ignore" --check .
 check 'actionlint (workflows + used actions)' docker run --rm "${mount[@]}" "rhysd/actionlint:${ACTIONLINT_VERSION}" -color
 if [[ ! -d .opencode/node_modules/@opencode-ai/plugin ]]; then
   check 'opencode node dependencies (npm install)' npm install --prefix .opencode

@@ -69,6 +69,47 @@ class TestLoadArtifact:
 
 
 class TestMain:
+    def _run_main_with_artifact(self, tmp_path, monkeypatch, artifact_mode, env_mode):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "loop-metrics.json").write_text(
+            json.dumps(
+                {
+                    "steps": 12,
+                    "tokenCostPerStep": 0.042,
+                    "convergenceRate": 6,
+                    "failureMode": artifact_mode,
+                    "terminatedAt": "2026-09-20T12:00:00+00:00",
+                }
+            )
+        )
+        summary_path = tmp_path / "summary.md"
+        output_path = tmp_path / "output.txt"
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        monkeypatch.setenv("LOOP_FAILURE_MODE", env_mode)
+        assert loop_metrics.main() == 0
+        return summary_path
+
+    def test_env_timeout_outranks_artifact_success(self, tmp_path, monkeypatch):
+        summary_path = self._run_main_with_artifact(tmp_path, monkeypatch, "success", "timeout")
+        with open(tmp_path / "loop-metrics.json") as f:
+            artifact = json.load(f)
+        assert artifact["failure_mode"] == "timeout"
+        assert artifact["step_count"] == 12
+        summary = summary_path.read_text()
+        assert "| Failure mode | timeout |" in summary
+        assert "| Mode source | env |" in summary
+        assert "| Disagreement | env=timeout artifact=success |" in summary
+
+    def test_env_success_does_not_outrank_artifact_max_steps(self, tmp_path, monkeypatch):
+        summary_path = self._run_main_with_artifact(tmp_path, monkeypatch, "max-steps", "success")
+        with open(tmp_path / "loop-metrics.json") as f:
+            artifact = json.load(f)
+        assert artifact["failure_mode"] == "max-steps"
+        summary = summary_path.read_text()
+        assert "| Mode source | artifact |" in summary
+        assert "| Disagreement | env=success artifact=max-steps |" in summary
+
     def test_reads_artifact_and_emits_snake_case_metrics(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         with open("loop-metrics.json", "w") as f:

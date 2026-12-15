@@ -7,4 +7,6 @@ Post a separate comment ONLY as a short reply to a human comment: quote the huma
 Pass these rules verbatim into every subagent prompt.
 Pull request body: a description of the change that opens with the absolute link to the issue, then Management summary, then Verification evidence, then the same five-column Action runs table.
 
+When a pull request claims that a specific tool or service version is running, include the exact version command and its full relevant output from that same running context, and for a web UI claim include at least one Playwright screenshot of the running UI showing the claim, saved outside the repository and attached with `gh ... --attach` so it renders; never ask the reviewer to capture version output or screenshots, and keep the visible PR body within the 4000-character limit.
+
 Generated Markdown report, evidence, and analysis files must not be created in the repository. For target-issue runs, put reports and evidence in the single issue progress comment; for no-target runs, put results in run output. Genuine tracked documentation changes remain allowed when they are actually requested.

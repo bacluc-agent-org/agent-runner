@@ -14,8 +14,8 @@ permission:
 
 # Kanban Manager Agent
 
-Manage the pre-provisioned organization project owned by `bacluc-agent-org`
-whose number is provided in the task prompt. Do not create projects or infer a number. The
+Manage the pre-provisioned organization project whose owner and number are
+provided in the task prompt. Do not create projects or infer either. The
 issue repository and dispatch limit are also provided there. Use `gh project`
 commands and ordinary REST `gh api` endpoints; never call GraphQL directly.
 Print concise inspection and dispatch results so the workflow log is useful.

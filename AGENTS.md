@@ -47,6 +47,13 @@ When working in this repo, prefer the project tools in `.opencode/tool/`:
 - `navigate_repo` to list tracked files before opening individual files.
 - `run_tests` to run the test command and close the edit loop.
 
+## OpenCode plugins
+
+Coordinator lifecycle behavior (stall detection, watchdog, resume) belongs in
+`.opencode/plugin/`, in the style of
+https://github.com/Mte90/opencode-auto-resume. Workflow YAML never gets `ps`/`pgrep`
+scans or `$HOME/.local/share/opencode/storage` polling.
+
 ## Renovate
 
 Renovate must be able to update all dependencies.

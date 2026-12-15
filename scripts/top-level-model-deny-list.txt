@@ -1,0 +1,9 @@
+# Top-level deny-list: models that must never run as the top-level agent.
+# One extended regex per line, matched against full model IDs like
+# openai/gpt-6-luna. Every pattern here must also appear verbatim in
+# model-deny-list.txt, so the automatic selection paths keep filtering them.
+# opencode.yml lets a top-level-denied model run only as the supervised
+# luna-worker subagent below a different supervisor model.
+# gpt-6-luna: abandons tasks as coordinator in runs 42360505733, 42364721366,
+# 42365777506; bacluc-agent/agent-todo#433.
+/gpt-6-luna

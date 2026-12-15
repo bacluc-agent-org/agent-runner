@@ -1,10 +1,10 @@
-"""Validate the invariants of model-deny-list.txt.
+"""Validate the invariants of model-deny-list.txt and top-level-model-deny-list.txt.
 
-hourly-issue.yml, opencode.yml and refine-issues.yml feed this file to
+hourly-issue.yml, opencode.yml and refine-issues.yml feed the shared file to
 `grep -Ev -f`, so every line is a live extended regex: a blank line would
 match every model and deny everything, an invalid pattern would make grep
 itself fail at runtime, and a pipe in a comment would create alternation
-that could deny a valid model.
+that could deny a valid model. The top-level list adds the subset rule.
 """
 
 import re
@@ -12,10 +12,12 @@ import subprocess
 from pathlib import Path
 
 DENY_LIST = Path(__file__).parent / "model-deny-list.txt"
+TOP_LEVEL_DENY_LIST = Path(__file__).parent / "top-level-model-deny-list.txt"
+DENY_LISTS = (DENY_LIST, TOP_LEVEL_DENY_LIST)
 
 
-def read_lines():
-    return DENY_LIST.read_text().splitlines()
+def read_lines(path=DENY_LIST):
+    return path.read_text().splitlines()
 
 
 def is_denied(model):
@@ -29,20 +31,31 @@ def is_denied(model):
 
 
 def test_no_blank_lines():
-    lines = read_lines()
-    assert lines
-    assert all(line.strip() for line in lines)
+    for path in DENY_LISTS:
+        lines = read_lines(path)
+        assert lines
+        assert all(line.strip() for line in lines)
 
 
 def test_every_line_compiles_as_regex():
-    for line in read_lines():
-        re.compile(line)
+    for path in DENY_LISTS:
+        for line in read_lines(path):
+            re.compile(line)
 
 
 def test_comment_lines_contain_no_pipe():
-    for line in read_lines():
+    for path in DENY_LISTS:
+        for line in read_lines(path):
+            if line.lstrip().startswith("#"):
+                assert "|" not in line
+
+
+def test_top_level_deny_list_is_subset_of_shared_deny_list():
+    shared = set(read_lines())
+    for line in read_lines(TOP_LEVEL_DENY_LIST):
         if line.lstrip().startswith("#"):
-            assert "|" not in line
+            continue
+        assert line in shared, f"{line} must also appear in model-deny-list.txt"
 
 
 def test_denies_every_gpt_6_luna_variant():

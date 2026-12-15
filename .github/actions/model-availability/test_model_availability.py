@@ -1408,11 +1408,9 @@ class TestRefineIssuesExitCode:
 
     def test_openai_selection_uses_deny_filtered_models(self):
         content = self.WORKFLOW.read_text()
-        assignment = "mapfile -t openai_models < <(grep -E '^openai/' \"$available_models_file\" | grep -Ev -f scripts/model-deny-list.txt"
-        assert assignment in content
-        loop_start = content.index("for candidate in \\")
-        loop_end = content.index("done", loop_start)
-        assert '"${openai_models[@]}"' in content[loop_start:loop_end]
+        assert "node --experimental-strip-types src/cli/select-model.ts" in content
+        assert "--mode refine" in content
+        assert "--deny-list scripts/model-deny-list.txt" in content
 
     @classmethod
     def _completion_tail(cls):
@@ -1494,39 +1492,27 @@ class TestWorkflowOpenRouterSelection:
     def test_workflows_select_openrouter_and_exclude_weak_free_models(self):
         for path in self.WORKFLOWS:
             content = Path(path).read_text()
-            assert "openrouter/*)" in content
-            assert '[[ -n "$OPENROUTER_API_KEY" ]]' in content
-            assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
             assert "model-deny-list.txt" in content
+            assert "node --experimental-strip-types" in content
+            assert "select-model.ts" in content
+            if path.endswith("opencode.yml"):
+                assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
+                assert "--has-openrouter-key" in content
+            else:
+                assert '[[ -n "$OPENROUTER_API_KEY" ]]' not in content or "--has-openrouter-key" in content
+                assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
 
     def test_last_resort_is_deny_list_filtered_and_fails_closed(self):
+        cli = (Path(__file__).parents[3] / "src/cli/select-model.ts").read_text()
+        module = (Path(__file__).parents[3] / "src/workflows/select-model.ts").read_text()
         for path in self.WORKFLOWS:
             content = Path(path).read_text()
-            mapfile = content.index("mapfile -t free_models")
-            give_up = content.rindex("not dispatching.' >&2")
-            if path.endswith("opencode.yml"):
-                filtered = content.index('filtered_models="$(grep -Ev "$deny_re" "$available_models_file")"')
-                assert 'if ((grep_status > 1)); then' in content[filtered:give_up]
-                assert "exit 1" in content[filtered:give_up]
-                assert "${filtered_models%%$'\\n'*}" in content[filtered:give_up]
-            else:
-                filtered = min(
-                    index
-                    for index in (
-                        content.find(
-                            'grep -Ev -f scripts/model-deny-list.txt "$available_models_file"',
-                            mapfile,
-                        ),
-                        content.find(
-                            'grep -Ev -f "$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt" "$available_models_file"',
-                            mapfile,
-                        ),
-                    )
-                    if index >= 0
-                )
-            assert mapfile < filtered < give_up
+            assert "select-model.ts" in content
+            assert "model-deny-list.txt" in content
             assert 'head -n1 "$available_models_file"' not in content
             assert "last resort (deny-listed)" not in content
+        assert "last resort (deny-list filtered)" in module
+        assert "not dispatching." in cli
 
     def test_grep_error_fails_closed(self, tmp_path):
         available = tmp_path / "available-models.txt"

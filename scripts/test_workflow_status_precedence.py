@@ -21,12 +21,13 @@ def test_selector_status_precedes_tee_status():
 
 def test_model_discovery_status_precedes_tee_status_and_falls_back():
     content = OPENCODE_WORKFLOW.read_text()
-    block = content[content.index("discovery_statuses=") : content.index("else\n            model_source='requested'", content.index("discovery_statuses="))]
+    block = content[content.index("discovery_statuses=") : content.index("discovered_model=", content.index("discovery_statuses="))]
 
     command_failure = block.index("if ((discovery_status != 0)); then")
     tee_failure = block.index("elif ((discovery_tee_status != 0)); then")
     assert command_failure < tee_failure
-    assert block.index('model="$fallback_model"', command_failure) < tee_failure
+    assert "falling back to the verified model" in block[command_failure:tee_failure]
+    assert "falling back to the verified model" in block[tee_failure:]
     assert 'discovery_status=1' not in block
 
 
@@ -86,7 +87,7 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
     content = OPENCODE_WORKFLOW.read_text()
     search_start = content.index("discovery_output=")
     start = content.index("            set +e", search_start)
-    end = content.index("          else\n            model_source='requested'", start)
+    end = content.index("            finalize_output=", start)
     fragment = content[start:end]
     setup = (
         "fallback_model=fallback/model\n"
@@ -98,13 +99,13 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
         "printf '%s\\n' fallback/model discovered/model > \"$available_models_file\"\n"
         "deny_re='^$'\n"
     )
-    cases = [(0, 0, "discovered/model"), (124, 0, "fallback/model"), (7, 0, "fallback/model"), (0, 9, "fallback/model"), (124, 9, "fallback/model"), (7, 9, "fallback/model")]
+    cases = [(0, 0, "discovered/model"), (124, 0, ""), (7, 0, ""), (0, 9, "discovered/model"), (124, 9, ""), (7, 9, "")]
     for command_status, tee_status, expected_model in cases:
         result, _ = _run_fragment(
-            setup + fragment + "printf 'model=%s\\n' \"$model\"\n",
+            setup + fragment + "printf 'model=%s\\n' \"$discovered_model\"\n",
             command_status,
             tee_status,
-            "CARRIERS: coordinator: discovered/model" if command_status == tee_status == 0 else "",
+            "CARRIERS: coordinator: discovered/model" if command_status == 0 else "",
         )
         assert result.returncode == 0, result.stderr
         assert f"model={expected_model}" in result.stdout

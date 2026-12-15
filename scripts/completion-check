@@ -58,6 +58,7 @@ fi
 check 'typescript type check (tsc --noEmit)' npx --no-install tsc --noEmit
 check 'opencode plugin tests (node --test)' node --test ".opencode/plugin/*.test.mjs"
 check 'opencode tool tests (node --test)' node --test ".opencode/tool/*.test.mjs"
+check 'src workflow tests (node --test)' node --experimental-strip-types --test "src/**/*.test.ts"
 if command -v uv > /dev/null 2>&1; then
   check 'pytest (scripts tests)' uv run --group dev pytest -q
 elif command -v pytest > /dev/null 2>&1; then

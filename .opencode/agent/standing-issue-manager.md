@@ -29,7 +29,8 @@ defaulting to 5 when the variable is empty or invalid. Skip any issue carrying
 the `agent-running` label: `opencode.yml` adds it when it starts a coordinator
 run and removes it when that run ends. Also skip an issue whose newest
 `<!-- agent-progress -->` comment row is a pending run whose action run is still
-`queued` or `in_progress` (`gh run view <run-url> --json status --jq .status`),
+`queued` or `in_progress` (`gh run view <run-id> -R <run-repo> --json status --jq .status`,
+with `<run-repo>` and `<run-id>` derived from that progress-row run URL),
 even when the label is missing. A label is stale when the newest run row of the
 issue's progress comment already reports a finished, failed or timed-out result,
 or when its newest row is a still-pending run whose action run is no longer

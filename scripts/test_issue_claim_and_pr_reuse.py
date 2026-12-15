@@ -23,6 +23,7 @@ CLAIM_GATE = (
     " && steps.target-issue.outputs.issue_number != ''"
     " && github.event_name == 'workflow_dispatch'"
     " && env.AGENT == 'coordinator'"
+    " && steps.run-start-comment.outputs.comment_id != ''"
 )
 OPEN_PRS_GATE = "steps.target-issue.outputs.issue_number != ''"
 RELEASE_GATE = "always() && steps.claim-issue.outputs.claimed == 'true'"
@@ -129,6 +130,11 @@ def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
         return result, outputs, calls_file.read_text() if calls_file.exists() else ""
 
 
+def _multiline_output(outputs, name):
+    match = re.search(rf"^{re.escape(name)}<<EOF\n(.*?)\nEOF$", outputs, re.M | re.S)
+    return match.group(1) if match else ""
+
+
 def _pr(number, branch, title, body=""):
     return {
         "number": number,
@@ -149,6 +155,7 @@ PR_FIXTURES = [
     _pr(170, "chore/tidy", "chore: tidy scripts", f"first line\nRefs {ISSUE_REPOSITORY}#99, item h only"),
     _pr(171, "fix/standalone-reference", "fix: standalone reference", "Fixes #99"),
     _pr(172, "fix/adjacent-reference", "fix: adjacent reference", "Fixes #990"),
+    _pr(173, "fix/issue-99|pipe", "fix: keep pipe characters in branch names"),
 ]
 
 
@@ -168,8 +175,9 @@ def test_claim_and_reuse_gates_are_pinned():
 def test_claim_and_early_progress_comment_precede_the_slow_model_probe():
     names = re.findall(r"^      - name: (.+)$", OPENCODE_WORKFLOW.read_text(), re.M)
     probe = names.index("Check model availability")
-    for name in ("Extract target issue number", "Claim the issue for this run", "Ensure progress comment"):
+    for name in ("Extract target issue number", "Ensure progress comment", "Claim the issue for this run"):
         assert names.index(name) < probe, name
+    assert names.index("Ensure progress comment") < names.index("Claim the issue for this run")
     extraction = _step_block("Extract target issue number")
     assert "select-model.outcome" not in extraction
     assert 'MODEL: ""' in _step_block("Ensure progress comment")
@@ -186,7 +194,7 @@ def test_existing_target_gated_steps_keep_their_conditions():
         assert f"if: {TARGET_GATED}" in _step_block(name)
 
 
-def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False, open_prs=""):
+def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False, open_pr_reuse=""):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         repositories = repositories or [("workspace", branch, None)]
@@ -242,7 +250,7 @@ exec {shutil.which('git')} \"$@\"
         environment = {
             "GITHUB_WORKSPACE": str(root),
             "GITHUB_RUN_ID": "12345",
-            "OPEN_PRS": open_prs,
+            "OPEN_PRS_REUSE": open_pr_reuse,
         }
         environment.update(extra_env)
         result, outputs, _ = _run(_step_body("Ensure work is pushed"), extra_env=environment)
@@ -260,14 +268,17 @@ exec {shutil.which('git')} \"$@\"
 
 
 def test_push_step_preserves_dirty_existing_branch():
+    branch = "feature/issue-99"
     result, outputs, pushed, _ = _run_push_step(
-        branch="feature/issue-99",
-        open_prs="- https://github.com/example/repo/pull/1 (branch feature/issue-99)",
+        branch=branch,
+        repositories=[("workspace", branch, "https://github.com/bacluc-agent/repo.git")],
+        open_pr_reuse=f"bacluc-agent/repo\t{branch}",
     )
     assert result.returncode == 0, result.stderr
-    assert "feature/issue-99" in pushed
+    assert branch in pushed
     assert "agent-run/99-12345" not in pushed
-    assert "branch_name=feature/issue-99" in outputs
+    assert f"branch_name={branch}" in outputs
+    assert f"Branch reuse check: repo=bacluc-agent/repo branch={branch} reusable=true" in result.stdout
 
 
 def test_push_step_falls_back_for_branches_that_are_not_open_prs():
@@ -283,12 +294,36 @@ def test_push_step_reuses_injected_open_pr_branch():
     branch = "issue-99-item-h-2026-12-05"
     result, outputs, pushed, _ = _run_push_step(
         branch=branch,
-        open_prs=f"- https://github.com/example/repo/pull/151 (branch {branch})",
+        repositories=[("workspace", branch, "https://github.com/bacluc-agent/repo.git")],
+        open_pr_reuse=f"bacluc-agent/repo\t{branch}",
     )
     assert result.returncode == 0, result.stderr
     assert branch in pushed
     assert "agent-run/99-12345" not in pushed
     assert f"branch_name={branch}" in outputs
+
+
+def test_push_step_reuses_only_allowlisted_repo_branch_pairs():
+    branch = "feature/issue-99"
+    cases = [
+        ("https://github.com/bacluc-agent/repo-a.git", f"bacluc-agent/repo-a\t{branch}", True),
+        ("https://github.com/BacLuc/repo-a.git", f"BacLuc/repo-a\t{branch}", True),
+        ("https://github.com/example/repo-a.git", f"example/repo-a\t{branch}", False),
+        ("https://github.com/bacluc-agent/repo-a.git", f"bacluc-agent/repo-b\t{branch}", False),
+    ]
+    for remote, reuse_pair, reusable in cases:
+        result, outputs, pushed, _ = _run_push_step(
+            branch=branch,
+            repositories=[("workspace", branch, remote)],
+            open_pr_reuse=reuse_pair,
+        )
+        assert result.returncode == 0, result.stderr
+        if reusable:
+            assert branch in pushed
+            assert f"branch_name={branch}" in outputs
+        else:
+            assert "agent-run/99-12345" in pushed
+            assert "branch_name=agent-run/99-12345" in outputs
 
 
 def test_push_step_uses_generated_branch_for_main_and_detached_work():
@@ -302,19 +337,20 @@ def test_push_step_uses_generated_branch_for_main_and_detached_work():
 def test_push_step_tracks_distinct_branches_per_repository():
     result, outputs, pushed, _ = _run_push_step(
         repositories=[
-            ("repo-a", "feature/repo-a", "https://github.com/example/repo-a.git"),
-            ("repo-b", "feature/repo-b", "https://github.com/example/repo-b.git"),
+            ("repo-a", "feature/repo-a", "https://github.com/bacluc-agent/repo-a.git"),
+            ("repo-b", "feature/repo-b", "https://github.com/bacluc-agent/repo-b.git"),
         ],
-        open_prs=(
-            "- https://github.com/example/repo-a/pull/1 (branch feature/repo-a)\n"
-            "- https://github.com/example/repo-b/pull/2 (branch feature/repo-b)"
+        open_pr_reuse=(
+            "bacluc-agent/repo-a\tfeature/repo-a\n"
+            "bacluc-agent/repo-b\tfeature/repo-b"
         ),
     )
     assert result.returncode == 0, result.stderr
     assert "feature/repo-a" in pushed and "feature/repo-b" in pushed
     assert "pushed_branches<<EOF" in outputs
-    assert "example/repo-a|feature/repo-a" in outputs
-    assert "example/repo-b|feature/repo-b" in outputs
+    assert "bacluc-agent/repo-a|feature/repo-a" in outputs
+    assert "bacluc-agent/repo-b|feature/repo-b" in outputs
+    assert "branch_name=feature/repo-a" in outputs
 
 
 def test_post_result_lookup_uses_each_pushed_repository_branch():
@@ -372,13 +408,13 @@ def test_push_step_uses_push_remote_for_repository_slug():
                 "repo-a",
                 "feature/repo-a",
                 "https://github.com/fetch-owner/fetch-repo.git",
-                "https://github.com/push-owner/push-repo.git",
+                "https://github.com/bacluc-agent/push-repo.git",
             )
         ],
-        open_prs="- https://github.com/fetch-owner/fetch-repo/pull/1 (branch feature/repo-a)",
+        open_pr_reuse="bacluc-agent/push-repo\tfeature/repo-a",
     )
     assert result.returncode == 0, result.stderr
-    assert "push-owner/push-repo|feature/repo-a" in outputs
+    assert "bacluc-agent/push-repo|feature/repo-a" in outputs
     assert "fetch-owner/fetch-repo|feature/repo-a" not in outputs
 
 
@@ -391,14 +427,14 @@ def test_push_step_retries_with_tokenized_configured_push_remote():
                 "workspace",
                 "feature/issue-99",
                 "https://github.com/fetch-owner/fetch-repo.git",
-                "https://github.com/push-owner/push-repo.git",
+                "https://github.com/bacluc-agent/push-repo.git",
             )
         ],
-        open_prs="- https://github.com/fetch-owner/fetch-repo/pull/1 (branch feature/issue-99)",
+        open_pr_reuse="bacluc-agent/push-repo\tfeature/issue-99",
     )
     assert result.returncode == 0, result.stderr
     assert "feature/issue-99" in pushed
-    assert configured_push_url == "https://x-access-token:token-under-test@github.com/push-owner/push-repo.git"
+    assert configured_push_url == "https://x-access-token:token-under-test@github.com/bacluc-agent/push-repo.git"
 
 
 def test_claim_labels_the_issue_and_reports_success():
@@ -418,18 +454,22 @@ def test_claim_fails_open_when_gh_rejects():
 
 
 def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue():
+    matched_numbers = {151, 153, 154, 155, 170, 171, 173}
     expected = {
-        f"- {pr['url']} (branch {pr['headRefName']})" for pr in PR_FIXTURES if pr["number"] in {151, 153, 154, 155, 170, 171}
+        f"- {pr['url']} (branch {pr['headRefName']})" for pr in PR_FIXTURES if pr["number"] in matched_numbers
     }
     result, outputs, calls = _run(
         _step_body("Find open PRs for the target issue"),
-        extra_env={"GH_PR_JSON": json.dumps(PR_FIXTURES)},
+        extra_env={"GH_PR_JSON_BY_REPO": json.dumps({GITHUB_REPOSITORY: PR_FIXTURES})},
     )
     assert result.returncode == 0, result.stderr
     assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls and "--limit 200" in calls
-    lines = outputs.splitlines()
-    assert lines[0] == "pr_lines<<EOF" and lines[-1] == "EOF"
-    assert set(lines[1:-1]) == expected
+    assert set(_multiline_output(outputs, "pr_lines").splitlines()) == expected
+    reuse = set(_multiline_output(outputs, "pr_reuse").splitlines())
+    assert reuse == {
+        f"{GITHUB_REPOSITORY}\t{pr['headRefName']}" for pr in PR_FIXTURES if pr["number"] in matched_numbers
+    }
+    assert f"{GITHUB_REPOSITORY}\tfix/issue-99|pipe" in reuse
 
 
 def test_open_pr_matcher_records_lookup_failure_without_claiming_no_prs():
@@ -549,6 +589,13 @@ def test_standing_issue_manager_defers_pr_lookup_to_the_runner():
         assert phrase in text, phrase
     for removed in ("gh pr list -R <repo>", "highest number", "look up its open pull request"):
         assert removed not in text, removed
+
+
+def test_standing_manager_checks_pending_runs_with_absolute_run_id():
+    text = STANDING_MANAGER.read_text()
+    assert "gh run view <run-id> -R <run-repo> --json status --jq .status" in text
+    assert "derived from that progress-row run URL" in text
+    assert "gh run view <run-url>" not in text
 
 
 def test_kanban_manager_dispatches_with_explicit_issue_number():

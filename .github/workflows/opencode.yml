@@ -199,28 +199,6 @@ jobs:
             printf 'No target issue found in prompt; skipping progress-tracking steps.\n'
           fi
 
-      - name: Claim the issue for this run
-        id: claim-issue
-        if: inputs.issue_number != '' && steps.target-issue.outputs.issue_number != '' && github.event_name == 'workflow_dispatch' && env.AGENT == 'coordinator'
-        continue-on-error: true
-        shell: bash
-        env:
-          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
-        run: |
-          set -Eeuo pipefail
-          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          # The standing manager skips labelled issues: this label is the dedup
-          # signal the standing dispatch path never had (only hourly set it).
-          if ! gh label create agent-running -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Claimed by a running agent dispatch' --force >/dev/null 2>&1; then
-            printf '::warning::could not ensure the agent-running label exists; the claim may not apply\n'
-          fi
-          if gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --add-label agent-running; then
-            printf 'Claimed issue #%s with agent-running.\n' "$ISSUE_NUMBER"
-            echo "claimed=true" >> "$GITHUB_OUTPUT"
-          else
-            printf '::warning::could not claim issue #%s; running unclaimed\n' "$ISSUE_NUMBER"
-          fi
-
       - name: Ensure progress comment
         if: steps.target-issue.outputs.issue_number != ''
         continue-on-error: true
@@ -239,6 +217,28 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --mode ensure \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: Claim the issue for this run
+        id: claim-issue
+        if: inputs.issue_number != '' && steps.target-issue.outputs.issue_number != '' && github.event_name == 'workflow_dispatch' && env.AGENT == 'coordinator' && steps.run-start-comment.outputs.comment_id != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
+        run: |
+          set -Eeuo pipefail
+          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
+          # The standing manager skips labelled issues: this label is the dedup
+          # signal the standing dispatch path never had (only hourly set it).
+          if ! gh label create agent-running -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Claimed by a running agent dispatch' --force >/dev/null 2>&1; then
+            printf '::warning::could not ensure the agent-running label exists; the claim may not apply\n'
+          fi
+          if gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --add-label agent-running; then
+            printf 'Claimed issue #%s with agent-running.\n' "$ISSUE_NUMBER"
+            echo "claimed=true" >> "$GITHUB_OUTPUT"
+          else
+            printf '::warning::could not claim issue #%s; running unclaimed\n' "$ISSUE_NUMBER"
+          fi
 
       - name: Check model availability
         id: model-availability
@@ -522,7 +522,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          # Same matcher as hourly-issue.yml:225, plus the agent-run/ fallback branches.
+          # Matches issue branches, issue/PR references, and agent-run/ fallback branches.
           pattern="issue-${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|${ISSUE_REPOSITORY}#${ISSUE_NUMBER}([^0-9]|$)|${ISSUE_REPOSITORY}/issues/${ISSUE_NUMBER}([^0-9]|$)|(^|[^0-9A-Za-z])#${ISSUE_NUMBER}([^0-9]|$)|agent-run/${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)"
           lookup_failed=false
           repo_list=("$GITHUB_REPOSITORY" "$ISSUE_REPOSITORY" bacluc/provision-machines bacluc-agent/ecamp3)
@@ -551,23 +551,34 @@ jobs:
           fi
 
           rows=""
+          reuse_rows=""
           for repo in "${repo_list[@]}"; do
             if ! pr_rows=$(gh pr list -R "$repo" --state open --limit 200 \
               --json number,url,headRefName,title,body \
-              --jq '.[] | [.headRefName, .url, (((.title // "") + " " + (.body // "")) | gsub("[\n\r\t|]"; " "))] | join("|")' 2>/dev/null); then
+              --jq '.[] | [.headRefName, .url, (((.title // "") + " " + (.body // "")) | gsub("[\n\r\t]"; " "))] | @tsv' 2>/dev/null); then
               lookup_failed=true
               printf '::warning::could not look up open PRs in %s; the open-PR list may be incomplete\n' "$repo"
               continue
             fi
-            repo_rows=$(printf '%s\n' "$pr_rows" \
-              | grep -E "$pattern" \
-              | awk -F'|' 'NF > 1 {print "- " $2 " (branch " $1 ")"}' \
-              | sort -u || true)
+            repo_rows=""
+            repo_reuse_rows=""
+            while IFS=$'\t' read -r head_ref pr_url pr_text; do
+              [[ -n "$head_ref" ]] || continue
+              if ! printf '%s\t%s\t%s' "$head_ref" "$pr_url" "$pr_text" | grep -Eq "$pattern"; then
+                continue
+              fi
+              repo_rows="${repo_rows}- ${pr_url} (branch ${head_ref})"$'\n'
+              repo_reuse_rows="${repo_reuse_rows}${repo}"$'\t'"${head_ref}"$'\n'
+            done < <(printf '%s\n' "$pr_rows")
             if [[ -n "$repo_rows" ]]; then
-              rows="${rows:+$rows$'\n'}$repo_rows"
+              rows="${rows:+$rows$'\n'}${repo_rows%$'\n'}"
+            fi
+            if [[ -n "$repo_reuse_rows" ]]; then
+              reuse_rows="${reuse_rows:+$reuse_rows$'\n'}${repo_reuse_rows%$'\n'}"
             fi
           done
           rows="$(printf '%s' "$rows" | sort -u)"
+          reuse_rows="$(printf '%s' "$reuse_rows" | sort -u)"
 
           if [[ "$lookup_failed" == "true" ]]; then
             echo "lookup_failed=true" >> "$GITHUB_OUTPUT"
@@ -577,6 +588,9 @@ jobs:
             {
               echo "pr_lines<<EOF"
               printf '%s\n' "$rows"
+              echo "EOF"
+              echo "pr_reuse<<EOF"
+              printf '%s\n' "$reuse_rows"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
           elif [[ "$lookup_failed" == "true" ]]; then
@@ -700,7 +714,7 @@ jobs:
         shell: bash
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
-          OPEN_PRS: ${{ steps.open-prs.outputs.pr_lines }}
+          OPEN_PRS_REUSE: ${{ steps.open-prs.outputs.pr_reuse }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
@@ -709,11 +723,18 @@ jobs:
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
           PUSHED_BRANCHES=""
-          # Only branches of open PRs injected for this issue may be reused;
+          FIRST_PUSHED_BRANCH=""
+          REUSED_BRANCH=""
+          open_pr_reuse="${OPEN_PRS_REUSE:-}"
+          # Only repo/branch pairs of open PRs injected for this issue may be reused;
           # anything else (devel, master, a fork default, ...) is not ours to push.
-          open_pr_branches="$(printf '%s\n' "${OPEN_PRS:-}" | sed -n 's/^.* (branch \(.*\))$/\1/p')"
-          is_open_pr_branch() {
-            [[ -n "$1" ]] && grep -Fxq -- "$1" <<< "$open_pr_branches"
+          is_reusable_branch() {
+            local repo="$1" branch="$2"
+            case "${repo%%/*}" in
+              [Bb][Aa][Cc][Ll][Uu][Cc]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]-[Oo][Rr][Gg]) ;;
+              *) return 1 ;;
+            esac
+            [[ -n "$repo" && -n "$branch" ]] && grep -Fxq -- "${repo}"$'\t'"${branch}" <<< "$open_pr_reuse"
           }
 
           # Find all git repos in the workspace (including subdirs)
@@ -724,17 +745,28 @@ jobs:
             repo_dir="$(dirname "$gitdir")"
             cd "$repo_dir"
 
+            remote_url=$(git remote get-url origin 2>/dev/null || true)
+            push_url=$(git config --get remote.origin.pushurl 2>/dev/null || true)
+            push_url="${push_url:-$remote_url}"
+            remote_slug="$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"
+
             # Remember where the coordinator left its work, so the run-result
             # comment can point at it even when there is nothing left to push.
             current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
             work_branch="$BRANCH_NAME"
-            if [[ "$current_branch" != "HEAD" && "$current_branch" != "main" ]] && is_open_pr_branch "$current_branch"; then
+            reusable=false
+            if [[ "$current_branch" != "HEAD" && "$current_branch" != "main" ]] && is_reusable_branch "$remote_slug" "$current_branch"; then
               work_branch="$current_branch"
+              reusable=true
             fi
+            printf 'Branch reuse check: repo=%s branch=%s reusable=%s\n' "$remote_slug" "$current_branch" "$reusable"
 
             # Check if there are any changes to commit
             if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
               printf 'No changes in %s\n' "$repo_dir"
+              if [[ "$reusable" == true && -z "$REUSED_BRANCH" ]]; then
+                REUSED_BRANCH="$work_branch"
+              fi
               cd - >/dev/null
               continue
             fi
@@ -744,22 +776,21 @@ jobs:
             fi
             git add -A
             git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true
-            remote_url=$(git remote get-url origin 2>/dev/null || true)
-            push_url=$(git config --get remote.origin.pushurl 2>/dev/null || true)
-            push_url="${push_url:-$remote_url}"
             git push -u origin "$work_branch" 2>/dev/null || {
               # If origin push fails, try with token
               token_url="${push_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
               git remote set-url --push origin "$token_url"
               git push -u origin "$work_branch"
             }
-            remote_slug="$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"
+            if [[ -z "$FIRST_PUSHED_BRANCH" ]]; then
+              FIRST_PUSHED_BRANCH="$work_branch"
+            fi
             PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${work_branch})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
             PUSHED_SLUGS="${PUSHED_SLUGS}${remote_slug}\n"
             PUSHED_BRANCHES="${PUSHED_BRANCHES}${remote_slug}|${work_branch}\n"
             cd - >/dev/null
-          done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name ".git" -type d 2>/dev/null)
+          done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name ".git" -type d 2>/dev/null | sort)
 
           if [[ -n "$PUSHED_REPOS" ]]; then
             printf 'Pushed branches:\n%b' "$PUSHED_REPOS"
@@ -774,12 +805,12 @@ jobs:
               echo "pushed_branches<<EOF"
               printf '%b' "$PUSHED_BRANCHES"
               echo "EOF"
-              echo "branch_name=${work_branch}"
+              echo "branch_name=${FIRST_PUSHED_BRANCH}"
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No changes to push.\n'
-            if [[ "$current_branch" != "HEAD" && "$current_branch" != "main" ]] && is_open_pr_branch "$current_branch"; then
-              echo "branch_name=${current_branch}" >> "$GITHUB_OUTPUT"
+            if [[ -n "$REUSED_BRANCH" ]]; then
+              echo "branch_name=${REUSED_BRANCH}" >> "$GITHUB_OUTPUT"
             fi
           fi
           printf '::%s::\n' "$stop_token"

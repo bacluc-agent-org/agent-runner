@@ -211,6 +211,8 @@ def test_workflows_invoke_shared_selector_and_preserve_explicit_model():
     for workflow in WORKFLOWS:
         content = workflow.read_text()
         assert "select_model.sh" in content
+        assert "OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}" in content
+        assert "OPENCODE_GO_2_API_KEY: ${{ secrets.OPENCODE_GO_2_API_KEY }}" in content
     opencode = WORKFLOWS[-1].read_text()
     assert 'requested="${MODEL_TEXT:-}"' in opencode
     assert 'select_model.sh" --validate-deny-list "$deny_file"' in opencode

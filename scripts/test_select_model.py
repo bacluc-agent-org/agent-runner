@@ -115,6 +115,47 @@ def test_explicit_model_rejects_malformed_deny_list(tmp_path):
     assert "invalid or unreadable" in result.stderr
 
 
+def test_blank_line_deny_list_fails_closed(tmp_path):
+    for payload in ["\n", "/nemotron-\n\n", "\n/nemotron-\n", "   \n"]:
+        deny_file = tmp_path / "deny.txt"
+        deny_file.write_text(payload)
+        status, output, stderr = run_selector(
+            ["opencode/big-pickle"], deny_file=deny_file
+        )
+        assert status == 2, payload
+        assert output == {}
+        assert "invalid or unreadable" in stderr
+
+
+def test_explicit_model_rejects_blank_line_deny_list(tmp_path):
+    for payload in ["\n", "/nemotron-\n\n", "\n/nemotron-\n", "   \n"]:
+        deny_file = tmp_path / "deny.txt"
+        deny_file.write_text(payload)
+        result = subprocess.run(
+            [SCRIPT, "--validate-deny-list", str(deny_file)],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 2, payload
+        assert "invalid or unreadable" in result.stderr
+
+
+def test_empty_deny_list_is_valid(tmp_path):
+    deny_file = tmp_path / "deny.txt"
+    deny_file.write_text("")
+    result = subprocess.run(
+        [SCRIPT, "--validate-deny-list", str(deny_file)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    status, output, _ = run_selector(
+        ["opencode/big-pickle"], deny_file=deny_file
+    )
+    assert status == 0
+    assert output["model"] == "opencode/big-pickle"
+
+
 GO_CASES = [
     ("opencode-go-openai/gpt-5.6-luna", "OPENCODE_GO_API_KEY"),
     ("opencode-go-openai-2/gpt-5.6-luna", "OPENCODE_GO_2_API_KEY"),

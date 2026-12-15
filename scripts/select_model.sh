@@ -7,6 +7,10 @@ if [[ "${1:-}" == --validate-deny-list ]]; then
     printf '%s\n' 'model deny-list is invalid or unreadable' >&2
     exit 2
   fi
+  if grep -Eq '^[[:space:]]*$' "$deny_file"; then
+    printf '%s\n' 'model deny-list is invalid or unreadable' >&2
+    exit 2
+  fi
   deny_status=0
   grep -Eq -f "$deny_file" < /dev/null || deny_status=$?
   if ((deny_status > 1)); then
@@ -21,6 +25,11 @@ deny_file="${2:-$(dirname "$0")/model-deny-list.txt}"
 
 if [[ ! -r "$available_file" || ! -r "$deny_file" || ! -f "$deny_file" ]]; then
   printf '%s\n' 'model selection input is missing' >&2
+  exit 2
+fi
+
+if grep -Eq '^[[:space:]]*$' "$deny_file"; then
+  printf '%s\n' 'model deny-list is invalid or unreadable' >&2
   exit 2
 fi
 

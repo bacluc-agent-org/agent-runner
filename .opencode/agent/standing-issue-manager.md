@@ -39,7 +39,7 @@ agent-running` for each stale label removal, and print a concise line for every 
 Never remove `agent-running` when a matching queued or in-progress run still exists or when the
 run state cannot be determined safely. Deduplicate before every
 dispatch against the issue's `agent-running` label and an existing in-progress
-run for the issue. A pending row is stale when its action run is no longer queued or in progress; inspect it with `gh run view` before removing the label. 
+run for the issue. A pending row is stale when its action run is no longer queued or in progress; inspect it with `gh run view <run-id> -R <run-repo> --json status --jq .status` before removing the label. 
 Also skip an issue whose newest progress row is pending while its action run remains queued or in progress, even if the label is missing.
 Immediately before dispatching each selected eligible issue, re-read the project
 item and fail closed unless its canonical content repository, content ID, and
@@ -57,7 +57,7 @@ rules to other eligible issues. Report whether the item was already last or move
 and verified.
 
 Only after successful ordering verification, dispatch with `gh workflow run
-opencode.yml` and pass the issue number explicitly. If that dispatch fails, leave the item at the end, report that it was
+opencode.yml` with `-f issue_number=<number>` and pass the issue number explicitly. If that dispatch fails, leave the item at the end, report that it was
 moved before the failed dispatch, and stop dispatching any further issues in this
 run. Do not roll the item back.
 

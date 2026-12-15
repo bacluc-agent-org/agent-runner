@@ -51,8 +51,10 @@ is_usable() {
   local model="$1"
   is_allowed "$model" || return 1
   case "$model" in
-    opencode-go-openai/qwen3.8-flash) [[ -n "${OPENCODE_GO_API_KEY:-}" ]] ;;
-    opencode-go-openai-2/qwen3.8-flash) [[ -n "${OPENCODE_GO_2_API_KEY:-}" ]] ;;
+    opencode-go-openai-2/*) [[ -n "${OPENCODE_GO_2_API_KEY:-}" ]] ;;
+    opencode-go-openai/*) [[ -n "${OPENCODE_GO_API_KEY:-}" ]] ;;
+    opencode-go-anthropic-2/*) [[ -n "${OPENCODE_GO_2_API_KEY:-}" ]] ;;
+    opencode-go-anthropic/*) [[ -n "${OPENCODE_GO_API_KEY:-}" ]] ;;
     openrouter/*) [[ -n "${OPENROUTER_API_KEY:-}" ]] ;;
     openai/*) has_openai_oauth ;;
     opencode/big-pickle | opencode/*-free | opencode/*:free) return 0 ;;

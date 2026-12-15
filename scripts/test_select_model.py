@@ -115,6 +115,57 @@ def test_explicit_model_rejects_malformed_deny_list(tmp_path):
     assert "invalid or unreadable" in result.stderr
 
 
+GO_CASES = [
+    ("opencode-go-openai/gpt-5.6-luna", "OPENCODE_GO_API_KEY"),
+    ("opencode-go-openai-2/gpt-5.6-luna", "OPENCODE_GO_2_API_KEY"),
+    ("opencode-go-anthropic/claude-sonnet-4-5", "OPENCODE_GO_API_KEY"),
+    ("opencode-go-anthropic-2/claude-sonnet-4-5", "OPENCODE_GO_2_API_KEY"),
+]
+
+
+def go_env(key):
+    return {
+        "OPENCODE_GO_API_KEY": "key" if key == "OPENCODE_GO_API_KEY" else "",
+        "OPENCODE_GO_2_API_KEY": "key" if key == "OPENCODE_GO_2_API_KEY" else "",
+    }
+
+
+def test_go_providers_usable_as_last_resort():
+    for model, key in GO_CASES:
+        status, output, _ = run_selector([model], env=go_env(key))
+        assert status == 0, model
+        assert output["model"] == model
+        assert output["source"] == "last resort (deny-list filtered)"
+
+
+def test_go_providers_require_matching_key():
+    for model, key in GO_CASES:
+        other = "OPENCODE_GO_2_API_KEY" if key == "OPENCODE_GO_API_KEY" else "OPENCODE_GO_API_KEY"
+        assert run_selector([model], env=go_env(other))[0] != 0
+        assert run_selector([model], env={"OPENCODE_GO_API_KEY": "", "OPENCODE_GO_2_API_KEY": ""})[0] != 0
+
+
+def test_go_preferred_qwen_beats_anthropic():
+    status, output, _ = run_selector(
+        ["opencode-go-anthropic/claude-sonnet-4-5", "opencode-go-openai/qwen3.8-flash"],
+        env={"OPENCODE_GO_API_KEY": "key", "OPENCODE_GO_2_API_KEY": ""},
+    )
+    assert status == 0
+    assert output["model"] == "opencode-go-openai/qwen3.8-flash"
+    assert output["source"] == "preferred list"
+
+
+def test_go_deny_list_wins(tmp_path):
+    deny_file = tmp_path / "deny.txt"
+    deny_file.write_text("claude-sonnet\n")
+    status, _, _ = run_selector(
+        ["opencode-go-anthropic/claude-sonnet-4-5"],
+        env=go_env("OPENCODE_GO_API_KEY"),
+        deny_file=deny_file,
+    )
+    assert status != 0
+
+
 def test_workflows_invoke_shared_selector_and_preserve_explicit_model():
     for workflow in WORKFLOWS:
         content = workflow.read_text()

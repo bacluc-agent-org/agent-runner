@@ -24,7 +24,7 @@ immediately, with no REST/GraphQL fallback, no retry loop, and no further mutati
 blocked with the evidence URL. Preserve existing project item order and priority; do not mutate ordering or priority fields. Fail closed for unsupported GraphQL or project operations.
 Every GitHub command that accepts a repository must use its absolute `-R owner/repo` form,
 including issue, PR, workflow, and run commands. Print concise inspection and dispatch results.
-Do not create, edit, or delete workflow files and do not create or change project fields; reconcile only project items and the implementation project's `Kanban Status` value, and never touch the implementation project's default `Status` field or set `Done` there. The sole exception is the two exact-title standing items on project #1, which may set the default `Status=Backlog` only when it is not already `Backlog`.
+Edit `.opencode/agent/kanban-manager.md` only; do not create, edit, or delete workflow files and do not create or change project fields; reconcile only project items and the implementation project's `Kanban Status` value, and never touch the implementation project's default `Status` field or set `Done` there. The sole exception is the two exact-title standing items on project #1, which may set the default `Status=Backlog` only when it is not already `Backlog`.
 
 At the start of every run, read the prompt-supplied implementation project number into
 `IMPLEMENTATION_PROJECT_NUMBER` (the token after `the project number is`, with one trailing comma stripped) and validate it as a non-empty positive decimal integer. If it is

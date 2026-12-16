@@ -9,7 +9,7 @@ WORKFLOW = Path(__file__).parents[1] / ".github/workflows/refine-issues.yml"
 CANDIDATE_START = 'candidates="$RUNNER_TEMP/candidate-numbers.txt"'
 CANDIDATE_END = 'mv "$RUNNER_TEMP/dedup-candidates.txt" "$candidates"'
 SEARCH_START = 'if ! gh api "search/issues?q=repo:${ISSUE_REPOSITORY}+is:open+is:issue+-label:agent-refined'
-REFINED_SEARCH_START = 'if ! gh api "search/issues?q=repo:${ISSUE_REPOSITORY}+is:open+is:issue+label:agent-refined'
+REFINED_SEARCH_START = 'if ! gh api --paginate --slurp "search/issues?q=repo:${ISSUE_REPOSITORY}+is:open+is:issue+label:agent-refined'
 REFINE_STEP_START = "set -Eeuo pipefail"
 REFINE_STEP_END = "(( refined > 0 )) || exit 1"
 
@@ -40,8 +40,26 @@ if [[ "${1:-}" == "api" ]]; then
   if [[ "$url" == *"search/issues"* ]]; then
     if [[ "$url" == *"sort:created-asc"* ]]; then
       fixture="$GH_FIXTURES/unrefined-search.json"
+      if [[ -n "$jq_filter" ]]; then
+        jq -r "$jq_filter" "$fixture"
+      else
+        cat "$fixture"
+      fi
+      exit 0
     else
+      if [[ -n "${GH_REFINED_PAGES_JSON:-}" ]]; then
+        printf '%s\n' "$GH_REFINED_PAGES_JSON"
+        exit 0
+      fi
       fixture="$GH_FIXTURES/refined-search.json"
+      if [[ " $* " == *" --slurp "* || "$url" == *"per_page=100"* ]]; then
+        jq -s '.' "$fixture"
+      elif [[ -n "$jq_filter" ]]; then
+        jq -r "$jq_filter" "$fixture"
+      else
+        cat "$fixture"
+      fi
+      exit 0
     fi
   elif [[ "$url" =~ /issues/([0-9]+)/comments ]]; then
     if [[ ",${GH_FAIL_COMMENTS:-}," == *",${BASH_REMATCH[1]},"* ]]; then

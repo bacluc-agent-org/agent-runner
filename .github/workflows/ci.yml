@@ -27,6 +27,8 @@ jobs:
               text = path.read_text()
               assert phrase in text, path
               assert owners in text, path
+          assert '{"bacluc", "bacluc-agent", "bacluc-agent-org"}' in Path("scripts/gh_cli_wrapper.py").read_text()
+          assert "targeting `BacLuc`, `bacluc-agent` or `bacluc-agent-org`" in Path("README.md").read_text()
           PY
 
       - name: Prepare fake GitHub CLI backend

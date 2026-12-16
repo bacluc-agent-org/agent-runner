@@ -1408,11 +1408,7 @@ class TestRefineIssuesExitCode:
 
     def test_openai_selection_uses_deny_filtered_models(self):
         content = self.WORKFLOW.read_text()
-        assignment = "mapfile -t openai_models < <(grep -E '^openai/' \"$available_models_file\" | grep -Ev -f scripts/model-deny-list.txt"
-        assert assignment in content
-        loop_start = content.index("for candidate in \\")
-        loop_end = content.index("done", loop_start)
-        assert '"${openai_models[@]}"' in content[loop_start:loop_end]
+        assert 'scripts/select_model.sh "$available_models_file"' in content
 
     @classmethod
     def _completion_tail(cls):
@@ -1494,94 +1490,55 @@ class TestWorkflowOpenRouterSelection:
     def test_workflows_select_openrouter_and_exclude_weak_free_models(self):
         for path in self.WORKFLOWS:
             content = Path(path).read_text()
-            assert "openrouter/*)" in content
-            assert '[[ -n "$OPENROUTER_API_KEY" ]]' in content
             assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
-            assert "model-deny-list.txt" in content
+            assert "select_model.sh" in content
 
     def test_last_resort_is_deny_list_filtered_and_fails_closed(self):
         for path in self.WORKFLOWS:
             content = Path(path).read_text()
-            mapfile = content.index("mapfile -t free_models")
-            give_up = content.rindex("not dispatching.' >&2")
-            if path.endswith("opencode.yml"):
-                filtered = content.index('filtered_models="$(grep -Ev "$deny_re" "$available_models_file")"')
-                assert 'if ((grep_status > 1)); then' in content[filtered:give_up]
-                assert "exit 1" in content[filtered:give_up]
-                assert "${filtered_models%%$'\\n'*}" in content[filtered:give_up]
-            else:
-                filtered = min(
-                    index
-                    for index in (
-                        content.find(
-                            'grep -Ev -f scripts/model-deny-list.txt "$available_models_file"',
-                            mapfile,
-                        ),
-                        content.find(
-                            'grep -Ev -f "$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt" "$available_models_file"',
-                            mapfile,
-                        ),
-                    )
-                    if index >= 0
-                )
-            assert mapfile < filtered < give_up
-            assert 'head -n1 "$available_models_file"' not in content
-            assert "last resort (deny-listed)" not in content
+            assert "select_model.sh" in content
+            assert "fallback: last resort (deny-list filtered)" not in content
+        hourly = Path(".github/workflows/hourly-issue.yml").read_text()
+        refine = Path(".github/workflows/refine-issues.yml").read_text()
+        for content, label in (
+            (hourly, "No issue-selection model is available; not dispatching."),
+            (refine, "No refinement model is available; not dispatching."),
+        ):
+            assert 'selection_output="$(scripts/select_model.sh "$available_models_file")" || {' in content
+            assert label in content
+            assert "exit 1" in content
+        assert "filtered_models=" not in hourly
+        assert "filtered_models=" not in refine
+        assert "fallback_model=\"${filtered_models" not in hourly
+        assert "fallback_model=\"${filtered_models" not in refine
 
     def test_grep_error_fails_closed(self, tmp_path):
+        # Replaces deleted inline workflow grep logic: shared selector must fail closed on malformed deny-list.
+        deny_file = tmp_path / "deny.txt"
+        deny_file.write_text("[ malformed\n")
         available = tmp_path / "available-models.txt"
         available.write_text("opencode/big-pickle\n")
         result = subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                """
-                grep_status=0
-                filtered_models="$(grep -Ev "$deny_re" "$available_models_file")" || grep_status=$?
-                if ((grep_status > 1)); then
-                  printf 'Failed to apply model deny-list; refusing automatic selection.\\n' >&2
-                  exit 1
-                fi
-                fallback_model="${filtered_models%%$'\\n'*}"
-                """,
-                "bash",
-            ],
-            env={**os.environ, "deny_re": "[", "available_models_file": str(available)},
+            ["bash", str(Path(__file__).parents[3] / "scripts/select_model.sh"), str(available), str(deny_file)],
             capture_output=True,
             text=True,
         )
-        assert result.returncode == 1
-        assert "Failed to apply model deny-list" in result.stderr
+        assert result.returncode != 0
+        assert "invalid or unreadable" in result.stderr
 
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
-        deny_list = tmp_path / "deny-list.txt"
-        deny_list.write_text("bad-model\n")
+        # Replaces deleted inline workflow filter logic: shared selector exits nonzero when no usable model remains.
+        deny_file = tmp_path / "deny.txt"
+        deny_file.write_text(".*\n")
         available = tmp_path / "available-models.txt"
-        available.write_text("bad-model\n")
+        available.write_text("opencode/big-pickle\n")
         result = subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                """
-                selection_model="$(grep -Ev -f "$1" "$2" | head -n1 || true)"
-                if [[ -z "$selection_model" ]]; then
-                  printf '%s\n' 'No model is available; not dispatching.' >&2
-                  exit 1
-                fi
-                """,
-                "bash",
-                str(deny_list),
-                str(available),
-            ],
+            ["bash", str(Path(__file__).parents[3] / "scripts/select_model.sh"), str(available), str(deny_file)],
             capture_output=True,
             text=True,
         )
         assert result.returncode == 1
-        assert "not dispatching" in result.stderr
+        assert result.stdout == ""
 
     def test_deny_list_file_exists(self):
         root = Path(__file__).parents[3]

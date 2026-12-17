@@ -2,6 +2,7 @@
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -301,3 +302,18 @@ class TestErrors:
         monkeypatch.setattr(upc, "run_gh", boom)
 
         assert upc.main(_argv("--mode", "ensure")) == 1
+
+
+def test_stalled_pr_prevention_rule_is_present():
+    progress_reporting = Path(__file__).with_name("progress-reporting.txt").read_text(encoding="utf-8")
+    for needle in (
+        "cannot complete the task on the existing PR branch",
+        "gh pr close",
+        "create a new branch from the current default base",
+        "re-apply only the intended change",
+        "open a fresh PR",
+        "If you cannot do it, just close the PR and start a new one from the main branch.",
+        "Record the closed PR URL and the replacement PR URL",
+        "<!-- agent-progress -->",
+    ):
+        assert needle in progress_reporting

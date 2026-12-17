@@ -103,7 +103,12 @@ def _run_find(mode, *, event="schedule", target_pr=""):
             "mode = os.environ['GH_TEST_MODE']\n"
             "args = sys.argv[1:]\n"
             "if args and args[0] == 'api':\n"
-            "    if any('/pulls' in arg for arg in args):\n"
+            "    endpoint = next((arg for arg in args if arg.startswith('repos/')), '')\n"
+            "    if '/pulls/' in endpoint:\n"
+            "        if mode == 'view-fail': sys.exit(7)\n"
+            "        print(json.dumps({'number': 152, 'title': 'Test', 'headRefName': 'branch', 'url': 'https://github.com/bacluc-agent-org/agent-runner/pull/152', 'body': ''}))\n"
+            "        sys.exit(0)\n"
+            "    if endpoint.endswith('/pulls'):\n"
             "        if mode == 'list-fail': sys.exit(8)\n"
             "        print('152') if mode == 'target' else None\n"
             "        sys.exit(0)\n"
@@ -114,9 +119,7 @@ def _run_find(mode, *, event="schedule", target_pr=""):
             "if args[:2] == ['pr', 'list']:\n"
             "    sys.exit(1)\n"
             "if args[:2] == ['pr', 'view']:\n"
-            "    if mode == 'view-fail': sys.exit(7)\n"
-            "    print(json.dumps({'number': 152, 'title': 'Test', 'headRefName': 'branch', 'url': 'https://github.com/bacluc-agent-org/agent-runner/pull/152', 'body': ''}))\n"
-            "    sys.exit(0)\n"
+            "    sys.exit(1)\n"
             "raise SystemExit(1)\n"
         )
         fake_gh.chmod(0o755)
@@ -188,4 +191,4 @@ def test_failed_branch_lookup_is_visible():
 def test_failed_pr_view_is_visible():
     result, _ = _run_find("view-fail")
     assert result.returncode != 0
-    assert "gh pr view failed" in result.stderr
+    assert "gh api failed for bacluc-agent-org/agent-runner#152 while viewing the PR." in result.stderr

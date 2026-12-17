@@ -154,8 +154,11 @@ jobs:
           for pr_key in "${unique_prs[@]}"; do
             repo="${pr_key%#*}"
             pr_number="${pr_key##*#}"
-            if ! pr_info=$(gh pr view "$pr_number" -R "$repo" --json number,title,headRefName,url,body); then
-              printf 'gh pr view failed for %s.\n' "$pr_key" >&2
+            # REST, like the searches above: gh pr view uses GraphQL, whose
+            # shared quota failed run 50048045510 right after the PR was found.
+            if ! pr_info=$(gh api "repos/${repo}/pulls/${pr_number}" \
+              --jq '{number, title, headRefName: .head.ref, url: .html_url, body}'); then
+              printf 'gh api failed for %s while viewing the PR.\n' "$pr_key" >&2
               exit 1
             fi
             viewed_prs+=("$pr_key")

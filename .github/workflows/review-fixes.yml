@@ -102,9 +102,12 @@ jobs:
             target_pr="${TARGET_PR//[[:space:]]/}"
             [[ "$target_pr" == *'#'* ]] || target_pr="${GITHUB_REPOSITORY}#${target_pr}"
           elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            if ! target_pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" \
-              --state open --json number --jq '.[0].number // empty'); then
-              printf '%s\n' 'gh pr list failed while resolving the pushed branch.' >&2
+            # REST pulls lookup: gh pr list uses GraphQL, whose shared quota
+            # already failed this step in run 49237909184.
+            if ! target_pr=$(gh api "repos/${GITHUB_REPOSITORY}/pulls" -X GET \
+              -f head="${GITHUB_REPOSITORY%%/*}:${GITHUB_REF_NAME}" -f state=open \
+              --jq '.[0].number // empty'); then
+              printf '%s\n' 'gh api failed while resolving the pushed branch.' >&2
               exit 1
             fi
             if [[ -n "$target_pr" ]]; then

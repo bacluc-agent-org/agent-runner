@@ -1,3 +1,4 @@
+import json
 import re
 import os
 import subprocess
@@ -64,6 +65,74 @@ def _run_fragment(fragment, command_status, tee_status, command_output=""):
         )
         output_text = github_output.read_text() if github_output.exists() else ""
         return result, output_text
+
+
+def _run_fatal_guard(fragment, marker):
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "opencode-fatal.json").write_text(json.dumps(marker))
+        github_output = root / "github-output"
+        result = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", fragment],
+            cwd=ROOT,
+            env=dict(
+                os.environ,
+                RUNNER_TEMP=str(root),
+                GITHUB_OUTPUT=str(github_output),
+            ),
+            capture_output=True,
+            text=True,
+        )
+        output_text = github_output.read_text() if github_output.exists() else ""
+        return result, output_text
+
+
+def test_fatal_guard_maps_zero_progress_to_timeout_and_falls_back_to_model_prefix():
+    content = OPENCODE_WORKFLOW.read_text()
+    start = content.index('          if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then')
+    end = content.index("\n\n      - name: Update cache on coordinator failure", start)
+    result, outputs = _run_fatal_guard(
+        content[start:end],
+        {
+            "reason": "zero_progress",
+            "model": "openrouter/some-model",
+            "provider": "unknown",
+            "message": "no opencode event",
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = outputs.splitlines()
+    assert "failure_mode=timeout" in lines
+    assert "fatal-provider=openrouter" in lines
+    assert (
+        "::error::coordinator zero-progress from model openrouter/some-model: no opencode event"
+        in result.stdout
+    )
+
+
+def test_fatal_guard_maps_other_reasons_to_error_and_keeps_real_provider():
+    content = OPENCODE_WORKFLOW.read_text()
+    start = content.index('          if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then')
+    end = content.index("\n\n      - name: Update cache on coordinator failure", start)
+    result, outputs = _run_fatal_guard(
+        content[start:end],
+        {
+            "reason": "auth",
+            "model": "openrouter/some-model",
+            "provider": "realprovider",
+            "message": "401 unauthorized",
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = outputs.splitlines()
+    assert "failure_mode=error" in lines
+    assert "fatal-provider=realprovider" in lines
+    assert (
+        "::error::fatal provider error (auth) from model openrouter/some-model: 401 unauthorized"
+        in result.stdout
+    )
 
 
 def test_selector_status_handling_executes_all_command_and_tee_combinations():
@@ -146,6 +215,7 @@ def test_run_result_classifier_reports_timeout_and_non_fatal_tee_failure():
         ("124", "0", "", "⏱️ coordinator timed out (exit 124)"),
         ("124", "9", "auth", "⏱️ coordinator timed out (exit 124)"),
         ("7", "0", "auth", "❌ fatal error: auth"),
+        ("1", "0", "zero_progress", "⏱️ coordinator stalled (zero progress)"),
         ("7", "0", "", "⚠️ failed (coordinator exit 7)"),
     ]
     for coordinator_status, tee_status, fatal_reason, expected in cases:

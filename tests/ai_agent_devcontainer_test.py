@@ -111,7 +111,7 @@ def test_systemd_units_and_stable_image() -> None:
     assert "WorkingDirectory=%h" in service
     assert "TimeoutStartSec=0" in service
     assert "ExecStart=%h/bin/check-ai-agent-devcontainer" in service
-    assert "OnCalendar=*-*-* 06:00:00" in timer
+    assert "OnCalendar=hourly" in timer
     assert "RandomizedDelaySec=3600" in timer
     assert "Persistent=true" in timer
     assert "WantedBy=timers.target" in timer

@@ -88,6 +88,10 @@ if [[ "${1:-}" == "issue" ]]; then
   if [[ "$command" == "view" ]]; then
     number="$1"
     shift || true
+    if [[ ",${GH_FAIL_BODY_VIEW:-}," == *",${number},"* && " $* " == *" --json body "* ]]; then
+      printf 'body view failed\n' >&2
+      exit 1
+    fi
     jq_filter=""
     while (($#)); do
       case "$1" in
@@ -236,6 +240,7 @@ class WorkflowRun:
         fail_search=False,
         fail_refined_search=False,
         fail_comments=(),
+        fail_body_view=(),
         fail_label_add=False,
         fail_label_create=False,
         available_models="opencode/big-pickle",
@@ -248,6 +253,8 @@ class WorkflowRun:
             env["GH_FAIL_REFINED_SEARCH"] = "1"
         if fail_comments:
             env["GH_FAIL_COMMENTS"] = ",".join(str(number) for number in fail_comments)
+        if fail_body_view:
+            env["GH_FAIL_BODY_VIEW"] = ",".join(str(number) for number in fail_body_view)
         if fail_label_add:
             env["GH_FAIL_LABEL_ADD"] = "1"
         if fail_label_create:
@@ -430,6 +437,21 @@ def test_markerless_refined_issue_uses_the_label_event_fallback(tmp_path):
     result = run.run(candidate_block())
     assert result.returncode == 0, result.stderr
     assert run.candidates() == ["2"]
+
+
+def test_issue_body_read_failure_skips_without_label_event_fallback(tmp_path):
+    run = WorkflowRun(tmp_path)
+    run.searches(refined=[2])
+    run.issue(2, body="## Goal\nOld body without a marker")
+    run.comments(2, [comment("BacLuc", "2026-11-09T12:00:00Z", "new feedback")])
+    run.events(2, [])
+
+    result = run.run(candidate_block(), fail_body_view=[2])
+
+    assert result.returncode == 0, result.stderr
+    assert run.candidates() == []
+    assert "could not read refined body for #2; skipping" in result.stderr
+    assert "/issues/2/events" not in (run.tmp_path / "gh.log").read_text()
 
 
 def test_search_failure_fails_the_step_before_the_guard(tmp_path):

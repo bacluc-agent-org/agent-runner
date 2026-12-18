@@ -122,8 +122,11 @@ jobs:
             fi
             jq 'add // [] | map(select((.user.type // "") != "Bot") | select((.user.login // "") != "bacluc-agent") | select(((.body // "") | contains("<!-- agent-progress -->")) | not))' \
               "$RUNNER_TEMP/raw-${number}.json" > "$filtered_json" 2>/dev/null || printf '[]\n' > "$filtered_json"
-            refined_at="$(gh issue view "$number" -R "$ISSUE_REPOSITORY" --json body \
-              --jq '[(.body // "") | match("<!-- agent-refined: (?<timestamp>[^ ]+) -->"; "g")] | last | .captures[0].string // empty' 2>/dev/null || true)"
+            if ! refined_at="$(gh issue view "$number" -R "$ISSUE_REPOSITORY" --json body \
+              --jq '[(.body // "") | match("<!-- agent-refined: (?<timestamp>[^ ]+) -->"; "g")] | last | .captures[0].string // empty' 2>/dev/null)"; then
+              printf '::warning::could not read refined body for #%s; skipping\n' "$number" >&2
+              continue
+            fi
             if [[ -z "$refined_at" ]]; then
               refined_at="$(gh api --paginate --slurp "repos/${ISSUE_REPOSITORY}/issues/${number}/events?per_page=100" 2>/dev/null \
                 | jq -r 'add // [] | map(select(.event == "labeled" and .label.name == "agent-refined")) | max_by(.created_at) | .created_at // empty' 2>/dev/null || true)"

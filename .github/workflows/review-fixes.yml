@@ -169,6 +169,7 @@ jobs:
               issue_ref_repo="${issue_ref_repo%/issues/*}"
               if [[ "${issue_ref_repo,,}" == "${ISSUE_REPOSITORY,,}" ]]; then
                 issue_number="${issue_ref##*/issues/}"
+                issue_number="${issue_number%%[^0-9]*}"
                 break
               fi
             done < <(
@@ -181,6 +182,7 @@ jobs:
                 issue_ref_repo="${issue_ref%#*}"
                 if [[ "${issue_ref_repo,,}" == "${ISSUE_REPOSITORY,,}" ]]; then
                   issue_number="${issue_ref##*#}"
+                  issue_number="${issue_number%%[^0-9]*}"
                   break
                 fi
               done < <(

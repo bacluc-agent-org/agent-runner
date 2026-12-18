@@ -42,6 +42,11 @@ CASES = [
         "wrong_order",
     ),
     (
+        "preamble_before_goal",
+        "Leaked research notes from an earlier run.\n\n## Goal\nDo it.\n\n## How to implement\n1. Do it.\n",
+        "preamble",
+    ),
+    (
         "empty_goal_section",
         "## Goal\n\n## How to implement\n1. Do it.\n",
         "empty_goal",
@@ -142,6 +147,12 @@ class TestPrecedence:
             "## How to implement\n\n## Goal\n"
         )
         assert (ok, reason) == (False, "wrong_order")
+
+    def test_preamble_beats_empty_goal(self):
+        ok, reason = validate_refined_issue.validate_refined_body(
+            "Leaked preamble.\n\n## Goal\n\n## How to implement\n1. Do it.\n"
+        )
+        assert (ok, reason) == (False, "preamble")
 
     def test_empty_section_beats_extra_sections(self):
         ok, reason = validate_refined_issue.validate_refined_body(

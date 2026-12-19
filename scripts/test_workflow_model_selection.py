@@ -44,3 +44,17 @@ def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
     assert "npm install --global @opencode/cli@2.2.5" in setup
     assert "Materialize OpenCode auth" not in setup
+
+
+def test_setup_opencode_skips_only_openai_proxy_when_refresh_fails():
+    root = Path(__file__).parents[1]
+    setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
+    refresh = setup[setup.index("- name: Refresh OpenAI OAuth") :]
+
+    assert "refresh_output=\"$RUNNER_TEMP/chatgpt-oauth.json\"" in refresh
+    assert "2> \"$refresh_error\"" in refresh
+    assert "if OPENAI_REFRESH_TOKEN=\"${OPENAI_REFRESH_TOKEN:-}\" python3 scripts/refresh-token.py" in refresh
+    assert "skipping OpenAI proxy startup" in refresh
+    assert "exit 0" in refresh
+    assert "OPENAI_PROXY_URL=\"$(head -n 1 \"$proxy_log\")/v1\"" in refresh
+    assert "set +e" not in refresh

@@ -149,8 +149,19 @@ runs:
           printf 'ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup\n'
           exit 0
         fi
-        OPENAI_REFRESH_TOKEN="${OPENAI_REFRESH_TOKEN:-}" python3 scripts/refresh-token.py > "$RUNNER_TEMP/chatgpt-oauth.json"
-        jq -e '.access_token != "" and .refresh_token != "" and (.expires_at | type == "number")' "$RUNNER_TEMP/chatgpt-oauth.json" >/dev/null
+        refresh_output="$RUNNER_TEMP/chatgpt-oauth.json"
+        refresh_error="$RUNNER_TEMP/chatgpt-oauth.stderr"
+        if OPENAI_REFRESH_TOKEN="${OPENAI_REFRESH_TOKEN:-}" python3 scripts/refresh-token.py > "$refresh_output" 2> "$refresh_error"; then
+          :
+        else
+          refresh_status=$?
+          printf '::warning::OpenAI OAuth refresh failed (exit %s); skipping OpenAI proxy startup\n' "$refresh_status" >&2
+          exit 0
+        fi
+        if ! jq -e '.access_token != "" and .refresh_token != "" and (.expires_at | type == "number")' "$refresh_output" >/dev/null 2>&1; then
+          printf '::warning::OpenAI OAuth refresh returned invalid JSON; skipping OpenAI proxy startup\n' >&2
+          exit 0
+        fi
         OPENAI_ACCESS_TOKEN="$(jq -r '.access_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
         OPENAI_REFRESH_TOKEN="$(jq -r '.refresh_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
         OPENAI_PROXY_CALLER_KEY="$(openssl rand -hex 32)"

@@ -232,6 +232,9 @@ jobs:
           fi
 
           available_models_file="$RUNNER_TEMP/available-models.txt"
+          if [[ -z "${OPENAI_PROXY_URL:-}" || -z "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
+            AVAILABLE_MODELS="$(awk '!/^openai\//' <<<"$AVAILABLE_MODELS")"
+          fi
           printf '%s\n' "$AVAILABLE_MODELS" > "$available_models_file"
           printf '\n\n\n\n\n\n'
           printf 'Choosing model...\n'
@@ -248,10 +251,10 @@ jobs:
           mapfile -t free_models < <(grep -E '^(opencode|openrouter)/[^[:space:]]+(-free|:free)$' "$available_models_file" | grep -Ev "$deny_re" | awk '!seen[$0]++')
           mapfile -t openai_models < <(grep -E '^openai/' "$available_models_file" | grep -Ev "$deny_re" | awk '!seen[$0]++')
           for candidate in \
+            "${openai_models[@]}" \
             'opencode/big-pickle' \
             'opencode-go-openai/qwen3.8-flash' \
             'opencode-go-openai-2/qwen3.8-flash' \
-            "${openai_models[@]}" \
             "${free_models[@]}"; do
             case "$candidate" in
               opencode-go-openai/qwen3.8-flash)
@@ -267,12 +270,7 @@ jobs:
               openrouter/*)
                 [[ -n "$OPENROUTER_API_KEY" ]] || continue
                 ;;
-              openai/*)
-                if [[ ! -s "$HOME/.local/share/opencode/auth.json" ]] \
-                  || ! jq -e '.openai.type == "oauth" and .openai.access != "" and .openai.refresh != ""' "$HOME/.local/share/opencode/auth.json" >/dev/null; then
-                  continue
-                fi
-                ;;
+              openai/*) ;;
               *) continue ;;
             esac
             fallback_model="$candidate"
@@ -301,7 +299,10 @@ jobs:
 
           printf '%s\n' 'Model selection reasoning: use the requested model unchanged when provided; otherwise discover an available coordinator model.'
           model="$requested"
-          if [[ -z "$model" ]]; then
+          if [[ -z "$model" && "$fallback_model" == openai/* ]]; then
+            model="$fallback_model"
+            model_source='preferred OpenAI model'
+          elif [[ -z "$model" ]]; then
             discovery_output="$RUNNER_TEMP/model-discovery.out"
             discovery_prompt="$(printf '%s\n' \
               'The following models are already verified available (free models first, then paid Go models):' \

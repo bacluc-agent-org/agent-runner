@@ -334,13 +334,14 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     assert 'Pass these rules verbatim into every subagent prompt' in policy
 
 
-def test_human_feedback_is_checked_before_finishing_progress():
+def test_human_feedback_is_checked_only_after_finishing_progress():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     result = workflow.split('- name: Post run-result comment', 1)[1]
-    assert result.index('last_human_comment=$(gh issue view') < result.index('--mode finish')
+    assert result.index('last_human_comment=$(gh issue view') > result.index('--mode finish')
     assert result.index('--mode finish') < result.index('gh issue comment "$ISSUE_NUMBER"')
     assert 'actor=$(gh api user --jq .login 2>/dev/null || echo \'\')' in result
-    assert result.count('.author.login != \\\"$actor\\\"') == 3
+    assert 'author.login != \\"bacluc-agent\\"' not in result
+    assert result.count('.author.login != \\\"$actor\\\"') == 2
 
 
 def test_human_feedback_is_requeried_against_pre_update_baseline():
@@ -349,18 +350,20 @@ def test_human_feedback_is_requeried_against_pre_update_baseline():
     assert 'progress_baseline=' in result
     assert result.index('progress_baseline=') < result.index('--mode finish')
     assert result.index('--mode finish') < result.rindex('last_human_comment=$(gh issue view')
-    assert '[[ "$last_human_comment" > "$progress_baseline" ]]' in result
+    assert '"$last_human_comment" > "$progress_baseline"' in result
 
 
-def test_post_finish_requery_treats_missing_human_feedback_as_none():
+def test_post_finish_requery_uses_empty_fallback_for_missing_human_feedback():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     step = workflow.split('- name: Post run-result comment', 1)[1]
     after_finish = step.split('--mode finish', 1)[1]
-    assert '"$last_human_comment" != "none"' in after_finish
+    assert '.createdAt // empty' in after_finish
+    assert "2>/dev/null || echo ''" in after_finish
 
 
 def test_post_finish_requery_requires_authenticated_actor():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     step = workflow.split('- name: Post run-result comment', 1)[1]
     after_finish = step.split('--mode finish', 1)[1]
-    assert '-n "${actor:-}"' in after_finish
+    predicate = 'if [[ -n "${actor:-}" && -n "${progress_baseline:-}" && -n "${last_human_comment:-}" && "$last_human_comment" > "$progress_baseline" ]]'
+    assert predicate in after_finish

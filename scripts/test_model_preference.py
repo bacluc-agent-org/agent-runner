@@ -14,28 +14,36 @@ MODELS = f"{PICKLE}\n{GO}\nopenai/gpt-6-luna\n{GPT}"
 
 @pytest.mark.parametrize("workflow", ["opencode", "refine-issues"])
 @pytest.mark.parametrize(
-    "models,key,expected",
+    "models,key,expected,source",
     [
-        (MODELS, "key", GPT),
-        (MODELS, "", None),
-        (f"{PICKLE}\n{GO}\nopenai/gpt-6-luna", "key", None),
-        (f"{GPT}\nother/model", "", "other/model"),
+        (MODELS, "key", GPT, "preferred OpenAI model"),
+        (MODELS, "", GO, "discovery"),
+        (f"{PICKLE}\n{GO}\nopenai/gpt-6-luna", "key", GO, "discovery"),
+        (f"{GPT}\nother/model", "", "other/model", "fallback: last resort (deny-list filtered)"),
     ],
 )
-def test_automatic_selection(tmp_path, workflow, models, key, expected):
-    coordinator = workflow == "opencode"
-    assert select(tmp_path, workflow, models, key) == (
-        expected or (PICKLE if coordinator else GO)
-    )
+def test_automatic_selection(tmp_path, capfd, workflow, models, key, expected, source):
+    assert select(tmp_path, workflow, models, key) == expected
+    if workflow == "opencode":
+        log = capfd.readouterr().out
+        assert f"Chosen model is {expected} (source: {source})" in log
+        if expected == GPT:
+            assert not (tmp_path / "model-discovery.out").exists()
+        else:
+            assert "Model detection statuses: opencode=0 tee=0" in log
 
 
 def test_explicit_model_wins(tmp_path):
     assert select(tmp_path, "opencode", MODELS, "key", PICKLE) == PICKLE
+    assert not (tmp_path / "model-discovery.out").exists()
 
 
 def select(tmp_path, workflow, models, key, requested=""):
     yaml = (ROOT / ".github/workflows" / f"{workflow}.yml").read_text()
     output = tmp_path / "output"
+    stub = tmp_path / "opencode"
+    stub.write_text(f"#!/bin/sh\necho 'CARRIERS: coordinator: {GO}'\n")
+    stub.chmod(0o755)
     (tmp_path / "agent-runner").symlink_to(ROOT)
     if workflow == "opencode":
         step = (
@@ -43,10 +51,7 @@ def select(tmp_path, workflow, models, key, requested=""):
             .split("run: |", 1)[1]
             .split("\n      - name:", 1)[0]
         )
-        script = (
-            'opencode() { echo "CARRIERS: coordinator: opencode/big-pickle"; }; export -f opencode\n'
-            + dedent(step)
-        )
+        script = dedent(step)
     else:
         step = yaml[
             yaml.index("          available_models_file=") : yaml.index(
@@ -59,7 +64,7 @@ def select(tmp_path, workflow, models, key, requested=""):
         cwd=ROOT,
         check=True,
         env={
-            "PATH": os.environ["PATH"],
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path),
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_ENV": str(tmp_path / "env"),

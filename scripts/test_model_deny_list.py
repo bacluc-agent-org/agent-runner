@@ -1,10 +1,10 @@
 """Validate the invariants of model-deny-list.txt.
 
-hourly-issue.yml, opencode.yml and refine-issues.yml feed this file to
-`grep -Ev -f`, so every line is a live extended regex: a blank line would
-match every model and deny everything, an invalid pattern would make grep
-itself fail at runtime, and a pipe in a comment would create alternation
-that could deny a valid model.
+opencode.yml builds its deny regex from this file with awk and paste, and
+refine-issues.yml feeds it to `grep -Ev -f`, so every line is a live extended
+regex: a blank line would match every model and deny everything, an invalid
+pattern would make grep itself fail at runtime, and a pipe in a comment would
+create alternation that could deny a valid model.
 """
 
 import re

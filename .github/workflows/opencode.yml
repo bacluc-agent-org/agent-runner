@@ -2,10 +2,10 @@ name: OpenCode agent
 
 on:
   push:
+    branches-ignore:
+      - "renovate/**"
     paths:
       - ".github/workflows/opencode.yml"
-      - ".github/workflows/hourly-issue.yml"
-      - ".github/workflows/review-fixes.yml"
       - ".github/actions/**"
       - ".opencode/**"
       - "scripts/**"
@@ -114,10 +114,13 @@ jobs:
       OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
       OPENCODE_GO_2_API_KEY: ${{ secrets.OPENCODE_GO_2_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OPENAI_ACCESS_TOKEN: ${{ secrets.CHATGPT_ACCESS_TOKEN }}
+      OPENAI_REFRESH_TOKEN: ${{ secrets.CHATGPT_REFRESH_TOKEN }}
+      OPENAI_OAUTH_CLIENT_ID: ${{ secrets.OPENAI_OAUTH_CLIENT_ID }}
       BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
       OPENCODE_AUTH_CONTENT: ${{ secrets.OPENCODE_AUTH_JSON }}
       BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-      ISSUE_REPOSITORY: ${{ vars.ISSUE_REPOSITORY || github.repository }}
+      ISSUE_REPOSITORY: ${{ vars.ISSUE_REPOSITORY || 'bacluc-agent/agent-todo' }}
       MODEL_AVAILABILITY_CACHE_ISSUE: ${{ vars.MODEL_AVAILABILITY_CACHE_ISSUE }}
       GITHUB_FORK_INVITE_USER: ${{ vars.FORK_INVITE_USER || secrets.FORK_INVITE_USER }}
       DIAGNOSTICS_CHECKOUT: .agent-runner-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
@@ -155,11 +158,12 @@ jobs:
       - name: Check out agent-runner diagnostics
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: bacluc-agent-org/agent-runner
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
           path: ${{ env.DIAGNOSTICS_CHECKOUT }}
           fetch-depth: 1
           persist-credentials: false
-          token: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
+          token: ${{ github.token }}
 
       - name: Move agent-runner diagnostics checkout
         shell: bash
@@ -175,7 +179,11 @@ jobs:
         uses: ./.github/actions/setup-opencode
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      - name: Warm up OpenCode CLI
+        shell: bash
+        run: scripts/wait_for_opencode.sh
 
       - name: Check model availability
         id: model-availability
@@ -204,6 +212,12 @@ jobs:
           DISCOVERY_TIMEOUT: ${{ inputs.discovery_timeout_minutes || 5 }}
         run: |
           set -Eeuo pipefail
+          configure_openai_model() {
+            [[ "$1" == openai/* ]] || return 0
+            local slug="${1#openai/}"
+            export OPENCODE_CONFIG_CONTENT
+            OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$OPENAI_PROXY_URL" --arg apiKey "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
+          }
 
           requested="${MODEL_TEXT:-}"
           if [[ -z "$requested" && "${MODEL_CHOICE:-auto}" != auto ]]; then requested="$MODEL_CHOICE"; fi
@@ -215,8 +229,6 @@ jobs:
           printf '::add-mask::%s\n' "$OPENCODE_GO_2_API_KEY"
           if [[ -n "$OPENCODE_AUTH_CONTENT" ]]; then
             printf '::add-mask::%s\n' "$OPENCODE_AUTH_CONTENT"
-          else
-            printf 'OPENCODE_AUTH_CONTENT is empty'
           fi
 
           available_models_file="$RUNNER_TEMP/available-models.txt"
@@ -227,7 +239,7 @@ jobs:
 
           fallback_model=''
           # Exclude known-weak free models per scripts/model-deny-list.txt (shared with
-          # hourly-issue.yml and refine-issues.yml); they pass the trivial OK probe but
+          # refine-issues.yml); they pass the trivial OK probe but
           # fail as coordinator/selector in 10+ runs (e.g. 34029380869, 34042660858).
           deny_file="$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt"
           deny_re="$(awk '!/^[[:space:]]*(#|$)/' "$deny_file" 2>/dev/null | paste -sd'|' - || true)"
@@ -307,7 +319,9 @@ jobs:
             printf '::stop-commands::%s\n' "$stop_token"
             printf 'Model discovery prompt:\n%s\n' "$discovery_prompt"
             set +e
-            timeout "${DISCOVERY_TIMEOUT}m" opencode run --agent model-discovery --model "$fallback_model" --title "model-discovery" "$discovery_prompt" | tee "$discovery_output"
+            configure_openai_model "$fallback_model"
+            discovery_standalone_args=(--standalone)
+            timeout "${DISCOVERY_TIMEOUT}m" opencode run "${discovery_standalone_args[@]}" --agent model-discovery --model "$fallback_model" --title "model-discovery" "$discovery_prompt" | tee "$discovery_output"
             discovery_statuses=("${PIPESTATUS[@]}")
             printf '\n::%s::\n' "$stop_token"
             discovery_status=${discovery_statuses[0]}
@@ -317,10 +331,10 @@ jobs:
             stop_token="$(openssl rand -hex 32)"
             : "${stop_token:?stop-commands fence token generation failed}"
             printf '::stop-commands::%s\n' "$stop_token"
+            if ((discovery_status == 124)); then
+              printf '::warning::model discovery exceeded the %sm limit; falling back to the verified model %q\n' "$DISCOVERY_TIMEOUT" "$fallback_model"
+            fi
             if ((discovery_status != 0)); then
-              if ((discovery_status == 124)); then
-                printf '::warning::model discovery exceeded the %sm limit; falling back to the verified model %q\n' "$DISCOVERY_TIMEOUT" "$fallback_model"
-              fi
               printf 'Model discovery failed with status %s; falling back to the verified model %q.\n' "$discovery_status" "$fallback_model"
               model="$fallback_model"
             elif ((discovery_tee_status != 0)); then
@@ -383,7 +397,10 @@ jobs:
           }
 
           if grep -Eq "$deny_re" <<<"$model"; then
-            if [[ -n "$fallback_model" ]]; then
+            if [[ -n "$requested" ]]; then
+              printf 'Model availability: explicit model request %q is deny-listed; refusing to dispatch.\n' "$model" >&2
+              exit 1
+            elif [[ -n "$fallback_model" ]]; then
               printf 'Model availability: requested %q is deny-listed; falling back to %q\n' "$model" "$fallback_model"
               model="$fallback_model"
               model_source='fallback: deny-listed requested model'
@@ -393,8 +410,10 @@ jobs:
             fi
           fi
           requested_model="$model"
-          if [[ "$model" == openai/* && -f ~/.local/share/opencode/auth.json ]]; then
-            printf 'Model availability: requested %q is openai/* and auth.json is present; skipping fallback\n' "$model"
+          if [[ "$model" == openai/* ]] && [[ -n "${OPENAI_PROXY_URL:-}" && -n "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
+            configure_openai_model "$model"
+            printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
+            printf 'Model availability: requested %q is openai/* and OpenAI OAuth proxy is ready; skipping fallback\n' "$model"
             echo "model=${model}" >> "$GITHUB_OUTPUT"
             printf '\n\n\n\n\n\n'
             printf 'Chosen model is %s (source: %s)\n' "$model" "$model_source"
@@ -404,7 +423,7 @@ jobs:
           fi
           printf '::%s::\n' "$stop_token"
           if [[ "$model" == openai/* ]]; then
-            printf '::error::Model availability: requested %q is openai/* but no valid auth.json is present (OPENCODE_AUTH_CONTENT empty or invalid); cannot run openai models.\n' "$model" >&2
+            printf '::error::Model availability: requested %q is openai/* but no valid OpenAI OAuth proxy is ready; cannot run openai models.\n' "$model" >&2
             exit 1
           fi
           stop_token="$(openssl rand -hex 32)"
@@ -429,6 +448,10 @@ jobs:
             if [[ "$resolution" == ambiguous ]]; then
               printf 'Model resolution: ambiguous matches for %q: %s\n' "$requested_model" "$resolved" >&2
             fi
+            if [[ -n "$requested" ]]; then
+              printf 'Explicit model request %q is unavailable; refusing to switch models.\n' "$requested_model" >&2
+              exit 1
+            fi
             printf 'Model fallback: using %q\n' "$fallback_model"
             IFS=$'\t' read -r fallback_resolution fallback_resolved < <(resolve_model "$fallback_model")
             if [[ "$fallback_resolution" != available ]]; then
@@ -447,7 +470,11 @@ jobs:
           printf '\n\n\n\n\n\n'
           printf '::%s::\n' "$stop_token"
 
+          configure_openai_model "$model"
           echo "model=${model}" >> "$GITHUB_OUTPUT"
+          if [[ "$model" == openai/* ]]; then
+            printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
+          fi
 
       - name: Extract target issue number
         id: target-issue
@@ -491,10 +518,31 @@ jobs:
             --mode ensure \
             --github-output "$GITHUB_OUTPUT"
 
+      - name: Validate selected model
+        if: steps.select-model.outcome == 'success'
+        shell: bash
+        env:
+          MODEL: ${{ steps.select-model.outputs.model }}
+        run: |
+          set -Eeuo pipefail
+          python3 - "$MODEL" <<'PY'
+          import importlib.util
+          import os
+          import sys
+
+          path = os.path.join(os.environ["GITHUB_WORKSPACE"], ".github/actions/model-availability/model_availability.py")
+          spec = importlib.util.spec_from_file_location("model_availability", path)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
+              raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
+          PY
+
       - name: Run coordinator
         id: coordinator
         shell: bash
         env:
+          AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_TIMEOUT: ${{ inputs.timeout_minutes || 120 }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
@@ -504,16 +552,82 @@ jobs:
         run: |
           set -Eeuo pipefail
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
+          printf 'coordinator_started_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
           coordinator_session_title='coordinator-run'
           PROMPT=$(printf 'model: %s \n%s\n\n%s' "$MODEL" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
+          coordinator_standalone_args=(--standalone)
+          unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
-          printf 'Final OpenCode command: opencode run --agent %q --model %q --title %q\n' "$AGENT" "$MODEL" "$coordinator_session_title"
+          printf 'Final coordinator command: opencode run %s --agent %s --model %q --title %q\n' "${coordinator_standalone_args[*]}" "$AGENT" "$MODEL" "$coordinator_session_title"
           printf 'Coordinator prompt:\n%s\n' "$PROMPT"
+          # shellcheck disable=SC2329
+          stop_diagnostics() {
+            local tee_pid='' pid='' python_pid=''
+            if [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
+              python_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.python.pid")
+              kill -TERM "$python_pid" 2>/dev/null || true
+              for _ in {1..10}; do
+                kill -0 "$python_pid" 2>/dev/null || break
+                sleep 1
+              done
+            fi
+            if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
+              pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
+              kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+              for _ in {1..10}; do
+                kill -0 -- "-$pid" 2>/dev/null || break
+                sleep 1
+              done
+              kill -KILL -- "-$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+            fi
+            if [[ -s "$RUNNER_TEMP/runner-diagnostics.tee.pid" ]]; then
+              tee_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.tee.pid")
+              for _ in {1..10}; do
+                kill -0 "$tee_pid" 2>/dev/null || break
+                sleep 1
+              done
+              kill -KILL "$tee_pid" 2>/dev/null || true
+              wait "$tee_pid" 2>/dev/null || true
+            fi
+            rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"
+          }
+          # shellcheck disable=SC2329
+          on_coordinator_exit() {
+            local status=$?
+            stop_diagnostics
+            exit "$status"
+          }
+          trap on_coordinator_exit EXIT
+          diagnostics_fifo="$RUNNER_TEMP/runner-diagnostics.fifo"
+          rm -f "$diagnostics_fifo"
+          mkfifo "$diagnostics_fifo"
+          tee -a "$RUNNER_TEMP/runner-diagnostics.stdout" < "$diagnostics_fifo" &
+          tee_pid=$!
+          printf '%s\n' "$tee_pid" > "$RUNNER_TEMP/runner-diagnostics.tee.pid"
+          # shellcheck disable=SC2016
+          setsid bash -c 'python3 "$1" --output "$2" < /dev/null 2>&1 &
+            python_pid=$!
+            printf "%s\\n" "$python_pid" > "$3"
+            wait "$python_pid"' _ \
+            "$RUNNER_TEMP/agent-runner/scripts/runner_diagnostics.py" \
+            "$RUNNER_TEMP/runner-diagnostics.jsonl" \
+            "$RUNNER_TEMP/runner-diagnostics.python.pid" > "$diagnostics_fifo" 2>&1 &
+          diagnostics_pid=$!
+          printf '%s\n' "$diagnostics_pid" > "$RUNNER_TEMP/runner-diagnostics.pid"
+          for _ in {1..50}; do
+            [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]] && break
+            kill -0 "$diagnostics_pid" 2>/dev/null || break
+            sleep 0.1
+          done
+          if [[ ! -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
+            exit 1
+          fi
           set +e
-          timeout "${COORDINATOR_TIMEOUT}m" opencode run --agent "$AGENT" --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
+          timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT" --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
           coordinator_statuses=("${PIPESTATUS[@]}")
           printf '\n::%s::\n' "$stop_token"
           coordinator_status=${coordinator_statuses[0]}
@@ -524,15 +638,16 @@ jobs:
           echo "coordinator_tee_status=${coordinator_tee_status}" >> "$GITHUB_OUTPUT"
           if ((coordinator_status == 124)); then
             echo "failure_mode=timeout" >> "$GITHUB_OUTPUT"
+            printf '::error::coordinator exceeded the %sm limit (opencode exit %s)\n' "$COORDINATOR_TIMEOUT" "$coordinator_status"
+          fi
+          if ((coordinator_status != 0)); then
+            exit "$coordinator_status"
           fi
           if ((coordinator_tee_status != 0)); then
             printf '::warning::coordinator log capture failed (tee exit %s); the coordinator result is unaffected\n' "$coordinator_tee_status"
+            exit 0
           fi
-          if ((coordinator_status != 0)); then
-            ((coordinator_status == 124)) && printf '::error::coordinator exceeded the %sm limit (opencode exit %s)\n' "$COORDINATOR_TIMEOUT" "$coordinator_status"
-            exit "$coordinator_status"
-          fi
-          exit 0
+          exit "$coordinator_tee_status"
 
       - name: Fatal guard
         id: fatal-guard
@@ -542,12 +657,14 @@ jobs:
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
+            fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
             printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"
               echo "fatal-provider=${fatal_model%/*}"
+              echo "fatal-provider-wide=${fatal_provider_wide}"
               echo "failure_mode=error"
             } >> "$GITHUB_OUTPUT"
           fi
@@ -559,13 +676,14 @@ jobs:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           FATAL_PROVIDER: ${{ steps.fatal-guard.outputs.fatal-provider }}
+          FATAL_PROVIDER_WIDE: ${{ steps.fatal-guard.outputs.fatal-provider-wide }}
           CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
           checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          if [[ "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ]]; then
+          if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]; then
             new_cache=$(echo "$cache_json" | jq --arg provider "$FATAL_PROVIDER" --arg checked "$checked" \
               'with_entries(if (.key | split("/")[0]) == $provider then .value = {"ok": false, "checked": $checked} else . end)')
           else
@@ -574,21 +692,160 @@ jobs:
           fi
           gh issue edit "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --body "$new_cache" || true
 
-      - name: Dump debug output
+      - name: Dump coordinator and subagent transcripts
         if: always()
         shell: bash
         env:
           COORDINATOR_SESSION_TITLE: coordinator-run
         run: |
-          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
+          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || printf 'warning: transcript exporter failed with status %s\n' "$?" >&2
 
-      - name: Dump debug output
+      - name: Stop runner diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          tee_pid=''
+          if [[ -s "$RUNNER_TEMP/runner-diagnostics.tee.pid" ]]; then
+            tee_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.tee.pid")
+          fi
+          pid=''
+          if [[ -s "$RUNNER_TEMP/runner-diagnostics.pid" ]]; then
+            pid=$(cat "$RUNNER_TEMP/runner-diagnostics.pid")
+          fi
+          python_pid=''
+          if [[ -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
+            python_pid=$(cat "$RUNNER_TEMP/runner-diagnostics.python.pid")
+            kill -TERM "$python_pid" 2>/dev/null || true
+            for _ in {1..10}; do
+              kill -0 "$python_pid" 2>/dev/null || break
+              sleep 1
+            done
+          fi
+          if [[ -n "$pid" ]]; then
+            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+            for _ in {1..10}; do
+              kill -0 -- "-$pid" 2>/dev/null || break
+              sleep 1
+            done
+            kill -KILL -- "-$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            if kill -0 -- "-$pid" 2>/dev/null; then
+              echo "Runner diagnostics process group $pid did not exit." >&2
+              exit 1
+            fi
+          fi
+          if [[ -n "$tee_pid" ]]; then
+            for _ in {1..10}; do
+              kill -0 "$tee_pid" 2>/dev/null || break
+              sleep 1
+            done
+            kill -KILL "$tee_pid" 2>/dev/null || true
+            wait "$tee_pid" 2>/dev/null || true
+            if kill -0 "$tee_pid" 2>/dev/null; then
+              echo "Runner diagnostics tee $tee_pid did not exit." >&2
+              exit 1
+            fi
+          fi
+          rm -f "$RUNNER_TEMP/runner-diagnostics.fifo"
+          {
+            echo '## Runner diagnostics (latest snapshot)'
+            tail -n 1 "$RUNNER_TEMP/runner-diagnostics.jsonl" 2>/dev/null || echo 'No diagnostics snapshot was recorded.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload runner diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runner-diagnostics.jsonl
+          if-no-files-found: ignore
+
+      - name: Dump model-discovery transcript
         if: always()
         shell: bash
         env:
           COORDINATOR_SESSION_TITLE: model-discovery
         run: |
-          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || true
+          python3 "$RUNNER_TEMP/agent-runner/scripts/dump_subagent_transcripts.py" || printf 'warning: transcript exporter failed with status %s\n' "$?" >&2
+
+      - name: Reconcile durable work
+        if: always() && steps.target-issue.outputs.issue_number != ''
+        id: reconcile
+        shell: bash
+        env:
+          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
+          COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
+          COORDINATOR_STARTED_AT: ${{ steps.coordinator.outputs.coordinator_started_at }}
+          GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
+          fallback_branch="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
+          progress_updated_at=''
+          progress_body=''
+          records_file="$RUNNER_TEMP/reconciliation-records"
+          : > "$records_file"
+
+           if [[ -n "${COMMENT_ID:-}" ]]; then
+            progress_json=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" 2>/dev/null || echo '{}')
+            progress_body=$(jq -r '.body // ""' <<<"$progress_json")
+            progress_updated_at=$(jq -r '.updated_at // ""' <<<"$progress_json")
+           fi
+
+           repo_dir="$GITHUB_WORKSPACE"
+           [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
+           remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
+           repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+           [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || {
+             printf 'Refusing to reconcile unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
+             exit 1
+           }
+             issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
+             run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+             current_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+            if [[ -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" && "$current_branch" != "stability-v2" ]]; then
+              jq -cn --arg branch "$current_branch" --arg repository "$GITHUB_REPOSITORY" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
+                '{kind:"work",branch:$branch,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
+            fi
+            gh pr list -R "$GITHUB_REPOSITORY" --state open --json url,headRefName,body 2>/dev/null |
+              jq -r --arg issue "$issue_url" --arg run "$run_url" \
+                '.[] | select((.body // "") | contains($issue) or contains($run)) | {url:.url,branch:.headRefName,attribution:(if (.body // "") | contains($run) then "run" else "issue" end)}' |
+              while IFS= read -r record; do
+                branch=$(jq -r .branch <<<"$record")
+                [[ -n "$branch" ]] || continue
+                jq -cn --argjson record "$record" --arg repository "$repo_slug" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
+                  '$record + {kind:"pr",repository:$repository,issue_number:$issue,run_id:$run}' >> "$records_file"
+              done || true
+
+           evidence=$(python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "$GITHUB_RUN_ID" "$fallback_branch" "$COORDINATOR_STARTED_AT" "$progress_updated_at" "$progress_body" "$records_file" <<'PY'
+          import json
+          import sys
+
+          repository, issue, run, fallback, started, updated, body, records_file = sys.argv[1:]
+          records = [json.loads(line) for line in open(records_file) if line.strip()]
+          print(json.dumps({
+              "repository": repository,
+              "issue_number": issue,
+              "run_id": run,
+              "fallback_branch": fallback,
+              "coordinator_started_at": started,
+              "progress_updated_at": updated,
+              "progress_body": body,
+              "work_records": [record for record in records if record["kind"] == "work"],
+              "pr_records": [record for record in records if record["kind"] == "pr"],
+          }))
+          PY
+          )
+          result=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \
+            --status "$COORDINATOR_STATUS" --evidence "$evidence" --fallback-branch "$fallback_branch")
+          {
+            echo "status=$(jq -r .status <<<"$result")"
+            echo "branch=$(jq -r .branch <<<"$result")"
+            echo "preserve=$(jq -r .preserve <<<"$result")"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Reconciliation: %s\n' "$result"
 
       - name: Ensure work is pushed
         if: always() && steps.target-issue.outputs.issue_number != ''
@@ -597,40 +854,44 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
+          RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
+          RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          BRANCH_NAME="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
+          BRANCH_NAME="${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
           WORK_BRANCH=""
 
-          # Find all git repos in the workspace (including subdirs)
+          repo_dir="$GITHUB_WORKSPACE"
+          [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
+          remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
+          repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+          [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || {
+            printf 'Refusing to push unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
+            exit 1
+          }
+          cd "$repo_dir"
+
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
-          while IFS= read -r gitdir; do
-            repo_dir="$(dirname "$gitdir")"
-            cd "$repo_dir"
 
-            # Remember where the coordinator left its work, so the run-result
-            # comment can point at it even when there is nothing left to push.
-            current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-            if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
-              WORK_BRANCH="$current_branch"
-            fi
+          # Remember where the coordinator left its work, so the run-result
+          # comment can point at it even when there is nothing left to push.
+          current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
+            WORK_BRANCH="$current_branch"
+          fi
 
-            # Check if there are any changes to commit
-            if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
-              printf 'No changes in %s\n' "$repo_dir"
-              cd - >/dev/null
-              continue
-            fi
-
+          # Check if there are any changes to commit
+          if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
+            printf 'No changes in %s\n' "$repo_dir"
+          else
             git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
             git add -A
             git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true
-            remote_url=$(git remote get-url origin 2>/dev/null || true)
             git push -u origin "$BRANCH_NAME" 2>/dev/null || {
               # If origin push fails, try with token
               token_url="${remote_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
@@ -640,8 +901,7 @@ jobs:
             PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${BRANCH_NAME})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
             PUSHED_SLUGS="${PUSHED_SLUGS}$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')\n"
-            cd - >/dev/null
-          done < <(find "$GITHUB_WORKSPACE" -maxdepth 5 -name ".git" -type d 2>/dev/null)
+          fi
 
           if [[ -n "$PUSHED_REPOS" ]]; then
             printf 'Pushed branches:\n%b' "$PUSHED_REPOS"
@@ -657,7 +917,9 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No changes to push.\n'
-            if [[ -n "$WORK_BRANCH" ]]; then
+            if [[ "$RECONCILED_PRESERVE" == true ]]; then
+              echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+            elif [[ -n "$WORK_BRANCH" ]]; then
               echo "branch_name=${WORK_BRANCH}" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -689,8 +951,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           MODEL: ${{ steps.select-model.outputs.model }}
-          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}
-          COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}
+          COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
+          RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
@@ -702,37 +965,22 @@ jobs:
           RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
           # Determine status
-          if [[ "${COORDINATOR_STATUS:-}" == "0" ]]; then
-            STATUS="✅ completed"
-            if [[ "${COORDINATOR_TEE_STATUS:-0}" != "0" ]]; then
-              STATUS="✅ completed (tee log capture failed: exit ${COORDINATOR_TEE_STATUS})"
-            fi
-          elif [[ "${COORDINATOR_STATUS:-}" == "124" ]]; then
-            STATUS="⏱️ coordinator timed out (exit 124)"
-          elif [[ -n "${FATAL_REASON:-}" ]]; then
+          if [[ -n "${FATAL_REASON:-}" ]]; then
             STATUS="❌ fatal error: $FATAL_REASON"
           else
-            STATUS="⚠️ failed (coordinator exit ${COORDINATOR_STATUS:-})"
+            case "${RECONCILED_STATUS:-genuine-failure}" in
+              completed) STATUS="✅ completed" ;;
+              completed-with-warning) STATUS="⚠️ completed-with-warning (preserved durable work)" ;;
+              timeout) STATUS="⚠️ timeout (coordinator exit ${COORDINATOR_STATUS:-124})" ;;
+              external-shutdown) STATUS="⚠️ external shutdown (coordinator exit ${COORDINATOR_STATUS:-143})" ;;
+              *) STATUS="❌ failed (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
+            esac
           fi
 
-          # Check for existing PRs in every repo this run pushed to, not just this one.
-          # ponytail: 34 repos scanned per run, cache the repo list in an artifact if this shows up in run times
+          # Check for an existing PR in the fixed target repository.
           PR_URL=""
           if [[ -n "${BRANCH:-}" ]]; then
-            if [[ -n "${PUSHED_SLUGS:-}" ]]; then
-              SLUGS="$PUSHED_SLUGS"
-            else
-              SLUGS=$(gh repo list bacluc-agent --limit 200 --json nameWithOwner --jq '.[].nameWithOwner' 2>/dev/null || true)
-            fi
-            URLS=""
-            while IFS= read -r repo; do
-              [[ -n "$repo" ]] || continue
-              url=$(gh pr list -R "$repo" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
-              if [[ -n "$url" ]]; then
-                URLS="${URLS:+$URLS$'\n'}$url"
-              fi
-            done < <(printf '%s\n' "$GITHUB_REPOSITORY" "$SLUGS" | sort -u)
-            PR_URL="${URLS//$'\n'/ }"
+            PR_URL=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
           fi
 
           if [[ -n "${BRANCH:-}" ]]; then
@@ -743,6 +991,21 @@ jobs:
           if [[ -n "${PUSHED_REPOS:-}" ]]; then
             RUN_SUMMARY="${RUN_SUMMARY}; pushed: ${PUSHED_REPOS//$'\n'/ }"
           fi
+
+          new_comment_needed="false"
+          progress_baseline=""
+          if [[ -n "${COMMENT_ID:-}" ]]; then
+            actor=$(gh api user --jq .login)
+            bot_comment_updated=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.updated_at // .created_at' 2>/dev/null || echo '')
+            progress_baseline="$bot_comment_updated"
+            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .createdAt // \"none\"" 2>/dev/null || echo 'none')
+            if [[ -n "$last_human_comment" && "$last_human_comment" != "none" && -n "$bot_comment_updated" ]]; then
+              if [[ "$last_human_comment" > "$progress_baseline" ]]; then
+                new_comment_needed="true"
+              fi
+            fi
+          fi
+
 
           # The runner owns the single progress comment: the script replaces this run's
           # row and the Open PR line. Never append a free-form run report to the issue.
@@ -759,24 +1022,19 @@ jobs:
             --github-output "$GITHUB_OUTPUT" \
             || printf 'warning: could not update the progress comment\n' >&2
 
-          # Check if a human commented after our last update; if so, respond with a new comment.
-          # ponytail: global scan of issue comments per update; per-account locks if throughput matters.
-          new_comment_needed="false"
+
           if [[ -n "${COMMENT_ID:-}" ]]; then
-            bot_comment_updated=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.updated_at // .created_at' 2>/dev/null || echo '')
-            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .createdAt // "none"' 2>/dev/null || echo 'none')
-            if [[ -n "$last_human_comment" && "$last_human_comment" != "none" && -n "$bot_comment_updated" ]]; then
-              # Compare timestamps lexicographically (ISO 8601 works for this)
-              if [[ "$last_human_comment" > "$bot_comment_updated" ]]; then
-                new_comment_needed="true"
-              fi
+            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .createdAt // \"none\"" 2>/dev/null || echo 'none')
+            new_comment_needed="false"
+            if [[ -n "$progress_baseline" && "$last_human_comment" > "$progress_baseline" ]]; then
+              new_comment_needed="true"
             fi
           fi
 
           if [[ "$new_comment_needed" == "true" ]]; then
             # A human answered after our last update: reply with the quoted comment plus one
             # acknowledgement line. The run report belongs in the progress comment, never here.
-            last_human_body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq '[.comments[] | select(.author.login != "bacluc-agent")] | max_by(.createdAt) | .body // empty' 2>/dev/null || echo '')
+            last_human_body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .body // empty" 2>/dev/null || echo '')
             reply_body="Thanks for the feedback — picking it up."
             if [[ -n "$last_human_body" && "$last_human_body" != "null" ]]; then
               reply_body="${reply_body}"$'\n\n'"$(printf '%s\n' "$last_human_body" | sed 's/^/> /')"

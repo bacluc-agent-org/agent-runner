@@ -1,5 +1,5 @@
 # Shared deny-list of known-weak free models for the agent-runner workflows
-# hourly-issue.yml, opencode.yml and refine-issues.yml. One extended regex per
+# opencode.yml and refine-issues.yml. One extended regex per
 # line, matched against full model IDs like opencode/nemotron-3-ultra-free.
 # Lines starting with # are comments: grep -f reads every line as a live
 # pattern, so comments must stay pipe-free and must not look like model IDs.

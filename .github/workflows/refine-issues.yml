@@ -5,6 +5,8 @@ on:
     - cron: "7 */4 * * *"
   workflow_dispatch:
   push:
+    branches-ignore:
+      - "renovate/**"
     paths:
       - ".github/workflows/refine-issues.yml"
       - ".github/actions/**"
@@ -24,6 +26,9 @@ jobs:
       OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
       OPENCODE_GO_2_API_KEY: ${{ secrets.OPENCODE_GO_2_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OPENAI_ACCESS_TOKEN: ${{ secrets.CHATGPT_ACCESS_TOKEN }}
+      OPENAI_REFRESH_TOKEN: ${{ secrets.CHATGPT_REFRESH_TOKEN }}
+      OPENAI_OAUTH_CLIENT_ID: ${{ secrets.OPENAI_OAUTH_CLIENT_ID }}
       BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
       OPENCODE_AUTH_CONTENT: ${{ secrets.OPENCODE_AUTH_JSON }}
       ISSUE_REPOSITORY: ${{ vars.ISSUE_REPOSITORY || github.repository }}
@@ -38,6 +43,10 @@ jobs:
       - name: Set up OpenCode
         uses: ./.github/actions/setup-opencode
 
+      - name: Warm up OpenCode CLI
+        shell: bash
+        run: scripts/wait_for_opencode.sh
+
       - name: Check model availability
         id: model-availability
         timeout-minutes: 10
@@ -51,11 +60,18 @@ jobs:
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
         run: |
           set -Eeuo pipefail
+          configure_openai_model() {
+            [[ "$1" == openai/* ]] || return 0
+            local slug="${1#openai/}"
+            export OPENCODE_CONFIG_CONTENT
+            OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$OPENAI_PROXY_URL" --arg apiKey "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
+          }
 
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
           printf '::add-mask::%s\n' "$OPENCODE_GO_API_KEY"
           printf '::add-mask::%s\n' "$OPENCODE_GO_2_API_KEY"
-          printf '::add-mask::%s\n' "$OPENCODE_AUTH_CONTENT"
+          printf '::add-mask::%s\n' "$OPENAI_ACCESS_TOKEN"
+          printf '::add-mask::%s\n' "$OPENAI_REFRESH_TOKEN"
 
           printf '::group::ensure agent labels\n'
           if ! gh label create agent-refined -R "$ISSUE_REPOSITORY" \
@@ -94,7 +110,7 @@ jobs:
           selection_model=''
           selection_source=''
           # Exclude known-weak free models per scripts/model-deny-list.txt (shared with
-          # hourly-issue.yml and opencode.yml); they pass the trivial OK probe but
+          # opencode.yml); they pass the trivial OK probe but
           # fail as coordinator/selector in 10+ runs (e.g. 34029380869, 34042660858).
           mapfile -t free_models < <(grep -E '^(opencode|openrouter)/[^[:space:]]+(-free|:free)$' "$available_models_file" | grep -Ev -f scripts/model-deny-list.txt | awk '!seen[$0]++')
           mapfile -t openai_models < <(grep -E '^openai/' "$available_models_file" | grep -Ev -f scripts/model-deny-list.txt | awk '!seen[$0]++')
@@ -117,6 +133,11 @@ jobs:
               opencode/*-free) ;;
               openrouter/*)
                 [[ -n "$OPENROUTER_API_KEY" ]] || continue
+                ;;
+              openai/*)
+                if [[ -z "${OPENAI_PROXY_URL:-}" || -z "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
+                  continue
+                fi
                 ;;
               *) continue ;;
             esac
@@ -187,11 +208,13 @@ jobs:
                 break
               fi
 
+              configure_openai_model "$selection_model"
+              standalone_args=(--standalone)
               set +e
               stop_token="$(openssl rand -hex 32)"
               : "${stop_token:?stop-commands fence token generation failed}"
               printf '::stop-commands::%s\n' "$stop_token"
-              timeout 8m opencode run --agent issue-refiner --model "$selection_model" --title "issue-refiner" \
+              timeout 8m opencode run "${standalone_args[@]}" --agent issue-refiner --model "$selection_model" --title "issue-refiner" \
                 "$(< "$prompt")" | tee "$out"
               statuses=("${PIPESTATUS[@]}")
               printf '::%s::\n' "$stop_token"

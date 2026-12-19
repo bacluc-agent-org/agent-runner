@@ -19,6 +19,8 @@ Do not create generated Markdown report, evidence, or analysis files in the repo
 
 ## Testing
 
+Tests must assert behavior. Never add a test that only asserts literal text or string presence in a file.
+
 ALL PULL REQUEST DESCRIPTIONS HAVE TO CONTAIN LINKS TO ACTION RUNS WITH THE PROBLEMS THEY FIX IF THEY FIX A BUG.
 Features don't need that.
 

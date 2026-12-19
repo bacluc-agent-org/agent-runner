@@ -2,6 +2,8 @@
 
 This repo allows to run agents in github actions. The issues to implement are in a todo repository.
 
+No behavior change without a stated requirement or a reproduced bug.
+
 ## Referencing issues and PR
 
 ALWAYS REFERENCE ISSUES, PR AND ACTION RUNS WITH THEIR ABSOLUTE PATH.

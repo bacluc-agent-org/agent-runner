@@ -46,6 +46,7 @@ in-flight item, read the issue body and comments, the sole `<!-- agent-progress 
 and linked PRs. Move an item to `human review` only when 2 agents came to the conclusion that everything, really everything, has been done or a code task has an open mergeable PR against the correct base (`devel` for
 `bacluc/provision-machines`) with green checks, no unanswered review thread, and a review run
 that found no issues.
+An open pull request with failing or missing checks, merge conflicts, unanswered review comments, or an unfinished agent run is not ready for human review; leave the issue and its pull-request item in their current work status and record the exact blocker instead. Never move an issue to `human review` solely because an open pull request blocks dispatch.
 
 When project-v2 ordering is available through the approved guarded path, rank actionable items
 deterministically by urgency, expected value, current state, readiness, age in that order. Use

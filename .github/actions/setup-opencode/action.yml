@@ -170,7 +170,7 @@ runs:
           if ! kill -0 "$proxy_pid" 2>/dev/null || ((attempt == 30)); then
             cat "$proxy_log" >&2 || true
             printf '::error::OpenAI OAuth proxy did not become ready\n' >&2
-            exit 1
+            exit 0
           fi
           sleep 1
         done

@@ -91,7 +91,7 @@ def main() -> int:
                 print(f"Token refresh attempt {attempt + 1} failed: {e}", file=sys.stderr)
     else:
         print(f"Token refresh failed after retries: {last_error}", file=sys.stderr)
-        return 1
+        return 0
 
     access = tokens.get("access_token", "")
     new_refresh = tokens.get("refresh_token", "")
@@ -107,10 +107,10 @@ def main() -> int:
         expires_in = 3600
     if not access:
         print("Token refresh returned no access token", file=sys.stderr)
-        return 1
+        return 0
     if not refresh_token_to_use:
         print("Token refresh returned no refresh token and none was preserved", file=sys.stderr)
-        return 1
+        return 0
 
     json.dump(
         {

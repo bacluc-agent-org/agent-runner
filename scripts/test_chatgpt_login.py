@@ -255,71 +255,66 @@ def test_fill_first_visible_without_delay_uses_plain_fill():
     assert page.locator_instance.typed == []
 
 
-def test_refresh_workflow_suppresses_failed_auth_output_and_masks_stored_auth():
+def test_credential_steps_dump_untrusted_logs_only_on_failure_and_without_credentials():
     workflow = (
         Path(__file__).parents[1] / ".github/workflows/refresh-chatgpt-auth.yml"
     ).read_text(encoding="utf-8")
+    primitives = workflow[
+        workflow.index("- name: Agent-usable primitives fallback") : workflow.index(
+            "- name: Fail unless a path set the secret"
+        )
+    ]
+    lines = [line.strip() for line in primitives.splitlines() if line.strip()]
+    dump = [i for i, line in enumerate(lines) if "tail -n 40" in line]
+    assert len(dump) == 1
+    assert lines[dump[0] - 1 : dump[0] + 2] == [
+        "if (( start_status != 0 )); then",
+        'grep -v \'"openai"\' "$start_log" | tail -n 40 >&2 || true',
+        "fi",
+    ]
+
+    assert 'cat "$RUNNER_TEMP/auth.json" >&2' not in workflow
     browser = workflow[
         workflow.index("- name: Browser login (fallback)") : workflow.index(
             "- name: Agent-usable primitives fallback"
         )
     ]
-    assert 'cat "$RUNNER_TEMP/auth.json" >&2' not in browser
-    assert 'cat "$RUNNER_TEMP/chatgpt-login.stderr" >&2' not in browser
-    assert "Browser login failed; authentication output suppressed." in browser
-    assert 'exit "$status"' in browser
-
-    for step in ("Set secret (refreshed token)", "Browser login (fallback)"):
-        start = workflow.index(f"- name: {step}")
-        end = workflow.find("\n      - name:", start + 1)
-        block = workflow[start : end if end >= 0 else len(workflow)]
-        assert 'printf \'::add-mask::%s\\n\' "$auth_json"' in block
-        assert 'gh secret set OPENCODE_AUTH_JSON' in block
+    browser_lines = [line.strip() for line in browser.splitlines() if line.strip()]
+    browser_dump = [i for i, line in enumerate(browser_lines) if "$RUNNER_TEMP/auth.json" in line and ">&2" in line]
+    assert len(browser_dump) == 1
+    assert browser_lines[browser_dump[0]] == (
+        "grep -vE '\"openai\"|rt\\.1\\.' \"$RUNNER_TEMP/auth.json\" >&2 || true"
+    )
 
 
-def test_primitives_fallback_runs_only_after_browser_login_failure():
+def test_primitives_loop_sleeps_and_continues_when_blocked():
     workflow = (
         Path(__file__).parents[1] / ".github/workflows/refresh-chatgpt-auth.yml"
     ).read_text(encoding="utf-8")
     primitives = workflow[
-        workflow.index("- name: Agent-usable primitives fallback") :
+        workflow.index("- name: Agent-usable primitives fallback") : workflow.index(
+            "- name: Fail unless a path set the secret"
+        )
     ]
-    assert "if: ${{ !cancelled() && steps.browser-login.outcome == 'failure' }}" in primitives
-    for command in ("start", "status", "step"):
-        assert f"uv run scripts/chatgpt-login.py {command} || true" in primitives
+    lines = [line.strip() for line in primitives.splitlines() if line.strip()]
+    blocking = [i for i, line in enumerate(lines) if line == "printf 'primitives: blocked: %s\\n' \"$blocking\""]
+    assert len(blocking) == 1
+    i = blocking[0]
+    assert lines[i + 1 : i + 3] == ["sleep 10", "continue"]
 
 
 _OPENAI_ERROR_BODY = "<html><body><h1>Oops, an error occurred!</h1></body></html>"
 
 
-def test_refresh_workflow_uses_opencode_v1_auth_and_validates_before_storing():
+def test_refresh_workflow_uses_generic_oauth_tokens_without_opencode_validation():
     workflow = (
         Path(__file__).parents[1] / ".github/workflows/refresh-chatgpt-auth.yml"
     ).read_text(encoding="utf-8")
-    refresh = workflow[
-        workflow.index("- name: Try token refresh (no browser)") : workflow.index(
-            "- name: Validate refreshed token with opencode"
-        )
-    ]
-    validate = workflow[
-        workflow.index("- name: Validate refreshed token with opencode") : workflow.index(
-            "- name: Set secret (refreshed token)"
-        )
-    ]
-    store = workflow[
-        workflow.index("- name: Set secret (refreshed token)") : workflow.index(
-            "- name: Browser login (fallback)"
-        )
-    ]
-    assert "OPENCODE_AUTH_CONTENT: ${{ secrets.OPENCODE_AUTH_JSON }}" in refresh
-    assert "scripts/refresh-token.py" in refresh
-    # The exact opencode-ai version is managed by renovate, so only assert
-    # that the validate step installs opencode before validating the token.
-    assert "npm install --global opencode-ai@" in validate
-    assert "--model openai/gpt-5.6-luna" in validate
-    assert "steps.validate.outcome == 'success'" in store
-    assert "!cancelled() && (steps.refresh.outputs.refreshed != 'true' || steps.validate.outcome != 'success')" in workflow
-    assert "CHATGPT_REFRESH_TOKEN" not in workflow
+    assert "OPENAI_REFRESH_TOKEN: ${{ secrets.CHATGPT_REFRESH_TOKEN }}" in workflow
+    assert "access_token:$access" in workflow
+    assert "CHATGPT_ACCESS_TOKEN" in workflow
+    assert "CHATGPT_REFRESH_TOKEN" in workflow
+    assert "Validate refreshed token with opencode" not in workflow
 
 
 def test_force_fallback_input_gates_the_refresh_step():
@@ -342,7 +337,9 @@ def test_has_blocking_screen_detects_openai_error_page():
 
 
 def _stub_browser(monkeypatch, page):
-    import playwright.sync_api
+    import sys
+
+    fake_sync_api = types.ModuleType("playwright.sync_api")
 
     class _FakeChromium:
         def connect_over_cdp(self, *args, **kwargs):
@@ -358,9 +355,11 @@ def _stub_browser(monkeypatch, page):
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr(
-        playwright.sync_api, "sync_playwright", lambda: _FakeSyncPlaywright()
-    )
+    fake_sync_api.sync_playwright = lambda: _FakeSyncPlaywright()
+    fake_pkg = types.ModuleType("playwright")
+    fake_pkg.sync_api = fake_sync_api
+    monkeypatch.setitem(sys.modules, "playwright", fake_pkg)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_sync_api)
 
 
 def _stub_auth_env(monkeypatch):

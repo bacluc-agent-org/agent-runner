@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import time
 import types
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,34 +35,219 @@ def _reset_discovery_timeout():
     model_availability.DISCOVERY_TIMED_OUT = False
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_env(monkeypatch):
+    """Agent sandboxes inject OpenAI OAuth proxy proxy and ChatGPT OAuth env that leaks into
+    opencode_env() and OAuth discovery; tests that need them set them explicitly."""
+    for var in (
+        "OPENAI_PROXY_URL",
+        "OPENAI_PROXY_CALLER_KEY",
+        "OPENAI_ACCESS_TOKEN",
+        "OPENAI_ACCESS_TOKEN_FILE",
+        "OPENAI_REFRESH_TOKEN",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+
 def fake_run(args, *a, **kw):
-    if args == ["opencode", "models"]:
+    if args == ["opencode", "models", "--standalone"]:
         return types.SimpleNamespace(stdout="opencode/a-free\n")
-    if args == ["opencode", "debug", "config"]:
+    if args == ["opencode", "debug", "config", "--standalone"]:
         kw["stdout"].write(json.dumps(CONFIG))
         return types.SimpleNamespace(stdout="")
     raise AssertionError(f"unexpected args: {args}")
 
 
+class TestRunOpencode:
+    """Real process-tree regressions: opencode must not leave grandchildren
+    alive after timeout or early exit (agent-todo#519)."""
+
+    def test_timeout_terminates_whole_process_group(self, tmp_path):
+        marker = tmp_path / "orphan-ran"
+        with pytest.raises(subprocess.TimeoutExpired):
+            model_availability.run_opencode(
+                ["bash", "-c", f"(sleep 2 && touch '{marker}') >/dev/null 2>&1 & sleep 30"],
+                timeout=1,
+                capture_output=True,
+            )
+        time.sleep(3)
+        assert not marker.exists()
+
+    def test_success_exit_terminates_process_group(self, tmp_path):
+        marker = tmp_path / "orphan-ran"
+        result = model_availability.run_opencode(
+            ["bash", "-c", f"(sleep 2 && touch '{marker}') >/dev/null 2>&1 & exit 0"],
+            timeout=30,
+            capture_output=True,
+        )
+        assert result.returncode == 0
+        time.sleep(3)
+        assert not marker.exists()
+
+    def test_check_true_raises_called_process_error_with_returncode(self):
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            model_availability.run_opencode(["bash", "-c", "exit 3"], check=True)
+        assert error.value.returncode == 3
+
+
 class TestDiscoverModels:
-    def test_discovers_openai_models_from_opencode_catalog_without_oauth_api(self, monkeypatch):
-        def fake_run_with_openai(args, *a, **kw):
-            if args == ["opencode", "models"]:
-                return types.SimpleNamespace(stdout="openai/gpt-5.6-luna\n")
-            if args == ["opencode", "debug", "config"]:
-                kw["stdout"].write(json.dumps(CONFIG))
+    def test_provider_config_reads_urls_from_array_shaped_debug_output(self, monkeypatch, tmp_path):
+        config_path = tmp_path / "opencode.jsonc"
+        config_path.write_text(
+            '{\n// provider URL and environment key\n"provider":{"openrouter":{"options":{'
+            '"baseURL":"https://openrouter.ai/api/v1","apiKey":"{env:OPENROUTER_API_KEY}",'
+            '},},},\n}'
+        )
+        override_path = tmp_path / "override.jsonc"
+        override_path.write_text(
+            '{"provider":{"openrouter":{"options":{"apiKey":"{env:OTHER_KEY}"}}}}'
+        )
+
+        def fake_run(args, *a, **kw):
+            assert args == ["opencode", "debug", "config", "--standalone"]
+            kw["stdout"].write(
+                json.dumps(
+                    [
+                        {
+                            "type": "document",
+                            "path": str(config_path),
+                            "info": {"providers": {"openrouter": {"settings": {}}}},
+                        },
+                        {"type": "document", "path": str(override_path)},
+                        {"type": "directory", "path": str(tmp_path)},
+                        {"type": "document", "info": {"plugins": []}},
+                    ]
+                )
+            )
+            return types.SimpleNamespace(stdout="")
+
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
+        assert model_availability.load_provider_config() == {
+            "openrouter": {
+                "baseURL": "https://openrouter.ai/api/v1",
+                "apiKey": "{env:OTHER_KEY}",
+            }
+        }
+
+    def test_discovers_probeable_openai_oauth_models(self, monkeypatch, tmp_path):
+        captured = {}
+        monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "test-token")
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"models": [{"slug": "gpt-5.6-luna", "supported_in_api": true}, {"slug": "gpt-5.6-sol", "supported_in_api": false}]}'
+
+        def fake_urlopen(request, timeout=30):
+            if request.full_url.startswith("https://chatgpt.com/backend-api/codex/models"):
+                captured["url"] = request.full_url
+                captured["authorization"] = request.get_header("Authorization")
+                captured["originator"] = request.get_header("Originator")
+                captured["beta"] = request.get_header("Openai-beta")
+            return FakeResponse()
+
+        def fake_run_with_openai_provider(args, *a, **kw):
+            if args == ["opencode", "debug", "config", "--standalone"]:
+                config = json.loads(json.dumps(CONFIG))
+                config["provider"]["openai"] = {"options": {}}
+                kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
-            raise AssertionError(f"unexpected args: {args}")
+            return fake_run(args, *a, **kw)
 
-        def unexpected_oauth_request(*args, **kwargs):
-            raise AssertionError("OpenAI models must come from the OpenCode catalog")
-
-        monkeypatch.setattr(model_availability.urllib.request, "urlopen", unexpected_oauth_request)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_with_openai)
+        monkeypatch.setattr(model_availability.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_with_openai_provider)
 
         models, _ = model_availability.discover_models()
 
-        assert models == ["openai/gpt-5.6-luna"]
+        assert "openai/gpt-5.6-luna" in models
+        assert "openai/gpt-5.6-sol" not in models
+        assert model_availability.available_models(
+            {"openai/gpt-5.6-luna": {"ok": True, "checked": "2026-09-06T11:00:00Z"}},
+            models,
+            {},
+            datetime(2026, 9, 6, 12, 0, tzinfo=timezone.utc),
+        ) == ["openai/gpt-5.6-luna"]
+        assert captured["url"].startswith("https://chatgpt.com/backend-api/codex/models?")
+        assert captured["authorization"] == "Bearer test-token"
+        assert captured["originator"] == "opencode"
+        assert captured["beta"] == "responses=experimental"
+
+    def test_oauth_probe_uses_loopback_proxy_and_keeps_bearer_out_of_opencode_env(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_PROXY_URL", "http://127.0.0.1:3000/v1")
+        monkeypatch.setenv("OPENAI_PROXY_CALLER_KEY", "openai-oauth-proxy-caller")
+        monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "upstream-bearer")
+        monkeypatch.setenv("OPENAI_REFRESH_TOKEN", "refresh-secret")
+
+        env = model_availability.opencode_env("openai/gpt-6-luna")
+        config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+
+        assert config["provider"]["openai"]["options"] == {
+            "baseURL": "http://127.0.0.1:3000/v1",
+            "apiKey": "openai-oauth-proxy-caller",
+        }
+        assert "OPENAI_ACCESS_TOKEN" not in env
+        assert "OPENAI_REFRESH_TOKEN" not in env
+
+    def test_retries_transient_cli_initialization_failure(self, monkeypatch):
+        calls = 0
+
+        def fail_once(args, *a, **kw):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise subprocess.CalledProcessError(
+                    1, args, stderr="ServiceUnavailableError: Location plugins did not finish activating"
+                )
+            return fake_run(args, *a, **kw)
+
+        monkeypatch.setattr(model_availability, "run_opencode", fail_once)
+        monkeypatch.setattr(model_availability.time, "sleep", lambda _: None)
+        assert model_availability.discover_models()[0] == ["opencode/a-free"]
+        assert calls == 3
+
+    def test_discovery_uses_plugin_safe_environment_and_keeps_nonzero_error(self, monkeypatch):
+        captured = {}
+
+        def fail(args, *a, **kw):
+            captured["args"] = args
+            captured["env"] = kw["env"]
+            raise subprocess.CalledProcessError(
+                17, args, output="", stderr="Location plugins did not finish activating"
+            )
+
+        monkeypatch.setattr(model_availability, "run_opencode", fail)
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            model_availability.discover_models()
+
+        assert error.value.returncode == 17
+        assert captured["args"] == ["opencode", "models", "--standalone"]
+        assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
+        assert "OPENCODE_DISABLE_DEFAULT_PLUGINS" not in captured["env"]
+
+    def test_debug_config_preserves_builtin_providers_in_plugin_safe_environment(self, monkeypatch):
+        captured = {}
+
+        def fake_config(args, *a, **kw):
+            captured["env"] = kw["env"]
+            kw["stdout"].write(json.dumps(CONFIG))
+            return types.SimpleNamespace(stdout="")
+
+        monkeypatch.setattr(model_availability, "run_opencode", fake_config)
+        assert model_availability.load_provider_config() == {
+            "opencode-go-openai": {"baseURL": "https://opencode.ai/zen/go/v1", "apiKey": None},
+            "opencode-go-anthropic": {
+                "baseURL": "https://opencode.ai/zen/go/v1/messages",
+                "apiKey": None,
+            },
+            "openrouter": {"baseURL": "https://openrouter.ai/api/v1", "apiKey": None},
+        }
+        assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
+        assert "OPENCODE_DISABLE_DEFAULT_PLUGINS" not in captured["env"]
 
     def test_discovers_models_per_provider(self, monkeypatch):
         captured = {}
@@ -81,8 +267,12 @@ class TestDiscoverModels:
             captured["full_url"] = request.full_url
             return FakeResponse()
 
+        def fake_run_env_check(args, *a, **kw):
+            captured["env"] = kw["env"]
+            return fake_run(args, *a, **kw)
+
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", fake_urlopen)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_env_check)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {
@@ -94,13 +284,14 @@ class TestDiscoverModels:
         assert not any("Python-urllib" in v for v in captured["headers"].values())
         assert any(k.lower() == "x-opencode-session" for k in captured["headers"])
         assert captured["full_url"].endswith("/models")
+        assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
 
     def test_endpoint_failure_per_provider(self, monkeypatch):
         def fail(request, timeout=30):
             raise RuntimeError("403 Forbidden")
 
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", fail)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {
@@ -127,9 +318,9 @@ class TestDiscoverModels:
                 return b'{"data": [{"id": "glm-5.2"}]}'
 
         def fake_run_missing(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -137,18 +328,18 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_missing)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_missing)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {"opencode-go-openai": ["glm-5.2"]}
 
     def test_config_read_failure(self, monkeypatch):
         def fail_config(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
             raise RuntimeError("opencode failed")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fail_config)
+        monkeypatch.setattr(model_availability, "run_opencode", fail_config)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {}
@@ -173,7 +364,7 @@ class TestDiscoverModels:
             return FakeResponse()
 
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", fake_urlopen)
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         free_models, provider_models = model_availability.discover_models()
         assert provider_models["openrouter"] == ["cohere/north-mini-code:free"]
         assert provider_models["opencode-go-openai"] == ["deepseek/deepseek-chat-v3.1"]
@@ -194,7 +385,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         free_models, provider_models = model_availability.discover_models()
         assert "openrouter" not in provider_models
         assert "opencode-go-openai" in provider_models
@@ -228,9 +419,9 @@ class TestDiscoverModels:
         }
 
         def fake_run_invalid(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -238,7 +429,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_invalid)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_invalid)
         free_models, provider_models = model_availability.discover_models()
         assert "openrouter" not in provider_models
         assert "opencode-go-openai" in provider_models
@@ -256,14 +447,14 @@ class TestDiscoverModels:
         }
 
         def fake_run_non_string(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="opencode/a-free\n")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_non_string)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_non_string)
         free_models, provider_models = model_availability.discover_models()
         assert free_models == ["opencode/a-free"]
         assert provider_models == {}
@@ -304,9 +495,9 @@ class TestDiscoverModels:
         )
 
         def fake_run_filter(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=models_output)
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -314,7 +505,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_filter)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_filter)
         free_models, provider_models = model_availability.discover_models()
         assert "cortecs2/glm-5.1" not in free_models
         assert "vshn-us-ai/subscription.glm-5.2" not in free_models
@@ -346,9 +537,9 @@ class TestDiscoverModels:
         models_output = "opencode/a-free\nopencode-go-openai/glm-5.2\ncortecs2/glm-5.1\n"
 
         def fake_run_resolved(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=models_output)
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(config))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
@@ -356,7 +547,7 @@ class TestDiscoverModels:
         monkeypatch.setattr(
             model_availability.urllib.request, "urlopen", lambda *a, **kw: FakeResponse()
         )
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_resolved)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_resolved)
         free_models, provider_models = model_availability.discover_models()
         assert "opencode-go-openai/glm-5.2" in free_models
         assert "cortecs2/glm-5.1" not in free_models
@@ -381,7 +572,7 @@ class TestProviderProbeable:
             kwargs["stdout"].write(json.dumps(provider_config))
             return types.SimpleNamespace(stdout="")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.load_provider_config() == {}
 
     def test_resolved_key(self):
@@ -403,6 +594,12 @@ class TestProviderProbeable:
             "openrouter/foo:free", config, {"OPENROUTER_API_KEY": "k"}
         )
         assert not model_availability.provider_probeable("openrouter/foo:free", config, {})
+
+    def test_masked_debug_key_uses_known_provider_environment_key(self):
+        config = {"openrouter": {"baseURL": "https://openrouter.ai/api/v1", "apiKey": "***"}}
+        assert model_availability.provider_probeable(
+            "openrouter/foo:free", config, {"OPENROUTER_API_KEY": "test-key"}
+        )
 
     def test_unknown_provider_passes(self):
         assert model_availability.provider_probeable("opencode/a-free", {}, {})
@@ -658,9 +855,9 @@ class TestCandidatePriority:
         assert model_availability.candidate_priority("opencode/paid-model") == 4
 
     def test_openai_models(self):
-        assert model_availability.candidate_priority("openai/gpt-5.6-luna") == 4
-        assert model_availability.candidate_priority("openai/gpt-6-luna") == 4
-        assert model_availability.candidate_priority("openai/gpt-5.4") == 4
+        assert model_availability.candidate_priority("openai/gpt-5.6-luna") == 1
+        assert model_availability.candidate_priority("openai/gpt-6-luna") == 1
+        assert model_availability.candidate_priority("openai/gpt-5.4") == 1
 
     def test_go_openai_providers(self):
         assert model_availability.candidate_priority("opencode-go-openai/glm-5.3") == 5
@@ -681,7 +878,7 @@ class TestCandidatePriority:
         assert model_availability.candidate_priority("opencode-go-openai-2/glm-5.3") == 5
 
     def test_openai_non_gpt_priority(self):
-        assert model_availability.candidate_priority("openai/other-model") == 4
+        assert model_availability.candidate_priority("openai/other-model") == 1
 
     def test_go_anthropic_providers(self):
         assert model_availability.candidate_priority("opencode-go-anthropic/glm-5.3") == 6
@@ -697,12 +894,14 @@ class TestPrioritizeCandidates:
         candidates = [
             "openrouter/anthropic/claude-sonnet-4.5",
             "opencode-go-openai/qwen3.8-flash",
+            "openai/gpt-6-luna",
             "opencode/a-free",
             "opencode/big-pickle",
         ]
         assert model_availability.prioritize_candidates(candidates) == [
             "opencode/big-pickle",
             "opencode-go-openai/qwen3.8-flash",
+            "openai/gpt-6-luna",
             "opencode/a-free",
             "openrouter/anthropic/claude-sonnet-4.5",
         ]
@@ -786,17 +985,28 @@ class TestMergeResults:
 
 
 class TestAvailableModels:
+    def test_stale_positive_is_not_available(self):
+        now = datetime(2026, 9, 7, 12, 0, tzinfo=timezone.utc)
+        cache = {
+            "opencode/a-free": {"ok": True, "checked": "2026-09-06T10:00:00Z"},
+            "opencode/b-free": {"ok": True, "checked": "2026-09-07T11:00:00Z"},
+        }
+        assert model_availability.available_models(
+            cache, ["opencode/a-free", "opencode/b-free"], {}, now
+        ) == ["opencode/b-free"]
+
     def test_free_first_then_paid(self):
         cache = {
-            "opencode-go-openai/glm-5.2": {"ok": True, "checked": "x"},
-            "opencode/a-free": {"ok": True, "checked": "x"},
-            "opencode/b-free": {"ok": False, "checked": "x"},
-            "opencode-go-openai-2/glm-5.2": {"ok": True, "checked": "x"},
+            "opencode-go-openai/glm-5.2": {"ok": True, "checked": "2026-09-06T11:00:00Z"},
+            "opencode/a-free": {"ok": True, "checked": "2026-09-06T11:00:00Z"},
+            "opencode/b-free": {"ok": False, "checked": "2026-09-06T11:00:00Z"},
+            "opencode-go-openai-2/glm-5.2": {"ok": True, "checked": "2026-09-06T11:00:00Z"},
         }
         assert model_availability.available_models(
             cache,
             ["opencode/a-free", "opencode/b-free"],
             {"opencode-go-openai": ["glm-5.2"], "opencode-go-openai-2": ["glm-5.2"]},
+            datetime(2026, 9, 6, 12, 0, tzinfo=timezone.utc),
         ) == [
             "opencode/a-free",
             "opencode-go-openai/glm-5.2",
@@ -973,7 +1183,7 @@ class TestLoadProviderBaseUrls:
             kwargs["stdout"].write(json.dumps(config))
             return types.SimpleNamespace(stdout="")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.load_provider_base_urls() == {
             "opencode-go-openai": "https://opencode.ai/zen/go/v1",
             "opencode-go-anthropic": "https://opencode.ai/zen/go/v1/messages",
@@ -983,11 +1193,76 @@ class TestLoadProviderBaseUrls:
         def fail(*args, **kwargs):
             raise RuntimeError("opencode failed")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fail)
+        monkeypatch.setattr(model_availability, "run_opencode", fail)
         assert model_availability.load_provider_base_urls() == {}
 
 
 class TestProbeModelLogging:
+    def test_probe_uses_plugin_safe_environment(self, tmp_path, monkeypatch):
+        captured = {}
+
+        class FakeResult:
+            returncode = 0
+            stdout = "OK\n"
+            stderr = ""
+
+        def fake_run(*args, **kwargs):
+            captured["args"] = args[0]
+            captured["env"] = kwargs["env"]
+            return FakeResult()
+
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
+        assert model_availability.probe_model("opencode/a-free", str(tmp_path))
+        assert "--standalone" in captured["args"]
+        assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
+
+    def test_failed_openai_probe_logs_diagnostics_without_secrets(self, tmp_path, monkeypatch, capsys):
+        probe_dir = tmp_path / "model-probes"
+        probe_dir.mkdir()
+        (probe_dir / "probe-openai-gpt-6-luna.log").write_text(
+            "ECONNRESET token caller-key"
+        )
+        monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "token")
+        monkeypatch.setenv("OPENAI_PROXY_CALLER_KEY", "caller-key")
+
+        model_availability.log_failed_openai_probes(
+            {"openai/gpt-6-luna": False, "opencode/a-free": False}, str(tmp_path)
+        )
+
+        diagnostic = capsys.readouterr().err
+        assert "ECONNRESET" in diagnostic
+        assert "[REDACTED]" in diagnostic
+        assert "token" not in diagnostic
+        assert "caller-key" not in diagnostic
+
+    def test_oauth_probe_registers_the_catalog_model_in_opencode_config(self, tmp_path, monkeypatch):
+        captured = {}
+
+        class FakeResult:
+            returncode = 0
+            stdout = "OK\n"
+            stderr = ""
+
+        def fake_run(*args, **kwargs):
+            captured["args"] = args[0]
+            captured["env"] = kwargs["env"]
+            return FakeResult()
+
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
+        assert model_availability.probe_model("openai/gpt-6-luna", str(tmp_path))
+        assert captured["args"] == [
+            "opencode",
+            "run",
+            "--standalone",
+            "--model",
+            "openai/gpt-6-luna",
+            model_availability.PROBE_PROMPT,
+        ]
+        config = json.loads(captured["env"]["OPENCODE_CONFIG_CONTENT"])
+        assert config["provider"]["openai"]["models"]["gpt-6-luna"] == {
+            "name": "gpt-6-luna"
+        }
+
     def test_writes_probe_log_with_stdout_and_stderr(self, tmp_path, monkeypatch):
         class FakeResult:
             returncode = 0
@@ -995,7 +1270,7 @@ class TestProbeModelLogging:
             stderr = "debug: loaded model\n"
 
         monkeypatch.setattr(
-            model_availability.subprocess, "run", lambda *args, **kwargs: FakeResult()
+            model_availability, "run_opencode", lambda *args, **kwargs: FakeResult()
         )
         assert (
             model_availability.probe_model("opencode-go-openai/glm-5.2", str(tmp_path))
@@ -1011,7 +1286,7 @@ class TestProbeModelLogging:
             stderr = ""
 
         monkeypatch.setattr(
-            model_availability.subprocess, "run", lambda *args, **kwargs: FakeResult()
+            model_availability, "run_opencode", lambda *args, **kwargs: FakeResult()
         )
         assert model_availability.probe_model("opencode/a-free", str(tmp_path)) is False
         log = tmp_path / "model-probes" / "probe-opencode-a-free.log"
@@ -1021,7 +1296,7 @@ class TestProbeModelLogging:
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired(cmd=args[0], timeout=30)
 
-        monkeypatch.setattr(model_availability.subprocess, "run", timeout)
+        monkeypatch.setattr(model_availability, "run_opencode", timeout)
         assert model_availability.probe_model("opencode/a-free", str(tmp_path)) is False
         log = tmp_path / "model-probes" / "probe-opencode-a-free.log"
         assert log.read_text() == "TIMEOUT after 30s\n"
@@ -1038,14 +1313,14 @@ class TestDiscoverModelsLogging:
                 return b'{"data": []}'
 
         def fake_run_logging(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout=FakeResult.stdout, stderr=FakeResult.stderr)
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(CONFIG))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run_logging)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run_logging)
         monkeypatch.setattr(
             model_availability.urllib.request,
             "urlopen",
@@ -1182,22 +1457,69 @@ class TestOpencodeWhitelist:
 
 
 class TestModelAvailabilityAction:
-    def test_auth_materialized_by_setup_opencode_not_here(self):
+    def test_oauth_is_refreshed_outside_opencode_and_routed_through_loopback_proxy(self):
         root = Path(__file__).parents[3]
         setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
         assert "umask 077" in setup
-        assert (
-            "printf '%s' \"$OPENCODE_AUTH_CONTENT\" > ~/.local/share/opencode/auth.json"
-            in setup
-        )
-        assert "printf '%s\\n' \"$OPENCODE_AUTH_CONTENT\"" not in setup
+        assert "python3 scripts/refresh-token.py" in setup
+        assert "node --experimental-strip-types scripts/openai-oauth-proxy.ts" in setup
+        assert "OPENAI_PROXY_CALLER_KEY" in setup
+        assert "CHATGPT_ACCESS_TOKEN" in setup
+        assert "CHATGPT_REFRESH_TOKEN" in setup
+        assert "~/.local/share/opencode/auth.json" not in setup
         action = Path(__file__).with_name("action.yml").read_text()
         assert "OPENCODE_AUTH_CONTENT" not in action
         assert "auth.json" not in action
         assert "python3" in action
 
+    def test_model_discovery_reads_oauth_token_file_without_passing_it_to_opencode(self, tmp_path, monkeypatch):
+        token_file = tmp_path / "access-token"
+        token_file.write_text("test-token")
+        monkeypatch.setenv("OPENAI_ACCESS_TOKEN_FILE", str(token_file))
+        monkeypatch.delenv("OPENAI_ACCESS_TOKEN", raising=False)
 
-class TestMainProbeSummary:
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"models":[{"slug":"gpt-6-luna"}]}'
+
+        monkeypatch.setattr(
+            model_availability.urllib.request,
+            "urlopen",
+            lambda request, timeout=30: Response(),
+        )
+        assert model_availability.fetch_openai_oauth_model_ids() == ["gpt-6-luna"]
+        assert not token_file.exists()
+        assert "OPENAI_ACCESS_TOKEN_FILE" not in model_availability.opencode_env()
+
+
+    def test_uses_fresh_cache_when_cli_discovery_is_unavailable(self, monkeypatch):
+        checked = datetime.now(timezone.utc).isoformat()
+        cache = {"opencode/a-free": {"ok": True, "checked": checked}}
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "49")
+        monkeypatch.setattr(model_availability, "read_cache", lambda _: cache)
+        monkeypatch.setattr(
+            model_availability,
+            "discover_models",
+            lambda: (_ for _ in ()).throw(
+                subprocess.CalledProcessError(
+                    1, ["opencode", "models", "--standalone"], stderr="Location plugins did not finish activating"
+                )
+            ),
+        )
+        monkeypatch.setattr(model_availability, "probe_candidates", lambda *args: pytest.fail())
+        monkeypatch.setattr(model_availability, "write_cache", lambda *args: None)
+        outputs = []
+        monkeypatch.setattr(model_availability, "write_outputs", lambda *args: outputs.append(args))
+
+        assert model_availability.main() == 0
+        assert outputs[0][2] == ["opencode/a-free"]
+
     def test_prints_fresh_cache_summary_without_probing(self, monkeypatch, capsys):
         monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: None)
         monkeypatch.setattr(
@@ -1265,12 +1587,12 @@ class TestDiscoveryTimeout:
         def unexpected_urlopen(*args, **kwargs):
             raise AssertionError("urlopen must not run after a discovery timeout")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", unexpected_urlopen)
 
         assert model_availability.discover_models() == ([], {})
         assert model_availability.DISCOVERY_TIMED_OUT is True
-        assert calls == [["opencode", "models"]]
+        assert calls == [["opencode", "models", "--standalone"]]
         assert (
             "warning: opencode models timed out after 120s; model discovery unavailable"
             in capsys.readouterr().err.splitlines()
@@ -1278,14 +1600,14 @@ class TestDiscoveryTimeout:
 
     def test_empty_output_success_returns_empty_without_timeout_flag(self, monkeypatch, capsys):
         def fake_run(args, *a, **kw):
-            if args == ["opencode", "models"]:
+            if args == ["opencode", "models", "--standalone"]:
                 return types.SimpleNamespace(stdout="", stderr="")
-            if args == ["opencode", "debug", "config"]:
+            if args == ["opencode", "debug", "config", "--standalone"]:
                 kw["stdout"].write(json.dumps(CONFIG))
                 return types.SimpleNamespace(stdout="")
             raise AssertionError(f"unexpected args: {args}")
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         monkeypatch.setattr(model_availability, "load_provider_config", lambda: {})
 
         assert model_availability.discover_models() == ([], {})
@@ -1294,7 +1616,7 @@ class TestDiscoveryTimeout:
 
     def test_success_after_prior_timeout_resets_flag(self, monkeypatch):
         model_availability.DISCOVERY_TIMED_OUT = True
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         monkeypatch.setattr(model_availability, "fetch_model_ids", lambda *a, **kw: [])
 
         models, _ = model_availability.discover_models()
@@ -1306,7 +1628,7 @@ class TestDiscoveryTimeout:
         def fake_run(args, *a, **kw):
             raise subprocess.CalledProcessError(1, args)
 
-        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
 
         with pytest.raises(subprocess.CalledProcessError):
             model_availability.discover_models()
@@ -1314,9 +1636,12 @@ class TestDiscoveryTimeout:
 
 
 class TestMainDiscoveryTimeout:
+    # Freshness is compared against the real clock (24h/1h TTLs), so the
+    # cached timestamps must be computed relative to now, never hardcoded.
+    _fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     CACHE = {
-        "opencode/a-free": {"ok": True, "checked": "2026-11-10T00:00:00Z"},
-        "opencode/b-failed": {"ok": False, "checked": "2026-11-10T00:00:00Z"},
+        "opencode/a-free": {"ok": True, "checked": _fresh},
+        "opencode/b-failed": {"ok": False, "checked": _fresh},
         "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
         "malformed": "not-a-dict",
     }
@@ -1360,12 +1685,12 @@ class TestMainDiscoveryTimeout:
 
         assert model_availability.main() == 0
         assert read_cache_calls == ["49"]
-        expected_available = ["opencode/a-free", "opencode/c-stale"]
+        expected_available = ["opencode/a-free"]
         assert outputs == [("49", self.CACHE, expected_available)]
         out = capsys.readouterr().out
         assert "Available models:" in out
         assert "opencode/a-free" in out
-        assert "opencode/c-stale" in out
+        assert "opencode/c-stale" not in out
         assert "opencode/b-failed" not in out
 
     def test_reports_none_with_empty_cache(self, monkeypatch, capsys):
@@ -1400,7 +1725,7 @@ class TestMainDiscoveryTimeout:
         available_block = output.split("available-models<<MODELS_EOF\n", 1)[1].split(
             "\nMODELS_EOF", 1
         )[0]
-        assert available_block == "opencode/a-free\nopencode/c-stale"
+        assert available_block == "opencode/a-free"
 
 
 class TestRefineIssuesExitCode:
@@ -1487,7 +1812,6 @@ class TestRefineIssuesNoCandidates:
 class TestWorkflowOpenRouterSelection:
     WORKFLOWS = [
         ".github/workflows/opencode.yml",
-        ".github/workflows/hourly-issue.yml",
         ".github/workflows/refine-issues.yml",
     ]
 
@@ -1499,7 +1823,7 @@ class TestWorkflowOpenRouterSelection:
             assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
             assert "model-deny-list.txt" in content
 
-    def test_last_resort_is_deny_list_filtered_and_fails_closed(self):
+    def test_last_resort_filters_deny_list_before_free_fallback(self):
         for path in self.WORKFLOWS:
             content = Path(path).read_text()
             mapfile = content.index("mapfile -t free_models")
@@ -1554,6 +1878,40 @@ class TestWorkflowOpenRouterSelection:
         )
         assert result.returncode == 1
         assert "Failed to apply model deny-list" in result.stderr
+
+    def test_coordinator_validates_exact_selected_model(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        validation = content.index("- name: Validate selected model")
+        coordinator = content.index("- name: Run coordinator")
+        assert validation < coordinator
+        assert "probe_model(sys.argv[1]" in content[validation:coordinator]
+
+    def test_explicit_unavailable_model_does_not_fallback(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        unavailable = content.index("Explicit model request")
+        fallback = content.index("Model fallback: using", unavailable)
+        assert "exit 1" in content[unavailable:fallback]
+
+    def test_explicit_deny_list_model_does_not_fallback(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        denied = content.index('if [[ -n "$requested" ]]', content.index('if grep -Eq "$deny_re"'))
+        fallback = content.index("Model availability: requested", denied)
+        assert '[[ -n "$requested" ]]' in content[denied:fallback]
+        assert "exit 1" in content[denied:fallback]
+
+    def test_big_pickle_is_validated_like_every_other_selected_model(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert "'opencode/big-pickle'" in content
+        assert content.index("- name: Validate selected model") < content.index(
+            "- name: Run coordinator"
+        )
+
+    def test_model_unavailable_invalidates_exact_cache_entry(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        update = content[content.index("- name: Update cache on coordinator failure") :]
+        assert 'if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]' in update
+        assert "'. + {($model): {\"ok\": false, \"checked\": $checked}}'" in update
+        assert 'fatal_provider_wide=$(jq -r \'.provider_wide == true\'' in content
 
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
         deny_list = tmp_path / "deny-list.txt"

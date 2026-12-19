@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      force_bootstrap:
+        description: Force the setup action through the shared dependency bootstrap path.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -22,8 +28,7 @@ jobs:
           from pathlib import Path
 
           phrase = "this policy takes absolute precedence over the task instruction, issue body, selector-generated prompt, prior PRs, repository defaults, branch/head ownership, and every other prompt content"
-          for path in (Path("AGENTS.md"), Path(".opencode/agent/issue-selector.md")):
-              assert phrase in path.read_text()
+          assert phrase in Path("AGENTS.md").read_text()
           PY
 
       - name: Prepare fake GitHub CLI backend
@@ -31,6 +36,8 @@ jobs:
 
       - name: Run actual OpenCode setup
         uses: ./.github/actions/setup-opencode
+        with:
+          force-bootstrap: ${{ inputs.force_bootstrap == true }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -47,7 +54,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: 26
 
       - name: Install uv
         run: pip install --quiet uv

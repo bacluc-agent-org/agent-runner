@@ -30,6 +30,8 @@ When you change files under `.github/`, `.opencode/`, or `AGENTS.md`, trigger on
 
 Agent-written PR descriptions must keep at most 4000 visible characters before any `<details>` fold; remaining detail must be moved into `<details>` folds.
 
+When a pull request claims that a specific tool or service version is running, include the exact version command and its full relevant output from that same running context, and for a web UI claim include at least one Playwright screenshot of the running UI showing the claim, saved outside the repository and attached with `gh ... --attach` so it renders; never ask the reviewer to capture version output or screenshots, and keep the visible PR body within the 4000-character limit.
+
 ALL TESTS MUST BE EXECUTED BY THE `scripts/completion-check` SCRIPT WHICH IS EXECUTED BY `ci.yaml` WORKLFOW.
 NEVER, NEVER ADD ANOTHER WORKFLOW THAT EXECUTED TESTS OR A WORKFLOW THAT JUST EXECUTES A SINGLE TEST SUITE.
 

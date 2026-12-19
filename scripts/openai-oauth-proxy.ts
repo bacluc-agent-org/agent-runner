@@ -1,5 +1,5 @@
-import { createServer } from "node:http";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { Readable } from "node:stream";
 
 const upstream = process.env.OPENAI_OAUTH_UPSTREAM ?? "https://chatgpt.com";

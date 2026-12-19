@@ -31,7 +31,7 @@ anything.
 
 1. **An idea becomes an issue.** Anyone writes an idea as an issue in
    `agent-todo`. It does not need a special format.
-2. **The issue is refined** (hourly, at minute 7). The _issue-refiner_ agent
+2. **The issue is refined** (every 4 hours at :07). The _issue-refiner_ agent
    rewrites the issue body into two clear sections — `## Goal` and
    `## How to implement` — and labels it `ready-for-implementation`.
 3. **An issue is dispatched** (hourly). The `kanban-manager` and
@@ -51,7 +51,7 @@ anything.
 
 ```text
 idea (issue in agent-todo)
-  → refine (hourly :07)
+  → refine (every 4 hours at :07)
   → dispatch (project managers, hourly)
   → implement (coordinator agent)
   → pull request (opened by the agent, when code changed)
@@ -65,7 +65,7 @@ idea (issue in agent-todo)
 | Workflow                       | When it runs                                | What it does                                                                                                                                                                                            |
 | ------------------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ci.yml`                       | every push to `main` and every pull request | Quality gate: runs the completion check (formatting, workflow lint, tests). Nothing merges if this fails.                                                                                               |
-| `refine-issues.yml`            | hourly at minute 7                          | Rewrites vague issues into `## Goal` + `## How to implement` and labels them `ready-for-implementation`.                                                                                                |
+| `refine-issues.yml`            | every 4 hours at :07                        | Rewrites vague issues into `## Goal` + `## How to implement` and labels them `ready-for-implementation`.                                                                                                |
 | `kanban-manager.yml`           | hourly at minute 32                         | Dispatches ready issues from the configured Kanban project to the implementation workflow.                                                                                                              |
 | `standing-issue-manager.yml`   | hourly at minute 42                         | Dispatches ready standing issues from the configured project to the implementation workflow.                                                                                                            |
 | `opencode.yml`                 | called by the other workflows               | The core runner: checks model availability, selects a model, runs the coordinator agent, pushes the work, keeps one structured progress comment on the issue, and only short replies to human comments. |
@@ -133,10 +133,13 @@ The installer saves the real CLI's absolute path before changing PATH.
   `--input`. Ambiguous options, noncanonical paths and routing overrides fail
   closed. Ordinary REST reads, issue comments, PATCH, forks and dispatches remain
   available; accepted calls preserve arguments, stdin, output and exit status.
-- Direct `gh api graphql`, configured alias execution, alias management and
-  extension commands are denied. Use builtin CLI commands or canonical REST
-  endpoints instead. Unknown builtin commands/options on guarded routes require
-  review before adding support; this is not a complete CLI parser.
+- `gh api graphql` is allowed only for project-v2 queries using the supported
+  fields and operations (`ProjectV2`, `projectV2Items`,
+  `updateProjectV2ItemFieldValue`, `updateProjectV2ItemPosition`, ...); any
+  other `gh api graphql` is denied. Configured alias execution, alias
+  management and extension commands are denied. Use builtin CLI commands or
+  canonical REST endpoints instead. Unknown builtin commands/options on guarded
+  routes require review before adding support; this is not a complete CLI parser.
 
 This is an accidental-misrouting guardrail, **not a sandbox or universal PR
 prevention**. An absolute executable path, direct HTTP, changing PATH or changing

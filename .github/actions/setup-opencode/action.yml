@@ -149,8 +149,19 @@ runs:
           printf 'ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup\n'
           exit 0
         fi
-        OPENAI_REFRESH_TOKEN="${OPENAI_REFRESH_TOKEN:-}" python3 scripts/refresh-token.py > "$RUNNER_TEMP/chatgpt-oauth.json"
-        jq -e '.access_token != "" and .refresh_token != "" and (.expires_at | type == "number")' "$RUNNER_TEMP/chatgpt-oauth.json" >/dev/null
+        refresh_output="$RUNNER_TEMP/chatgpt-oauth.json"
+        refresh_error="$RUNNER_TEMP/chatgpt-oauth.stderr"
+        if OPENAI_REFRESH_TOKEN="${OPENAI_REFRESH_TOKEN:-}" python3 scripts/refresh-token.py > "$refresh_output" 2> "$refresh_error"; then
+          :
+        else
+          refresh_status=$?
+          printf '::warning::OpenAI OAuth refresh failed (exit %s); skipping OpenAI proxy startup\n' "$refresh_status" >&2
+          exit 0
+        fi
+        if ! jq -e '.access_token != "" and .refresh_token != "" and (.expires_at | type == "number")' "$refresh_output" >/dev/null 2>&1; then
+          printf '::warning::OpenAI OAuth refresh returned invalid JSON; skipping OpenAI proxy startup\n' >&2
+          exit 0
+        fi
         OPENAI_ACCESS_TOKEN="$(jq -r '.access_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
         OPENAI_REFRESH_TOKEN="$(jq -r '.refresh_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
         OPENAI_PROXY_CALLER_KEY="$(openssl rand -hex 32)"
@@ -163,8 +174,16 @@ runs:
         chmod 600 "$RUNNER_TEMP/chatgpt-access-token"
         export OPENAI_ACCESS_TOKEN_EXPIRES_AT="$(jq -r '.expires_at' "$RUNNER_TEMP/chatgpt-oauth.json")"
         proxy_log="$RUNNER_TEMP/openai-oauth-proxy.log"
+        proxy_pid=''
+        cleanup_proxy() {
+          if [[ -n "$proxy_pid" ]]; then
+            kill "$proxy_pid" 2>/dev/null || true
+            wait "$proxy_pid" 2>/dev/null || true
+          fi
+        }
         nohup node --experimental-strip-types scripts/openai-oauth-proxy.ts >"$proxy_log" 2>&1 &
         proxy_pid=$!
+        trap cleanup_proxy EXIT
         for attempt in $(seq 1 30); do
           if [[ -s "$proxy_log" ]] && grep -Eq '^http://127\.0\.0\.1:[0-9]+$' "$proxy_log"; then break; fi
           if ! kill -0 "$proxy_pid" 2>/dev/null || ((attempt == 30)); then
@@ -188,4 +207,5 @@ runs:
           printf 'OPENAI_PROXY_URL=%s\n' "$OPENAI_PROXY_URL"
           printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$(jq -cn --arg url "$OPENAI_PROXY_URL" --arg key "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$url,apiKey:$key}}}}')"
         } >> "$GITHUB_ENV"
+        trap - EXIT
         printf 'OpenAI OAuth is refreshed and routed through the loopback proxy\n'

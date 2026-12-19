@@ -1,4 +1,7 @@
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 
 
 def test_workflows_can_choose_verified_openai_oauth_models():

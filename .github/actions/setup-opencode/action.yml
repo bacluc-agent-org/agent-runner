@@ -174,8 +174,16 @@ runs:
         chmod 600 "$RUNNER_TEMP/chatgpt-access-token"
         export OPENAI_ACCESS_TOKEN_EXPIRES_AT="$(jq -r '.expires_at' "$RUNNER_TEMP/chatgpt-oauth.json")"
         proxy_log="$RUNNER_TEMP/openai-oauth-proxy.log"
+        proxy_pid=''
+        cleanup_proxy() {
+          if [[ -n "$proxy_pid" ]]; then
+            kill "$proxy_pid" 2>/dev/null || true
+            wait "$proxy_pid" 2>/dev/null || true
+          fi
+        }
         nohup node --experimental-strip-types scripts/openai-oauth-proxy.ts >"$proxy_log" 2>&1 &
         proxy_pid=$!
+        trap cleanup_proxy EXIT
         for attempt in $(seq 1 30); do
           if [[ -s "$proxy_log" ]] && grep -Eq '^http://127\.0\.0\.1:[0-9]+$' "$proxy_log"; then break; fi
           if ! kill -0 "$proxy_pid" 2>/dev/null || ((attempt == 30)); then
@@ -199,4 +207,5 @@ runs:
           printf 'OPENAI_PROXY_URL=%s\n' "$OPENAI_PROXY_URL"
           printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$(jq -cn --arg url "$OPENAI_PROXY_URL" --arg key "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$url,apiKey:$key}}}}')"
         } >> "$GITHUB_ENV"
+        trap - EXIT
         printf 'OpenAI OAuth is refreshed and routed through the loopback proxy\n'

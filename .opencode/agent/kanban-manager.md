@@ -28,15 +28,21 @@ The project has exactly these statuses: `todo`, `prioritized`, `refined`,
 `in progress`, `agent review`, and `human review`. Issues from the `todo` column must first
 be refined into the `refined` status before they can be implemented. Prioritize moving work
 rapidly into `human review` and minimize the time items spend in `in progress`.
+A missing `ready-for-implementation` label is not a dispatch blocker: after the normal
+active-run, `agent-running`, and open-PR deduplication checks, attempt implementation for an
+eligible issue targeting `bacluc-agent-org/agent-runner` rather than reporting no dispatch
+solely because that label is absent.
 
-List open issues from the supplied issue repository, omit `agent-ignore` issues and standing tasks,
+List open issues from the supplied issue repository, omit `agent-ignore` issues and standing tasks
+for other repositories, but include standing tasks whose implementation target is
+`bacluc-agent-org/agent-runner`,
 add missing issues to the supplied project, and deduplicate by issue URL/number. Add open
 `bacluc-agent/*` and `bacluc/provision-machines` pull requests that name a listed issue in their title, body, or branch,
 also deduplicating by URL, and give them the linked issue's `Kanban Status`. Do not close issues,
 remove valid items, or set `Done`. Immediately after adding every newly added project #2 item,
 assign the mapped `todo` option ID on the selected `Kanban Status` field; preserve the
 default `Status` field unchanged. Re-read the resulting project item state after additions.
-Do not add Standing issues or issues that should never be closed.
+Do not add standing issues for other repositories or issues that should never be closed.
 
 Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
 `refined`, then `todo`. `human review` is terminal for this run: inspect it but never

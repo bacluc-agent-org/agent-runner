@@ -402,3 +402,116 @@ test("plugin setup v2: benign event does not exit", async () => {
     assert.ok(true);
   }
 });
+
+test("plugin setup: balance FreeUsageLimitError derives provider and marks provider_wide", async () => {
+  const tmp = (process.env.RUNNER_TEMP = "/tmp/fatal-guard-test-balance");
+  const markerPath = `${tmp}/opencode-fatal.json`;
+  const origExit = process.exit;
+  const origModel = process.env.MODEL;
+  const origStage = process.env.OPENCODE_FATAL_STAGE;
+  let exitCode = null;
+  process.exit = function (code) {
+    exitCode = code;
+    throw new Error("exit");
+  };
+  process.env.MODEL = "opencode/big-pickle";
+  process.env.OPENCODE_FATAL_STAGE = "coordinator";
+  const cleanup = () => {
+    process.exit = origExit;
+    if (origModel === undefined) delete process.env.MODEL;
+    else process.env.MODEL = origModel;
+    if (origStage === undefined) delete process.env.OPENCODE_FATAL_STAGE;
+    else process.env.OPENCODE_FATAL_STAGE = origStage;
+  };
+  try {
+    mkdirSync(tmp, { recursive: true });
+    const unsub = plugin.setup({
+      event: {
+        async *subscribe() {
+          yield {
+            type: "session.error",
+            properties: {
+              sessionID: "s-balance",
+              error: {
+                name: "FreeUsageLimitError",
+                data: { message: "Free usage limit reached" },
+              },
+            },
+          };
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    unsub();
+  } catch (e) {
+    // ignore exit throw
+  }
+  cleanup();
+  assert.equal(exitCode, 1);
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  assert.equal(marker.reason, "balance");
+  assert.equal(marker.model, "opencode/big-pickle");
+  assert.equal(marker.provider, "opencode");
+  assert.equal(marker.provider_wide, true);
+  assert.equal(marker.sessionID, "s-balance");
+  assert.match(marker.message, /Free usage limit reached/);
+});
+
+test("plugin setup: model_unavailable 404 derives provider and is not provider_wide", async () => {
+  const tmp = (process.env.RUNNER_TEMP =
+    "/tmp/fatal-guard-test-model-unavailable");
+  const markerPath = `${tmp}/opencode-fatal.json`;
+  const origExit = process.exit;
+  const origModel = process.env.MODEL;
+  const origStage = process.env.OPENCODE_FATAL_STAGE;
+  let exitCode = null;
+  process.exit = function (code) {
+    exitCode = code;
+    throw new Error("exit");
+  };
+  process.env.MODEL = "opencode/big-pickle";
+  process.env.OPENCODE_FATAL_STAGE = "coordinator";
+  const cleanup = () => {
+    process.exit = origExit;
+    if (origModel === undefined) delete process.env.MODEL;
+    else process.env.MODEL = origModel;
+    if (origStage === undefined) delete process.env.OPENCODE_FATAL_STAGE;
+    else process.env.OPENCODE_FATAL_STAGE = origStage;
+  };
+  try {
+    mkdirSync(tmp, { recursive: true });
+    const unsub = plugin.setup({
+      event: {
+        async *subscribe() {
+          yield {
+            type: "session.error",
+            properties: {
+              sessionID: "s-404",
+              error: {
+                name: "APIError",
+                data: {
+                  statusCode: 404,
+                  message: "Not Found",
+                  isRetryable: false,
+                  responseBody: "Not Found",
+                },
+              },
+            },
+          };
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    unsub();
+  } catch (e) {
+    // ignore exit throw
+  }
+  cleanup();
+  assert.equal(exitCode, 1);
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  assert.equal(marker.reason, "model_unavailable");
+  assert.equal(marker.model, "opencode/big-pickle");
+  assert.equal(marker.provider, "opencode");
+  assert.equal(marker.provider_wide, false);
+  assert.equal(marker.sessionID, "s-404");
+});

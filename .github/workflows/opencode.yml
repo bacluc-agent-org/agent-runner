@@ -638,6 +638,17 @@ jobs:
             echo "failure_mode=timeout" >> "$GITHUB_OUTPUT"
           fi
           if ((coordinator_status != 0)); then
+            fatal_reason=""
+            if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
+              fatal_reason=$(jq -r '.reason // ""' "$RUNNER_TEMP/opencode-fatal.json" 2>/dev/null || echo "")
+            fi
+            case "$fatal_reason" in
+              balance|model_unavailable)
+                printf '::warning::Coordinator failed with fatal %s; skipping run so cache invalidation can select another model.\n' "$fatal_reason"
+                echo "failure_mode=${fatal_reason}" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
             exit "$coordinator_status"
           fi
           exit "$coordinator_tee_status"
@@ -650,13 +661,17 @@ jobs:
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
+            fatal_provider=$(jq -r '.provider // ""' "$RUNNER_TEMP/opencode-fatal.json")
+            if [[ -z "$fatal_provider" || "$fatal_provider" == "unknown" ]]; then
+              fatal_provider=${fatal_model%/*}
+            fi
             fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
             printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"
-              echo "fatal-provider=${fatal_model%/*}"
+              echo "fatal-provider=${fatal_provider}"
               echo "fatal-provider-wide=${fatal_provider_wide}"
               echo "failure_mode=error"
             } >> "$GITHUB_OUTPUT"

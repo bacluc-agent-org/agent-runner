@@ -58,10 +58,15 @@ const plugin: Plugin = {
         const sessionID =
           props?.sessionID ?? e?.properties?.sessionID ?? "unknown";
 
+        const provider =
+          hit.provider ?? process.env.MODEL?.split("/")[0] ?? "unknown";
+        const provider_wide = hit.reason === "balance" || hit.reason === "auth";
+
         const marker = {
           reason: hit.reason,
           model: process.env.MODEL ?? "unknown",
-          provider: hit.provider ?? "unknown",
+          provider,
+          provider_wide,
           sessionID,
           error: hit.error ?? null,
           message,

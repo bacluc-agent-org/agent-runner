@@ -17,7 +17,7 @@ runs:
 
     - name: Install OpenCode
       shell: bash
-      run: npm install --global @opencode/cli@2.2.5
+      run: npm install --global @opencode/cli@2.4.5
 
     - name: Cache OpenCode plugin dependencies
       id: opencode-plugin-cache

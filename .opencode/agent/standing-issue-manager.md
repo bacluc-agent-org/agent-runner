@@ -24,8 +24,11 @@ project and preserve their priority order. A completed item moves to the end
 of the backlog. If the top item is explicitly deferred or not due yet, swap it with
 the second item so useful work can continue without losing the deferred item.
 
-Dispatch only eligible top backlog work, at most `MAX_AGENT_DISPATCHES` items,
-defaulting to 5 when the variable is empty or invalid. Deduplicate before every
+Dispatch the eligible top backlog work, at most `MAX_AGENT_DISPATCHES` items, defaulting to 5
+when the variable is empty or invalid. Project status
+and the normal active-run, `agent-running`, and open-PR deduplication checks determine
+eligibility; do not require `ready-for-implementation` or suppress an implementation attempt
+solely because that label is absent. Deduplicate before every
 dispatch against the issue's `agent-running` label and an existing in-progress
 run for the issue. For each issue, look up its open pull request in the
 repository where the work belongs: the repo named in the issue body or

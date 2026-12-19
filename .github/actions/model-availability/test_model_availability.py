@@ -85,6 +85,7 @@ class TestDiscoverModels:
     def test_discovers_probeable_openai_oauth_models(self, monkeypatch, tmp_path):
         captured = {}
         monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "test-token")
+        monkeypatch.delenv("OPENAI_ACCESS_TOKEN_FILE", raising=False)
 
         class FakeResponse:
             def __enter__(self):

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: standing-issue-project-manager
+  group: project-managers
   cancel-in-progress: false
 
 permissions:

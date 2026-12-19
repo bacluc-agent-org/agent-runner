@@ -32,9 +32,12 @@ active-run, `agent-running`, and open-PR deduplication checks, attempt implement
 eligible issue targeting `bacluc-agent-org/agent-runner` rather than reporting no dispatch
 solely because that label is absent.
 
-List open issues from the supplied issue repository, omit `agent-ignore` issues and standing tasks
-for other repositories, but include standing tasks whose implementation target is
-`bacluc-agent-org/agent-runner`,
+For target matching, accept only an issue whose body contains the exact canonical line
+`Implementation location: https://github.com/bacluc-agent-org/agent-runner` (with no trailing
+slash, path, query, fragment, whitespace, or other suffix); do not match `agent-runner-2` or any
+other repository or URL variant. List open issues from the supplied issue repository, omit
+`agent-ignore` issues and standing tasks for other repositories, but include standing tasks whose
+implementation target is the exact canonical target,
 add missing issues to the supplied project, and deduplicate by issue URL/number. Add open
 `bacluc-agent/*` and `bacluc/provision-machines` pull requests that name a listed issue in their title, body, or branch,
 also deduplicating by URL, and give them the linked issue's `Kanban Status`. Do not close issues,
@@ -45,8 +48,10 @@ Do not add standing issues for other repositories or issues that should never be
 
 Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
 `refined`, then `todo`. `human review` is terminal for this run: inspect it but never
-redispatch it. Promote `todo` to `refined` only after the issue body has been refined for
-implementation; Before dispatching or changing an
+redispatch it. A `todo` item may be promoted to `refined` only when its issue body is already
+refined for implementation and its exact canonical target matches; promotion does not dispatch
+the item. Dispatch only from `refined` (including when `ready-for-implementation` is absent) and
+only after the same target and deduplication checks. Before dispatching or changing an
 in-flight item, read the issue body and comments, the sole `<!-- agent-progress -->` comment,
 and linked PRs. Move an item to `human review` only when 2 agents came to the conclusion that everything, really everything, has been done or a code task has an open mergeable PR against the correct base (`devel` for
 `bacluc/provision-machines`) with green checks, no unanswered review thread, and a review run

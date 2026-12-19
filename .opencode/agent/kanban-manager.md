@@ -16,8 +16,7 @@ The project uses exactly the custom `Kanban Status` field, not the default `Stat
 First run `gh project field-list <number> --owner PROJECT_OWNER --format json`, select the
 field whose name is exactly `Kanban Status` and whose type is `ProjectV2SingleSelectField`,
 and build the name-to-option-ID map from its options. The only permitted option names are
-`todo`, `prioritized`, `refined`, `in progress`, `agent review`, and `human review`; fail
-closed if the field or any required option is missing. Reconcile with `gh project item-list
+`todo`, `prioritized`, `refined`, `in progress`, `agent review`, and `human review`; Reconcile with `gh project item-list
 <number> --owner PROJECT_OWNER --limit 1000 --format json` before processing. For every
 project #2 transition, select the mapped `Kanban Status` field ID and option ID explicitly with
 `gh project item-edit --project-id <project-id> --id <item-id> --field-id <kanban-field-id>

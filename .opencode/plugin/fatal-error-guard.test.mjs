@@ -1,5 +1,5 @@
 import { classifyEvent } from "../classify.ts";
-import plugin, { messageOf } from "./fatal-error-guard.ts";
+import plugin, { isProviderWide, messageOf } from "./fatal-error-guard.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
@@ -234,6 +234,17 @@ test("messageOf: SessionStructuredError → message from data", () => {
   );
 });
 
+test("provider-wide classification keeps free quota model-scoped", () => {
+  assert.equal(
+    isProviderWide("balance", "FreeUsageLimitError: free usage limit reached"),
+    false,
+  );
+  assert.equal(isProviderWide("balance", "account balance exhausted"), true);
+  assert.equal(isProviderWide("auth", "invalid credentials"), true);
+  assert.equal(isProviderWide("model_unavailable", "404 Not Found"), false);
+  assert.equal(isProviderWide("retry_limit", "retry limit reached"), false);
+});
+
 test("v2 classify: session.execution.failed 402 → balance", () => {
   const hit = classifyEvent(
     {
@@ -403,7 +414,7 @@ test("plugin setup v2: benign event does not exit", async () => {
   }
 });
 
-test("plugin setup: balance FreeUsageLimitError derives provider and marks provider_wide", async () => {
+test("plugin setup: balance FreeUsageLimitError derives provider and keeps it model-scoped", async () => {
   const tmp = (process.env.RUNNER_TEMP = "/tmp/fatal-guard-test-balance");
   const markerPath = `${tmp}/opencode-fatal.json`;
   const origExit = process.exit;
@@ -452,7 +463,7 @@ test("plugin setup: balance FreeUsageLimitError derives provider and marks provi
   assert.equal(marker.reason, "balance");
   assert.equal(marker.model, "opencode/big-pickle");
   assert.equal(marker.provider, "opencode");
-  assert.equal(marker.provider_wide, true);
+  assert.equal(marker.provider_wide, false);
   assert.equal(marker.sessionID, "s-balance");
   assert.match(marker.message, /Free usage limit reached/);
 });

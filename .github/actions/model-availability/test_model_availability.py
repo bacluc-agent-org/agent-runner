@@ -1782,12 +1782,14 @@ class TestRefineIssuesExitCode:
                 "selection_model=''\n"
                 f"available_models_file={str(available_models)!r}\n"
                 f"{fallback}",
+                "printf 'selection=%s\\n' \"$selection_model\"\n",
             ],
             capture_output=True,
             text=True,
             env={key: value for key, value in os.environ.items() if key not in {"AISIX_PROXY_URL", "AISIX_CALLER_KEY"}},
         )
-        assert result.returncode == 1
+        assert result.returncode == 0
+        assert "selection=\n" in result.stdout
         assert "No refinement model is available; not dispatching." in result.stderr
 
 
@@ -1888,15 +1890,34 @@ class TestWorkflowOpenRouterSelection:
         assert "last resort (known-weak free)" in content
 
     def test_last_resort_filters_deny_list_before_free_fallback(self):
+        deny_list = Path("scripts/model-deny-list.txt").read_text()
+        available = "\n".join(
+            [
+                "opencode/big-pickle",
+                "opencode/nemotron-3-ultra-free",
+                "openrouter/mimo-v2.6-flash-free",
+            ]
+        )
+        filtered = subprocess.run(
+            ["grep", "-Ev", "-f", "scripts/model-deny-list.txt"],
+            input=available,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert "opencode/big-pickle" in filtered
+        assert "opencode/nemotron-3-ultra-free" not in filtered
+        assert "openrouter/mimo-v2.6-flash-free" not in filtered
+        assert deny_list.strip()
+
         for path in self.WORKFLOWS:
             content = Path(path).read_text()
             mapfile = content.index("mapfile -t free_models")
-            give_up = content.rindex("not dispatching.' >&2")
             if path.endswith("opencode.yml"):
                 filtered = content.index('filtered_models="$(grep -Ev "$deny_re" "$available_models_file")"')
-                assert 'if ((grep_status > 1)); then' in content[filtered:give_up]
-                assert "exit 1" in content[filtered:give_up]
-                assert "${filtered_models%%$'\\n'*}" in content[filtered:give_up]
+                assert 'if ((grep_status > 1)); then' in content[filtered:]
+                assert "exit 0" in content[filtered:]
+                assert "${filtered_models%%$'\\n'*}" in content[filtered:]
             else:
                 filtered = min(
                     index
@@ -1916,9 +1937,11 @@ class TestWorkflowOpenRouterSelection:
                     )
                     if index >= 0
                 )
-            assert mapfile < filtered < give_up
+            assert mapfile < filtered
             assert 'head -n1 "$available_models_file"' not in content
             assert "last resort (deny-listed)" not in content
+            assert "No refinement model is available; not dispatching." in content or \
+                "No coordinator fallback model is available; not dispatching." in content
 
     def test_grep_error_fails_closed(self, tmp_path):
         available = tmp_path / "available-models.txt"

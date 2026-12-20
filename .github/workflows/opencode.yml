@@ -293,7 +293,8 @@ jobs:
             model_source='fallback: last resort (deny-list filtered)'
             if [[ -z "$fallback_model" ]]; then
               printf '%s\n' 'No coordinator fallback model is available; not dispatching.' >&2
-              exit 1
+              echo "model=" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
             printf '%s\n' "Using fallback model: $fallback_model" >&2
           fi
@@ -320,6 +321,8 @@ jobs:
             printf '::stop-commands::%s\n' "$stop_token"
             printf 'Model discovery prompt:\n%s\n' "$discovery_prompt"
             set +e
+            discovery_status=1
+            discovery_tee_status=1
             configure_openai_model "$fallback_model"
             discovery_standalone_args=(--standalone)
             timeout "${DISCOVERY_TIMEOUT}m" opencode run "${discovery_standalone_args[@]}" --agent model-discovery --model "$fallback_model" --title "model-discovery" "$discovery_prompt" | tee "$discovery_output"
@@ -329,16 +332,13 @@ jobs:
             discovery_tee_status=${discovery_statuses[1]}
             set -e
             printf 'Model detection statuses: opencode=%s tee=%s\n' "$discovery_status" "$discovery_tee_status"
-            if ((discovery_tee_status != 0)); then
-              exit "$discovery_tee_status"
-            fi
-            stop_token="$(openssl rand -hex 32)"
-            : "${stop_token:?stop-commands fence token generation failed}"
-            printf '::stop-commands::%s\n' "$stop_token"
-            if ((discovery_status != 0)); then
-              printf 'Model discovery failed with status %s; falling back to the verified model %q.\n' "$discovery_status" "$fallback_model"
+            if ((discovery_status != 0 || discovery_tee_status != 0)); then
+              printf 'Model discovery failed (opencode=%s tee=%s); falling back to the verified model %q.\n' "$discovery_status" "$discovery_tee_status" "$fallback_model"
               model="$fallback_model"
             else
+              stop_token="$(openssl rand -hex 32)"
+              : "${stop_token:?stop-commands fence token generation failed}"
+              printf '::stop-commands::%s\n' "$stop_token"
               model="$({ grep -oE 'coordinator: [^,[:space:]]+' "$discovery_output" || true; } | tail -n 1 | cut -d' ' -f2-)"
               if [[ -z "$model" ]] || ! grep -Fxq "$model" "$available_models_file" || grep -Eq "$deny_re" <<<"$model"; then
                 printf 'Model discovery returned no usable available model; falling back to the verified model %q.\n' "$fallback_model"
@@ -517,12 +517,20 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Validate selected model
+        id: validate-model
         if: steps.select-model.outcome == 'success'
+        continue-on-error: false
         shell: bash
         env:
           MODEL: ${{ steps.select-model.outputs.model }}
         run: |
           set -Eeuo pipefail
+          echo "model=${MODEL}" >> "$GITHUB_OUTPUT"
+          if [[ -z "$MODEL" ]]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'No selected model to validate; not dispatching.'
+            exit 0
+          fi
           python3 - "$MODEL" <<'PY'
           import importlib.util
           import os
@@ -532,12 +540,23 @@ jobs:
           spec = importlib.util.spec_from_file_location("model_availability", path)
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
-          if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
-              raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
+          try:
+              available = module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp"))
+          except Exception as error:
+              print(f"Selected model probe failed: {error}")
+              available = False
+          if not available:
+              print(f"Selected model is not available: {sys.argv[1]}")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  output.write("available=false\n")
+              raise SystemExit
+           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+               output.write("available=true\n")
           PY
 
       - name: Run coordinator
         id: coordinator
+        if: steps.select-model.outcome == 'success' && steps.select-model.outputs.model != '' && steps.validate-model.outcome == 'success' && steps.validate-model.outputs.available == 'true'
         shell: bash
         env:
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
@@ -625,6 +644,8 @@ jobs:
             exit 1
           fi
           set +e
+          coordinator_status=1
+          coordinator_tee_status=1
           timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
           coordinator_statuses=("${PIPESTATUS[@]}")
           printf '::%s::\n' "$stop_token"
@@ -678,7 +699,7 @@ jobs:
           fi
 
       - name: Update cache on coordinator failure
-        if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
+        if: (failure() || steps.fatal-guard.outputs.fatal-model != '' || steps.validate-model.outputs.available == 'false') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
         shell: bash
         env:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}

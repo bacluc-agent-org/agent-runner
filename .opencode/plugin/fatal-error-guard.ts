@@ -37,6 +37,14 @@ export function messageOf(error: unknown): string {
   }
 }
 
+export function isProviderWide(reason: string, message: string): boolean {
+  if (reason === "auth") return true;
+  if (reason !== "balance") return false;
+  return !/FreeUsageLimitError|free usage limit|free tier|free[- ]?model/i.test(
+    message,
+  );
+}
+
 const plugin: Plugin = {
   id: "fatal-error-guard",
   setup(context) {
@@ -59,8 +67,8 @@ const plugin: Plugin = {
           props?.sessionID ?? e?.properties?.sessionID ?? "unknown";
 
         const provider =
-          hit.provider ?? process.env.MODEL?.split("/")[0] ?? "unknown";
-        const provider_wide = hit.reason === "balance" || hit.reason === "auth";
+          hit.provider || process.env.MODEL?.split("/")[0] || "unknown";
+        const provider_wide = isProviderWide(hit.reason, message);
 
         const marker = {
           reason: hit.reason,

@@ -32,7 +32,8 @@ def prepare_backend(directory):
 
 def verify_installed():
     with tempfile.TemporaryDirectory() as directory:
-        env = dict(os.environ, TEST_LOG=str(Path(directory) / "log"), TEST_STATUS="23")
+        env = dict(os.environ, TEST_LOG=str(Path(directory) / "log"), TEST_STATUS="23",
+                   ISSUE_REPOSITORY="", GH_CACHE_ISSUE="")
         log = Path(env["TEST_LOG"])
         for repo in ("BaClUc-AgEnT/ecamp3", "bacluc-agent-org/r"):
             argv = ["pr", "create", "-R", repo, "--body-file", "-"]
@@ -68,7 +69,8 @@ class CliWrapperTest(unittest.TestCase):
         self.env = dict(os.environ, RUNNER_TEMP=str(self.directory),
                         GITHUB_PATH=str(self.directory / "path"),
                         PATH=f"{self.backend.parent}:{os.environ['PATH']}",
-                        TEST_LOG=str(self.directory / "log"), GH_HOST="github.com")
+                        TEST_LOG=str(self.directory / "log"), GH_HOST="github.com",
+                        ISSUE_REPOSITORY="", GH_CACHE_ISSUE="")
         result = subprocess.run(["bash", str(ROOT / "scripts/install-gh-cli-wrapper.sh")],
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

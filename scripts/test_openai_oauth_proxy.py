@@ -2,9 +2,12 @@ import base64
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -42,7 +45,7 @@ class Server:
         self.thread.join()
 
 
-def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=None):
+def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=None, merged_output=False):
     env = {
         **os.environ,
         "OPENAI_ACCESS_TOKEN": access,
@@ -62,14 +65,22 @@ def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=Non
     ):
         env.pop(name, None)
     env.update(extra_env or {})
-    return subprocess.Popen(
+    popen_kwargs = {"cwd": ROOT, "env": env, "text": True}
+    if merged_output:
+        with tempfile.NamedTemporaryFile("w", delete=False, suffix=".log") as placeholder:
+            log_path = Path(placeholder.name)
+        log_handle = log_path.open("w")
+        popen_kwargs.update(stdout=log_handle, stderr=log_handle)
+    else:
+        popen_kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(
         ["node", "--experimental-strip-types", str(PROXY)],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
+        **popen_kwargs,
     )
+    if merged_output:
+        log_handle.close()
+        process.merged_log = log_path
+    return process
 
 
 @pytest.mark.skipif(sys.version_info < (3, 9), reason="requires modern Python")
@@ -274,11 +285,15 @@ def test_proxy_treats_empty_env_overrides_as_unset():
 def test_proxy_persists_rotated_refresh_token(tmp_path):
     fresh = token("account-42")
     rotated = "rotated-refresh-token"
-    persisted = tmp_path / "persisted-token"
+    persisted_access = tmp_path / "persisted-access"
+    persisted_refresh = tmp_path / "persisted-refresh"
     gh = tmp_path / "gh"
     gh.write_text(
         "#!/bin/sh\n"
-        f"cat > {persisted}\n"
+        'case "$3" in\n'
+        f"  CHATGPT_ACCESS_TOKEN) cat > {persisted_access} ;;\n"
+        f"  CHATGPT_REFRESH_TOKEN) cat > {persisted_refresh} ;;\n"
+        "esac\n"
     )
     gh.chmod(0o755)
 
@@ -332,7 +347,8 @@ def test_proxy_persists_rotated_refresh_token(tmp_path):
                 response.read()
             process.terminate()
             process.wait(timeout=5)
-            assert persisted.read_text() == rotated
+            assert persisted_access.read_text() == fresh
+            assert persisted_refresh.read_text() == rotated
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -342,16 +358,20 @@ def test_proxy_persists_rotated_refresh_token(tmp_path):
 def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path):
     fresh = token("account-42")
     rotated = "rotated-refresh-token"
-    persisted = tmp_path / "persisted-token"
+    persisted_access = tmp_path / "persisted-access"
+    persisted_refresh = tmp_path / "persisted-refresh"
     args_log = tmp_path / "gh-args.txt"
     env_log = tmp_path / "gh-env.txt"
     gh = tmp_path / "gh"
     gh.write_text(
         "#!/bin/sh\n"
-        f"printf '%s\\n' \"$@\" > {args_log}\n"
+        f"printf '%s\\n' \"$@\" >> {args_log}\n"
         f"printf '%s' \"$GH_TOKEN\" > {env_log}\n"
         "sleep 0.2\n"
-        f"cat > {persisted}\n"
+        'case "$3" in\n'
+        f"  CHATGPT_ACCESS_TOKEN) cat > {persisted_access} ;;\n"
+        f"  CHATGPT_REFRESH_TOKEN) cat > {persisted_refresh} ;;\n"
+        "esac\n"
     )
     gh.chmod(0o755)
     state = {"persisted_at_request": None}
@@ -376,7 +396,7 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
 
     class Upstream(BaseHTTPRequestHandler):
         def do_GET(self):
-            state["persisted_at_request"] = persisted.exists()
+            state["persisted_at_request"] = persisted_refresh.exists()
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
@@ -408,7 +428,6 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
             with urllib.request.urlopen(request) as response:
                 assert response.read() == b"ok"
             assert state["persisted_at_request"] is True
-            assert persisted.read_text() == rotated
             args = args_log.read_text()
             assert "secret" in args
             assert "set" in args
@@ -419,6 +438,8 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
         finally:
             process.terminate()
             process.wait(timeout=5)
+            assert persisted_access.read_text() == fresh
+            assert persisted_refresh.read_text() == rotated
 
 
 def test_proxy_rejects_missing_or_wrong_caller_key():

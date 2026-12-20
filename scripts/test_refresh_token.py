@@ -11,10 +11,15 @@ refresh_token = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(refresh_token)
 
 
-def test_current_refresh_token_prefers_standalone_secret(monkeypatch):
+def test_current_refresh_token_reads_standalone_secret(monkeypatch):
     monkeypatch.setenv("OPENAI_REFRESH_TOKEN", "standalone-refresh")
-    monkeypatch.setenv("OPENCODE_AUTH_CONTENT", "not-json")
     assert refresh_token.current_refresh_token() == "standalone-refresh"
+
+
+def test_current_refresh_token_returns_none_without_standalone_secret(monkeypatch):
+    monkeypatch.delenv("OPENAI_REFRESH_TOKEN", raising=False)
+    monkeypatch.delenv("OPENCODE_AUTH_CONTENT", raising=False)
+    assert refresh_token.current_refresh_token() is None
 
 
 def test_refresh_outputs_tokens_without_writing_opencode_auth(monkeypatch, capsys):

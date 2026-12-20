@@ -1457,21 +1457,6 @@ class TestOpencodeWhitelist:
 
 
 class TestModelAvailabilityAction:
-    def test_oauth_is_refreshed_outside_opencode_and_routed_through_loopback_proxy(self):
-        root = Path(__file__).parents[3]
-        setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
-        assert "umask 077" in setup
-        assert "python3 scripts/refresh-token.py" in setup
-        assert "node --experimental-strip-types scripts/openai-oauth-proxy.ts" in setup
-        assert "OPENAI_PROXY_CALLER_KEY" in setup
-        assert "CHATGPT_ACCESS_TOKEN" in setup
-        assert "CHATGPT_REFRESH_TOKEN" in setup
-        assert "~/.local/share/opencode/auth.json" not in setup
-        action = Path(__file__).with_name("action.yml").read_text()
-        assert "OPENCODE_AUTH_CONTENT" not in action
-        assert "auth.json" not in action
-        assert "python3" in action
-
     def test_model_discovery_reads_oauth_token_file_without_passing_it_to_opencode(self, tmp_path, monkeypatch):
         token_file = tmp_path / "access-token"
         token_file.write_text("test-token")

@@ -2,9 +2,12 @@ import base64
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -42,7 +45,7 @@ class Server:
         self.thread.join()
 
 
-def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=None):
+def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=None, merged_output=False):
     env = {
         **os.environ,
         "OPENAI_ACCESS_TOKEN": access,
@@ -62,14 +65,22 @@ def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=Non
     ):
         env.pop(name, None)
     env.update(extra_env or {})
-    return subprocess.Popen(
+    popen_kwargs = {"cwd": ROOT, "env": env, "text": True}
+    if merged_output:
+        with tempfile.NamedTemporaryFile("w", delete=False, suffix=".log") as placeholder:
+            log_path = Path(placeholder.name)
+        log_handle = log_path.open("w")
+        popen_kwargs.update(stdout=log_handle, stderr=log_handle)
+    else:
+        popen_kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(
         ["node", "--experimental-strip-types", str(PROXY)],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
+        **popen_kwargs,
     )
+    if merged_output:
+        log_handle.close()
+        process.merged_log = log_path
+    return process
 
 
 @pytest.mark.skipif(sys.version_info < (3, 9), reason="requires modern Python")
@@ -274,11 +285,15 @@ def test_proxy_treats_empty_env_overrides_as_unset():
 def test_proxy_persists_rotated_refresh_token(tmp_path):
     fresh = token("account-42")
     rotated = "rotated-refresh-token"
-    persisted = tmp_path / "persisted-token"
+    persisted_access = tmp_path / "persisted-access"
+    persisted_refresh = tmp_path / "persisted-refresh"
     gh = tmp_path / "gh"
     gh.write_text(
         "#!/bin/sh\n"
-        f"cat > {persisted}\n"
+        'case "$3" in\n'
+        f"  CHATGPT_ACCESS_TOKEN) cat > {persisted_access} ;;\n"
+        f"  CHATGPT_REFRESH_TOKEN) cat > {persisted_refresh} ;;\n"
+        "esac\n"
     )
     gh.chmod(0o755)
 
@@ -332,7 +347,8 @@ def test_proxy_persists_rotated_refresh_token(tmp_path):
                 response.read()
             process.terminate()
             process.wait(timeout=5)
-            assert persisted.read_text() == rotated
+            assert persisted_access.read_text() == fresh
+            assert persisted_refresh.read_text() == rotated
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -342,16 +358,20 @@ def test_proxy_persists_rotated_refresh_token(tmp_path):
 def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path):
     fresh = token("account-42")
     rotated = "rotated-refresh-token"
-    persisted = tmp_path / "persisted-token"
+    persisted_access = tmp_path / "persisted-access"
+    persisted_refresh = tmp_path / "persisted-refresh"
     args_log = tmp_path / "gh-args.txt"
     env_log = tmp_path / "gh-env.txt"
     gh = tmp_path / "gh"
     gh.write_text(
         "#!/bin/sh\n"
-        f"printf '%s\\n' \"$@\" > {args_log}\n"
+        f"printf '%s\\n' \"$@\" >> {args_log}\n"
         f"printf '%s' \"$GH_TOKEN\" > {env_log}\n"
         "sleep 0.2\n"
-        f"cat > {persisted}\n"
+        'case "$3" in\n'
+        f"  CHATGPT_ACCESS_TOKEN) cat > {persisted_access} ;;\n"
+        f"  CHATGPT_REFRESH_TOKEN) cat > {persisted_refresh} ;;\n"
+        "esac\n"
     )
     gh.chmod(0o755)
     state = {"persisted_at_request": None}
@@ -376,7 +396,7 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
 
     class Upstream(BaseHTTPRequestHandler):
         def do_GET(self):
-            state["persisted_at_request"] = persisted.exists()
+            state["persisted_at_request"] = persisted_refresh.exists()
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
@@ -408,7 +428,6 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
             with urllib.request.urlopen(request) as response:
                 assert response.read() == b"ok"
             assert state["persisted_at_request"] is True
-            assert persisted.read_text() == rotated
             args = args_log.read_text()
             assert "secret" in args
             assert "set" in args
@@ -419,6 +438,8 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
         finally:
             process.terminate()
             process.wait(timeout=5)
+            assert persisted_access.read_text() == fresh
+            assert persisted_refresh.read_text() == rotated
 
 
 def test_proxy_rejects_missing_or_wrong_caller_key():
@@ -583,6 +604,181 @@ def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
                     urllib.request.urlopen(request)
                 assert err.value.code == 502
             assert refresh_tokens == ["old-refresh", "old-refresh"]
+            assert state["upstream_calls"] == 0
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def one_request(access, refresh, skew_env):
+    state = {"oauth_calls": 0, "upstream_auth": None}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["oauth_calls"] += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "access_token": token("account"),
+                        "refresh_token": "rotated-refresh-token",
+                        "expires_in": 3600,
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_auth"] = self.headers["Authorization"]
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            access,
+            refresh,
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": skew_env},
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.request
+
+            request = urllib.request.Request(
+                line + "/v1/models",
+                headers={"Authorization": "Bearer caller"},
+            )
+            with urllib.request.urlopen(request) as response:
+                response.read()
+            return state
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def test_proxy_uses_exact_skew_override():
+    access = token("account", expires_at=int(time.time()) + 120)
+    state = one_request(access, "refresh", "60000")
+    assert state["oauth_calls"] == 0
+    assert state["upstream_auth"] == f"Bearer {access}"
+
+
+def test_proxy_random_skew_refreshes_within_min_bound():
+    state = one_request(token("account", expires_at=int(time.time()) + 250), "refresh", "")
+    assert state["oauth_calls"] == 1
+    assert state["upstream_auth"] == f"Bearer {token('account')}"
+
+
+def test_proxy_random_skew_waits_beyond_max_bound():
+    access = token("account", expires_at=int(time.time()) + 650)
+    state = one_request(access, "refresh", "")
+    assert state["oauth_calls"] == 0
+    assert state["upstream_auth"] == f"Bearer {access}"
+
+
+def test_proxy_refreshes_when_access_token_empty():
+    state = one_request("", "refresh", "600000")
+    assert state["oauth_calls"] == 1
+    assert state["upstream_auth"] == f"Bearer {token('account')}"
+
+
+def test_proxy_merged_log_keeps_url_extractable():
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"access_token": token("account"), "expires_in": 3600}).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth:
+        process = start_proxy(
+            "http://127.0.0.1:9",
+            oauth.url + "/oauth/token",
+            "",
+            "refresh",
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": "600000"},
+            merged_output=True,
+        )
+        try:
+            deadline = time.time() + 10
+            output = ""
+            log_path = process.merged_log
+            while time.time() < deadline:
+                output = log_path.read_text()
+                if re.search(r"^http://127\.0\.0\.1:[0-9]+$", output, re.MULTILINE):
+                    break
+                time.sleep(0.1)
+            lines = [line for line in output.splitlines() if line]
+            assert lines[0].startswith("openai oauth proxy refresh skew: ")
+            url_lines = [line for line in lines if re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", line)]
+            assert len(url_lines) == 1
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("access", "oauth_status"),
+    [("", 401), (token("account", expires_at=1), 500)],
+)
+def test_proxy_returns_502_when_on_demand_refresh_fails(access, oauth_status):
+    state = {"oauth_calls": 0, "upstream_calls": 0}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["oauth_calls"] += 1
+            self.send_response(oauth_status)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_calls"] += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            access,
+            "refresh",
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": "600000"},
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.error
+            import urllib.request
+
+            for _ in range(2):
+                request = urllib.request.Request(
+                    line + "/v1/models",
+                    headers={"Authorization": "Bearer caller"},
+                )
+                with pytest.raises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(request)
+                assert err.value.code == 502
+                assert process.poll() is None
+            assert state["oauth_calls"] == 2
             assert state["upstream_calls"] == 0
         finally:
             process.terminate()

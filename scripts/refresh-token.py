@@ -4,8 +4,7 @@
 No browser needed: POST grant_type=refresh_token to auth.openai.com/oauth/token
 and print a JSON object containing the rotated access and refresh tokens.
 
-The refresh token is read from OPENAI_REFRESH_TOKEN or the legacy
-OPENCODE_AUTH_CONTENT value during migration.
+The refresh token is read from OPENAI_REFRESH_TOKEN.
 
 Exit codes: 0 success, 1 refresh failed (caller should fall back to a full
 browser login).
@@ -16,7 +15,6 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 from opencode_auth import (
     CLIENT_ID,
@@ -27,29 +25,9 @@ from opencode_auth import (
 )
 
 
-def _current_auth() -> dict | None:
-    content = os.environ.get("OPENCODE_AUTH_CONTENT")
-    if content:
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError:
-            return None
-    path = Path.home() / ".local" / "share" / "opencode" / "auth.json"
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def current_refresh_token() -> str | None:
     refresh = os.environ.get("OPENAI_REFRESH_TOKEN")
-    if refresh:
-        return refresh
-    auth = _current_auth()
-    if not auth or not isinstance(auth.get("openai"), dict):
-        return None
-    refresh = auth["openai"].get("refresh")
-    return refresh if isinstance(refresh, str) and refresh else None
+    return refresh if refresh else None
 
 
 def refresh_tokens(refresh_token: str) -> dict:

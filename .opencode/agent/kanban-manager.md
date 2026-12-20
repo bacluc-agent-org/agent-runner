@@ -39,6 +39,7 @@ remove valid items, or set `Done`. Immediately after adding every newly added pr
 assign the mapped `todo` option ID on the selected `Kanban Status` field; preserve the
 default `Status` field unchanged. Re-read the resulting project item state after additions.
 Do not add standing issues or issues that should never be closed.
+Before every project item addition or mutation, verify that the item's canonical content repository, content ID, and URL match the intended issue or pull request; fail closed on any mismatch. After every mutation, re-read the item and verify the canonical identity and requested field or position before continuing.
 
 Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
 `refined`, then `todo`. `human review` is terminal for this run: inspect it but never

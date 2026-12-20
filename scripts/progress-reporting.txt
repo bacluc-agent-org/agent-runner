@@ -9,3 +9,5 @@ Pull request body: a description of the change that opens with the absolute link
 Before requesting review, rebase the PR branch onto the current base branch, drop any changes that are no longer needed because the base branch or later feedback superseded them, then push the rebased branch.
 
 Generated Markdown report, evidence, and analysis files must not be created in the repository. For target-issue runs, put reports and evidence in the single issue progress comment; for no-target runs, put results in run output. Genuine tracked documentation changes remain allowed when they are actually requested.
+Install third-party or architecture-specific container tooling in a separate build stage and copy only the needed binaries and libraries into the final stage; never install it directly in the final image stage.
+When a pinned tool has no build for another platform, remove that platform from the image build (build linux/amd64 only, drop QEMU and multi-platform settings) instead of adding per-architecture downloads or repositories.

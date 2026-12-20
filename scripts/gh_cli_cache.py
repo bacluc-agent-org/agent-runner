@@ -114,6 +114,28 @@ def _extract_repo(argv):
     return None
 
 
+def _canonical_endpoint(value):
+    if not isinstance(value, str):
+        return value
+    endpoint = value
+    if endpoint.startswith("https://api.github.com/"):
+        endpoint = endpoint[len("https://api.github.com/"):]
+    else:
+        endpoint = endpoint.lstrip("/")
+    endpoint = endpoint.rstrip("/")
+    path, sep, query = endpoint.partition("?")
+    if not sep:
+        return path
+    try:
+        from urllib.parse import parse_qsl, urlencode
+        pairs = parse_qsl(query, keep_blank_values=True)
+        pairs.sort()
+        query = urlencode(pairs)
+    except Exception:
+        pass
+    return f"{path}?{query}" if query else path
+
+
 def _normalise_argv(argv):
     normalised = []
     index = 0
@@ -154,7 +176,43 @@ def _normalise_argv(argv):
                 value = value[1:]
             normalised.extend(["--method", value.upper()])
             continue
+        # --jq / -q
+        if arg == "--jq" or arg == "-q":
+            if index < len(argv):
+                normalised.extend(["--jq", argv[index]])
+                index += 1
+            else:
+                normalised.append("--jq")
+            continue
+        if arg.startswith("--jq="):
+            normalised.extend(["--jq", arg[len("--jq="):]])
+            continue
+        if arg.startswith("-q") and arg != "-q":
+            value = arg[2:]
+            if value.startswith("="):
+                value = value[1:]
+            normalised.extend(["--jq", value])
+            continue
         normalised.append(arg)
+    # canonicalize api endpoint positionally (first non-option after 'api')
+    if normalised and normalised[0] == "api":
+        i = 1
+        while i < len(normalised):
+            token = normalised[i]
+            if token == "--":
+                if i + 1 < len(normalised):
+                    normalised[i + 1] = _canonical_endpoint(normalised[i + 1])
+                break
+            if token.startswith("-"):
+                # skip value for known option-taking flags
+                if token in {"--method", "--hostname", "--cache", "--jq", "-p", "--preview", "-t", "--template",
+                             "-f", "--raw-field", "-F", "--field", "--input", "-H", "--header"}:
+                    i += 2
+                    continue
+                i += 1
+                continue
+            normalised[i] = _canonical_endpoint(token)
+            break
     return normalised
 
 
@@ -168,15 +226,17 @@ def _cache_key(argv, repo):
 
 
 def _backend_run(backend, args, *, capture=True, input_bytes=None, timeout=None):
+    stdin = subprocess.DEVNULL if capture and input_bytes is None else None
     try:
         result = subprocess.run(
             [backend, *args],
             input=input_bytes,
+            stdin=stdin,
             capture_output=capture,
             timeout=timeout,
         )
         return result
-    except OSError as error:
+    except OSError:
         raise
     except subprocess.TimeoutExpired as error:
         return subprocess.CompletedProcess([backend, *args], 1, error.stdout or b"", error.stderr or b"")
@@ -189,21 +249,83 @@ def _issue_repo(argv):
     return _normalise_repo(os.environ.get("ISSUE_REPOSITORY", ""))
 
 
+def _memo_path():
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if not runner_temp:
+        return None
+    return Path(runner_temp) / "gh-cache-issue.json"
+
+
+def _load_issue_memo():
+    path = _memo_path()
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_issue_memo(data):
+    path = _memo_path()
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def _normalise_issue_number(value):
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return value.strip()
+    return None
+
+
 def _resolve_cache_issue(backend, repo):
     env_issue = os.environ.get("GH_CACHE_ISSUE", "").strip()
     if env_issue:
         return env_issue
+    repo = _normalise_repo(repo)
     if not repo:
         return None
-    query = f"search/issues?q=repo:{repo}+is:issue+in:title+%22gh-cli+cache%22"
+    memo = _load_issue_memo()
+    if isinstance(memo, dict) and _normalise_repo(memo.get("repo")) == repo:
+        number = _normalise_issue_number(memo.get("issue"))
+        if number:
+            return number
     try:
-        result = _backend_run(backend, ["api", query, "--jq", ".items[0].number // empty"], timeout=CACHE_ISSUE_TIMEOUT)
+        result = _backend_run(
+            backend,
+            ["issue", "list", "-R", repo, "--search", f"{CACHE_ISSUE_TITLE} in:title", "--json", "number,title"],
+            timeout=CACHE_ISSUE_TIMEOUT,
+        )
     except Exception:
         return None
     if result.returncode != 0:
         return None
-    number = result.stdout.decode("utf-8", errors="replace").strip()
-    return number or None
+    try:
+        items = json.loads(result.stdout.decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+    if not isinstance(items, list):
+        return None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("title") != CACHE_ISSUE_TITLE:
+            continue
+        number = _normalise_issue_number(item.get("number"))
+        if number:
+            _save_issue_memo({"repo": repo, "issue": number})
+            return number
+    return None
 
 
 def _read_issue_cache(backend, repo, issue):
@@ -297,34 +419,44 @@ def _prune_expired(cache, now):
     return kept
 
 
-def _prune_to_limit(cache):
+def _body_size(data):
+    return len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
+def _prune_to_limit(cache, *, keep_key=None):
     now = _now_utc()
     if not isinstance(cache, dict):
         return {}
-    kept = {}
+    valid = {}
     for key, entry in cache.items():
         if isinstance(key, str) and isinstance(entry, dict) and _is_stale_entry(entry):
-            kept[key] = entry
-    # remove expired first
-    fresh = _prune_expired(kept, now)
-    # if nothing fresh, keep non-expired-looking but valid entries? expired are already excluded
-    # start from fresh; if still too big, drop oldest
-    def body_size(data):
-        return len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+            valid[key] = entry
+    if keep_key is not None and keep_key not in valid and isinstance(cache.get(keep_key), dict):
+        # keep the just-written entry even if caller passed an odd entry
+        valid[keep_key] = cache[keep_key]
+    if _body_size(valid) <= CACHE_ISSUE_BODY_LIMIT:
+        return valid
+    fresh = {k: v for k, v in valid.items() if _entry_fresh(v, now)}
+    expired = {k: v for k, v in valid.items() if not _entry_fresh(v, now)}
 
-    if body_size(fresh) <= CACHE_ISSUE_BODY_LIMIT:
-        # also consider keeping stale? spec says prune expired entries first
-        # keep fresh only is safest and small
-        return fresh
-    items = []
-    for key, entry in fresh.items():
-        cached_at = _parse_rfc3339(entry.get("cached_at"))
-        items.append((cached_at or datetime.min.replace(tzinfo=timezone.utc), key, entry))
-    items.sort(key=lambda item: (item[0], item[1]))
-    result = {key: entry for _, key, entry in items}
-    while items and body_size(result) > CACHE_ISSUE_BODY_LIMIT:
-        _, key, _ = items.pop(0)
-        result.pop(key, None)
+    def _sorted_items(data):
+        items = []
+        for key, entry in data.items():
+            cached_at = _parse_rfc3339(entry.get("cached_at")) or datetime.min.replace(tzinfo=timezone.utc)
+            items.append((cached_at, key, entry))
+        items.sort(key=lambda item: (item[0], item[1]))
+        return items
+
+    expired_items = _sorted_items(expired)
+    fresh_items = _sorted_items(fresh)
+    result = dict(valid)
+    for items in (expired_items, fresh_items):
+        for _, key, _ in items:
+            if key == keep_key:
+                continue
+            if _body_size(result) <= CACHE_ISSUE_BODY_LIMIT:
+                return result
+            result.pop(key, None)
     return result
 
 
@@ -424,6 +556,18 @@ def _is_graphql_api(argv):
     return bool(info and info["path"].lower() == "graphql")
 
 
+def _has_graphql_marker(argv):
+    for token in argv:
+        if not isinstance(token, str):
+            continue
+        lowered = token.lower()
+        if lowered == "graphql" or lowered == "/graphql" or lowered.startswith("graphql?") or lowered.startswith("/graphql?"):
+            return True
+        if "api.github.com/graphql" in lowered:
+            return True
+    return False
+
+
 def _is_cacheable_read(argv):
     if not argv:
         return False
@@ -432,18 +576,13 @@ def _is_cacheable_read(argv):
         info = _api_endpoint_info(argv[1:])
         if not info:
             return False
-        if info["path"].lower() == "graphql":
+        if info["path"].lower() == "graphql" or _has_graphql_marker(argv[1:]):
             return False
-        if info["parsed"].get("body") and any(
-            b == "--input" or b.startswith("--input=")
-            for b in argv[1:]
-        ):
-            # --input is a body source; treat as not cacheable
+        if info["parsed"].get("body"):
             return False
-        # also detect -F - / @- style stdin? wrapper allows -F/--input; --input means body from file/stdin.
-        if "--input" in info["parsed"].get("body", []) or any(a == "--input" or a.startswith("--input=") for a in argv[1:]):
+        if info["method"] not in {"GET", "HEAD"}:
             return False
-        return info["method"] in {"GET", "HEAD", "OPTIONS"}
+        return True
     if cmd == "search":
         return len(argv) >= 2 and not argv[1].startswith("-")
     if cmd in READ_ONLY_SUBCOMMANDS:
@@ -457,9 +596,7 @@ def _is_cacheable_read(argv):
 
 
 def _body_from_inline_flag(value):
-    # value may be key=value or just value
-    if "=" in value:
-        return value.split("=", 1)[1]
+    # value may be key=value or just value (for -f/-F style)
     return value
 
 
@@ -470,9 +607,50 @@ def _read_body_file(path):
         return None
 
 
+def _needs_stdin(argv):
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        index += 1
+        if arg in {"--body-file", "--input"}:
+            if index >= len(argv):
+                return True
+            if argv[index] == "-":
+                return True
+            index += 1
+            continue
+        if arg.startswith("--body-file=") or arg.startswith("--input="):
+            if arg.split("=", 1)[1] == "-":
+                return True
+            continue
+        if arg in {"-f", "--raw-field", "-F", "--field", "-b", "--body"}:
+            if index >= len(argv):
+                return True
+            value = argv[index]
+            index += 1
+        elif arg.startswith("--raw-field=") or arg.startswith("--field=") or arg.startswith("--body="):
+            value = arg.split("=", 1)[1]
+        elif arg.startswith("-f") and arg != "-f":
+            value = arg[2:]
+        elif arg.startswith("-F") and arg != "-F":
+            value = arg[2:]
+        elif arg.startswith("-b") and arg != "-b":
+            value = arg[2:]
+        else:
+            continue
+        if value == "-":
+            return True
+        if "=" in value:
+            _, field_value = value.split("=", 1)
+            if field_value == "@-":
+                return True
+        elif value.startswith("@-"):
+            return True
+    return False
+
+
 def _extract_body(argv):
-    # returns (body_or_none, unknown)
-    # unknown True when body comes from stdin or cannot be extracted
+    # returns (body_or_none, unknown). unknown True when body comes from stdin/cannot be extracted.
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -508,6 +686,21 @@ def _extract_body(argv):
                 return None, True
             body = _read_body_file(path)
             return (body, body is None)
+        elif arg == "--input":
+            if index >= len(argv):
+                return None, True
+            path = argv[index]
+            index += 1
+            if path == "-":
+                return None, True
+            body = _read_body_file(path)
+            return (body, body is None)
+        elif arg.startswith("--input="):
+            path = arg[len("--input="):]
+            if path == "-":
+                return None, True
+            body = _read_body_file(path)
+            return (body, body is None)
         else:
             continue
 
@@ -516,22 +709,68 @@ def _extract_body(argv):
                 return None, True
             return value, False
 
-        # field flags
-        raw = _body_from_inline_flag(value)
+        raw = value
         if raw == "-":
             return None, True
-        if raw.startswith("@"):
-            path = raw[1:]
+        if "=" in raw:
+            field_name, field_value = raw.split("=", 1)
+        else:
+            field_name, field_value = None, raw
+        if field_value.startswith("@"):
+            if field_name != "body":
+                continue
+            path = field_value[1:]
             if path == "-":
                 return None, True
             body = _read_body_file(path)
             return (body, body is None)
-        # inline value: only treat as body when field name is body
-        name = value.split("=", 1)[0] if "=" in value else None
-        if name == "body":
-            return raw, False
+        if field_name == "body":
+            return field_value, False
         # not a body field
     return None, False
+
+
+_VALUE_FLAGS = {
+    "-R", "--repo", "-b", "--body", "-F", "--body-file", "--body-file", "-t", "--title",
+    "-m", "--milestone", "-T", "--template", "--reason", "-c", "--comment", "-e", "--editor",
+    "--add-assignee", "--remove-assignee", "--add-label", "--remove-label", "--add-project",
+    "--remove-project", "--add-reviewer", "--remove-reviewer",
+}
+_VALUE_FLAGS.update({
+    "-f", "--raw-field", "--field", "--input", "-H", "--header", "-X", "--method",
+    "--hostname", "--cache", "-q", "--jq", "-p", "--preview", "--template",
+})
+
+
+def _positional_after(argv, start):
+    index = start
+    while index < len(argv):
+        arg = argv[index]
+        index += 1
+        if arg == "--":
+            if index < len(argv):
+                return argv[index]
+            return None
+        if not arg.startswith("-"):
+            return arg
+        key = arg.split("=", 1)[0]
+        if key in _VALUE_FLAGS and "=" not in arg:
+            if index < len(argv):
+                index += 1
+            continue
+        if arg.startswith("-R") and arg != "-R" and not arg.startswith("--repo="):
+            continue
+        if arg.startswith("-X") and arg != "-X" and not arg.startswith("--method="):
+            continue
+        if arg.startswith("-q") and arg != "-q" and not arg.startswith("--jq="):
+            continue
+        if arg.startswith("-f") and arg != "-f" and not arg.startswith("--raw-field="):
+            continue
+        if arg.startswith("-F") and arg != "-F" and not arg.startswith("--field="):
+            continue
+        if arg.startswith("-b") and arg != "-b" and not arg.startswith("--body="):
+            continue
+    return None
 
 
 def _mutation_kind(argv):
@@ -594,29 +833,22 @@ def _mutation_kind(argv):
                 }
         return None
     if cmd in {"issue", "pr"}:
-        if len(argv) < 3:
+        if len(argv) < 2:
             return None
         sub = argv[1]
-        number = argv[2] if not argv[2].startswith("-") else None
-        # allow flags before number? keep simple
-        if number is None:
-            # try to find first non-flag token after sub
-            for token in argv[2:]:
-                if not token.startswith("-"):
-                    number = token
-                    break
+        if sub not in {"edit", "comment"}:
+            return None
+        number = _positional_after(argv, 2)
         if not number:
             return None
         repo = _issue_repo(argv)
         if "/" not in repo:
-            # cannot determine owner/repo
             return None
         owner, repo_name = repo.split("/", 1)
         if sub == "edit":
             body, unknown = _extract_body(argv[2:])
             if body is None and not unknown:
-                # no body flag; still may be mutation but no seeding needed
-                return {"kind": "issue_update_no_body", "owner": owner, "repo": repo_name, "number": number, "body": None, "body_unknown": False}
+                return {"kind": "issue_update_no_body", "owner": owner, "repo": repo_name, "number": number, "body": None, "body_unknown": False, "resource": cmd}
             return {
                 "kind": "issue_update",
                 "owner": owner,
@@ -624,17 +856,18 @@ def _mutation_kind(argv):
                 "number": number,
                 "body": body,
                 "body_unknown": unknown,
+                "resource": cmd,
             }
-        if sub == "comment":
-            body, unknown = _extract_body(argv[2:])
-            return {
-                "kind": "comment_create",
-                "owner": owner,
-                "repo": repo_name,
-                "number": number,
-                "body": None,
-                "body_unknown": False,
-            }
+        body, unknown = _extract_body(argv[2:])
+        return {
+            "kind": "comment_create",
+            "owner": owner,
+            "repo": repo_name,
+            "number": number,
+            "body": None,
+            "body_unknown": False,
+            "resource": cmd,
+        }
     return None
 
 
@@ -648,8 +881,6 @@ def _key_targets_comment_list(key, owner, repo, number=None):
     except Exception:
         return False
     if not isinstance(obj, dict):
-        return False
-    if _normalise_repo(obj.get("repo")) != _normalise_repo(f"{owner}/{repo}"):
         return False
     argv = obj.get("argv")
     if not isinstance(argv, list) or not argv:
@@ -727,6 +958,14 @@ def _canonical_issue_key(owner, repo, number):
     return _cache_key(["api", f"repos/{owner}/{repo}/issues/{number}", "--jq", ".body"], f"{owner}/{repo}")
 
 
+def _canonical_issue_view_key(owner, repo, number):
+    return _cache_key(["issue", "view", str(number), "-R", f"{owner}/{repo}", "--json", "body", "--jq", ".body"], f"{owner}/{repo}")
+
+
+def _canonical_pr_view_key(owner, repo, number):
+    return _cache_key(["pr", "view", str(number), "-R", f"{owner}/{repo}", "--json", "body", "--jq", ".body"], f"{owner}/{repo}")
+
+
 def _apply_mutation_effect(cache, mutation):
     if not isinstance(cache, dict) or not mutation:
         return cache
@@ -778,12 +1017,16 @@ def _apply_mutation_effect(cache, mutation):
                 cache.pop(key, None)
         body = mutation.get("body")
         if kind == "issue_update" and body is not None and not mutation.get("body_unknown"):
-            cache[canonical] = {
+            entry = {
                 "stdout": body + "\n",
                 "returncode": 0,
                 "cached_at": _format_rfc3339(now),
                 "ttl_seconds": ttl,
             }
+            cache[canonical] = dict(entry)
+            cache[_canonical_issue_view_key(owner, repo, number)] = dict(entry)
+            if mutation.get("resource") == "pr":
+                cache[_canonical_pr_view_key(owner, repo, number)] = dict(entry)
         return cache
     return cache
 
@@ -825,14 +1068,21 @@ def handle(argv, backend):
     try:
         if not argv:
             return None
-        repo = _issue_repo(argv)
-        cache_issue = _resolve_cache_issue(backend, repo)
-        if not cache_issue:
-            return None
-
         mutation = _mutation_kind(argv)
         is_read = _is_cacheable_read(argv)
         if not is_read and mutation is None:
+            return None
+        if _needs_stdin(argv):
+            return None
+
+        repo = _issue_repo(argv)
+        # Avoid backend I/O (and thus stdin consumption) when no cache issue is
+        # configured; only explicit GH_CACHE_ISSUE or explicit ISSUE_REPOSITORY
+        # enables resolution.
+        if not os.environ.get("GH_CACHE_ISSUE", "").strip() and not os.environ.get("ISSUE_REPOSITORY", "").strip():
+            return None
+        cache_issue = _resolve_cache_issue(backend, repo)
+        if not cache_issue:
             return None
 
         # Mutation interception: run for real, then update cache.
@@ -847,8 +1097,12 @@ def handle(argv, backend):
                     # merge into issue cache
                     remote = _read_issue_cache(backend, repo, cache_issue)
                     merged = _merge_caches(remote, cache, _now_utc())
-                    _write_issue_cache(backend, repo, cache_issue, merged)
-                    _save_local_cache(merged)
+                    merged = _apply_mutation_effect(merged, mutation)
+                    merged = _prune_to_limit(merged)
+                    if _write_issue_cache(backend, repo, cache_issue, merged):
+                        _save_local_cache(merged)
+                    else:
+                        _save_local_cache(merged)
                 except Exception as error:
                     _stderr(f"cache update failed: {error}")
             return _emit_result(stdout, stderr, returncode)

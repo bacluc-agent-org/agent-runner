@@ -213,6 +213,14 @@ def main():
         validate_pr(args[1:])
     elif args[0] == "api":
         validate_api(args[1:])
+    try:
+        from gh_cli_cache import handle as cache_handle
+    except Exception:
+        cache_handle = None
+    if cache_handle is not None:
+        handled = cache_handle(args, backend)
+        if handled is not None:
+            sys.exit(int(handled))
     os.execv(backend, [backend, *args])
 
 

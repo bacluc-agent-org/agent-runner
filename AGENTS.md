@@ -51,6 +51,10 @@ When working in this repo, prefer the project tools in `.opencode/tool/`:
 - `navigate_repo` to list tracked files before opening individual files.
 - `run_tests` to run the test command and close the edit loop.
 
+## Technology to use
+
+As github actions and opencode plugins are already typescript, write everything in typescript in this repository.
+
 ## OpenCode plugins
 
 Coordinator lifecycle behavior (stall detection, watchdog, resume) belongs in

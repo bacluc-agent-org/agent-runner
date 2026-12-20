@@ -608,3 +608,178 @@ def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
         finally:
             process.terminate()
             process.wait(timeout=5)
+
+
+def one_request(access, refresh, skew_env):
+    state = {"oauth_calls": 0, "upstream_auth": None}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["oauth_calls"] += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "access_token": token("account"),
+                        "refresh_token": "rotated-refresh-token",
+                        "expires_in": 3600,
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_auth"] = self.headers["Authorization"]
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            access,
+            refresh,
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": skew_env},
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.request
+
+            request = urllib.request.Request(
+                line + "/v1/models",
+                headers={"Authorization": "Bearer caller"},
+            )
+            with urllib.request.urlopen(request) as response:
+                response.read()
+            return state
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def test_proxy_uses_exact_skew_override():
+    access = token("account", expires_at=int(time.time()) + 120)
+    state = one_request(access, "refresh", "60000")
+    assert state["oauth_calls"] == 0
+    assert state["upstream_auth"] == f"Bearer {access}"
+
+
+def test_proxy_random_skew_refreshes_within_min_bound():
+    state = one_request(token("account", expires_at=int(time.time()) + 250), "refresh", "")
+    assert state["oauth_calls"] == 1
+    assert state["upstream_auth"] == f"Bearer {token('account')}"
+
+
+def test_proxy_random_skew_waits_beyond_max_bound():
+    access = token("account", expires_at=int(time.time()) + 650)
+    state = one_request(access, "refresh", "")
+    assert state["oauth_calls"] == 0
+    assert state["upstream_auth"] == f"Bearer {access}"
+
+
+def test_proxy_refreshes_when_access_token_empty():
+    state = one_request("", "refresh", "600000")
+    assert state["oauth_calls"] == 1
+    assert state["upstream_auth"] == f"Bearer {token('account')}"
+
+
+def test_proxy_merged_log_keeps_url_extractable():
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"access_token": token("account"), "expires_in": 3600}).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth:
+        process = start_proxy(
+            "http://127.0.0.1:9",
+            oauth.url + "/oauth/token",
+            "",
+            "refresh",
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": "600000"},
+            merged_output=True,
+        )
+        try:
+            deadline = time.time() + 10
+            output = ""
+            log_path = process.merged_log
+            while time.time() < deadline:
+                output = log_path.read_text()
+                if re.search(r"^http://127\.0\.0\.1:[0-9]+$", output, re.MULTILINE):
+                    break
+                time.sleep(0.1)
+            lines = [line for line in output.splitlines() if line]
+            assert lines[0].startswith("openai oauth proxy refresh skew: ")
+            url_lines = [line for line in lines if re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", line)]
+            assert len(url_lines) == 1
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("access", "oauth_status"),
+    [("", 401), (token("account", expires_at=1), 500)],
+)
+def test_proxy_returns_502_when_on_demand_refresh_fails(access, oauth_status):
+    state = {"oauth_calls": 0, "upstream_calls": 0}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["oauth_calls"] += 1
+            self.send_response(oauth_status)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_calls"] += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            access,
+            "refresh",
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": "600000"},
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.error
+            import urllib.request
+
+            for _ in range(2):
+                request = urllib.request.Request(
+                    line + "/v1/models",
+                    headers={"Authorization": "Bearer caller"},
+                )
+                with pytest.raises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(request)
+                assert err.value.code == 502
+                assert process.poll() is None
+            assert state["oauth_calls"] == 2
+            assert state["upstream_calls"] == 0
+        finally:
+            process.terminate()
+            process.wait(timeout=5)

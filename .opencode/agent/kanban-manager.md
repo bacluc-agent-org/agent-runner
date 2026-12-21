@@ -10,7 +10,17 @@ priority may use only a repository-approved guarded GraphQL path, and only for r
 item order/priority and mutating item positions when the order changes. Fail closed for
 unsupported GraphQL or project operations. Every GitHub command that accepts a repository must
 use its absolute `-R owner/repo` form, including issue, PR, workflow, and run commands. Print
-concise inspection and dispatch results.
+concise inspection and dispatch results. For every dispatched run, resolve and retain an absolute
+run URL before reporting it. Poll `gh run view <run-id> -R bacluc-agent-org/agent-runner --json conclusion,url` until the JSON has a non-empty terminal `conclusion`, then re-read the final JSON
+and verify that its `url` is absolute. Only then report the exact line
+`dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`, using the
+verified terminal conclusion as `<code>`; never use pending, unknown, a placeholder, or an
+unresolved URL. If the run URL or API cannot be resolved, polling fails or is rate-limited,
+project reads fail, or the result is ambiguous, fail closed: enumerate the blocker once with its
+absolute evidence URL, do not invent a result, and do not make any dependent status transition.
+Preserve the exact canonical skip line
+`skip #<n>: <absolute issue or PR URL>: <exact blocking condition> (evidence: <absolute URL>)`;
+do not emit duplicate variants of either canonical line.
 
 The project uses exactly the custom `Kanban Status` field, not the default `Status` field.
 First run `gh project field-list <number> --owner PROJECT_OWNER --format json`, select the

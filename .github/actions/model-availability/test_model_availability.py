@@ -37,6 +37,53 @@ def fake_run(args, *a, **kw):
 
 
 class TestDiscoverModels:
+    def test_uses_bounded_timeout(self, monkeypatch):
+        calls = []
+
+        def fake_run(args, *a, **kw):
+            calls.append((args, kw))
+            return types.SimpleNamespace(stdout="")
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        assert model_availability.discover_models() == ([], {})
+        assert calls[0][0] == ["opencode", "models"]
+        assert calls[0][1]["timeout"] == model_availability.DISCOVERY_TIMEOUT_SECONDS
+
+    def test_timeout_warns_and_skips_provider_discovery(self, monkeypatch, capsys):
+        calls = []
+
+        def fake_run(args, *a, **kw):
+            calls.append(args)
+            if args == ["opencode", "models"]:
+                raise model_availability.subprocess.TimeoutExpired(
+                    args, model_availability.DISCOVERY_TIMEOUT_SECONDS
+                )
+            raise AssertionError(f"unexpected args: {args}")
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fake_run)
+        assert model_availability.discover_models() == ([], {})
+        assert model_availability.DISCOVERY_TIMED_OUT
+        assert "model discovery unavailable" in capsys.readouterr().err
+        assert calls == [["opencode", "models"]]
+
+    def test_non_timeout_error_propagates(self, monkeypatch):
+        def fail(*args, **kwargs):
+            raise OSError("opencode missing")
+
+        monkeypatch.setattr(model_availability.subprocess, "run", fail)
+        with pytest.raises(OSError, match="opencode missing"):
+            model_availability.discover_models()
+
+    def test_state_resets_after_successful_discovery(self, monkeypatch):
+        model_availability.DISCOVERY_TIMED_OUT = True
+        monkeypatch.setattr(
+            model_availability.subprocess,
+            "run",
+            lambda *args, **kwargs: types.SimpleNamespace(stdout=""),
+        )
+        assert model_availability.discover_models() == ([], {})
+        assert not model_availability.DISCOVERY_TIMED_OUT
+
     def test_discovers_models_per_provider(self, monkeypatch):
         captured = {}
         monkeypatch.setenv("VSHN_US_AI_API_KEY", "test-key")
@@ -627,3 +674,95 @@ class TestMainReReadsCache:
         monkeypatch.setattr(model_availability, "write_outputs", lambda *a: None)
         assert model_availability.main() == 0
         assert "model-a" in written
+
+
+class TestMainDiscoveryTimeout:
+    def test_reuses_only_fresh_successful_cache_entries_without_probe_or_write(
+        self, monkeypatch
+    ):
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cache = {
+            "fresh-ok": {"ok": True, "checked": now},
+            "fresh-failed": {"ok": False, "checked": now},
+            "stale-ok": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
+        }
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "3")
+        monkeypatch.setattr(model_availability, "read_cache", lambda issue: cache)
+        monkeypatch.setattr(
+            model_availability,
+            "discover_models",
+            lambda: (
+                setattr(model_availability, "DISCOVERY_TIMED_OUT", True),
+                ([], {}),
+            )[1],
+        )
+        monkeypatch.setattr(
+            model_availability,
+            "probe_candidates",
+            lambda *args: pytest.fail("probe_candidates should not be called"),
+        )
+        monkeypatch.setattr(
+            model_availability,
+            "write_cache",
+            lambda *args: pytest.fail("write_cache should not be called"),
+        )
+        outputs = []
+        monkeypatch.setattr(
+            model_availability, "write_outputs", lambda *args: outputs.append(args)
+        )
+
+        assert model_availability.main() == 0
+        assert outputs == [(cache, ["fresh-ok"], "3")]
+
+    def test_empty_cache_succeeds_without_cache_write(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "3")
+        monkeypatch.setattr(model_availability, "read_cache", lambda issue: {})
+        monkeypatch.setattr(
+            model_availability,
+            "discover_models",
+            lambda: (
+                setattr(model_availability, "DISCOVERY_TIMED_OUT", True),
+                ([], {}),
+            )[1],
+        )
+        monkeypatch.setattr(
+            model_availability,
+            "write_cache",
+            lambda *args: pytest.fail("write_cache should not be called"),
+        )
+        outputs = []
+        monkeypatch.setattr(
+            model_availability, "write_outputs", lambda *args: outputs.append(args)
+        )
+
+        assert model_availability.main() == 0
+        assert outputs == [({}, [], "3")]
+
+    def test_normal_success_updates_cache(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "3")
+        monkeypatch.setattr(
+            model_availability,
+            "read_cache",
+            lambda issue: {"old": {"ok": True, "checked": "2020-01-01T00:00:00Z"}},
+        )
+        monkeypatch.setattr(
+            model_availability,
+            "discover_models",
+            lambda: (
+                setattr(model_availability, "DISCOVERY_TIMED_OUT", False),
+                (["new-free"], {}),
+            )[1],
+        )
+        monkeypatch.setattr(
+            model_availability,
+            "probe_candidates",
+            lambda candidates, work_dir: {"new-free": True},
+        )
+        writes = []
+        monkeypatch.setattr(
+            model_availability, "write_cache", lambda issue, cache: writes.append(cache)
+        )
+        monkeypatch.setattr(model_availability, "write_outputs", lambda *args: None)
+
+        assert model_availability.main() == 0
+        assert writes[0]["new-free"]["ok"] is True

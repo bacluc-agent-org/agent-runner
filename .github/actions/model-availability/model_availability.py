@@ -20,8 +20,10 @@ PROVIDERS = (
 )
 MAX_CONCURRENT = 5
 PROBE_TIMEOUT_SECONDS = 60
+DISCOVERY_TIMEOUT_SECONDS = 120
 PROBE_PROMPT = "Respond with exactly OK."
 CACHE_ISSUE_TITLE = "model-discovery cache"
+DISCOVERY_TIMED_OUT = False
 
 
 def run_gh(*args: str) -> str:
@@ -164,9 +166,24 @@ def fetch_model_ids(endpoint: str, api_key: str | None = None) -> list[str]:
 
 def discover_models() -> tuple[list[str], dict[str, list[str]]]:
     """free_models from `opencode models`; provider_models: {provider: model_ids} per provider."""
-    result = subprocess.run(
-        ["opencode", "models"], check=True, capture_output=True, text=True, timeout=600
-    )
+    global DISCOVERY_TIMED_OUT
+    DISCOVERY_TIMED_OUT = False
+    try:
+        result = subprocess.run(
+            ["opencode", "models"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=DISCOVERY_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        DISCOVERY_TIMED_OUT = True
+        print(
+            f"warning: opencode models timed out after {DISCOVERY_TIMEOUT_SECONDS}s; "
+            "model discovery unavailable",
+            file=sys.stderr,
+        )
+        return [], {}
     log_dir = os.path.join(
         os.environ.get("RUNNER_TEMP") or tempfile.gettempdir(), "model-probes"
     )
@@ -324,6 +341,17 @@ def main() -> int:
     else:
         cache = read_cache(cache_issue)
     free_models, provider_models = discover_models()
+    if DISCOVERY_TIMED_OUT:
+        now = datetime.now(timezone.utc)
+        available = [
+            model
+            for model, entry in cache.items()
+            if isinstance(entry, dict)
+            and entry.get("ok") is True
+            and is_cache_fresh(entry, now)
+        ]
+        write_outputs(cache, available, cache_issue)
+        return 0
     candidates = build_candidates(free_models, provider_models, os.environ)
     now = datetime.now(timezone.utc)
     pending = [c for c in candidates if not is_cache_fresh(cache.get(c), now)]

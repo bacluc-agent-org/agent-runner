@@ -290,6 +290,8 @@ class StandingIssueGuardTest(WrapperTestCase):
         path = self.write_file("body.md", "Fixes #600")
         self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "-F", "-"], [fetch],
                                     stdin="Fixes #600\n")
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "--body-file", "-"], [fetch],
+                                    stdin="Fixes #600\n")
         self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "-F", "@-"], [fetch],
                                     stdin="Fixes #600\n")
         self.assert_standing_denial(

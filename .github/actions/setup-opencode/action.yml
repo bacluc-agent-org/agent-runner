@@ -191,3 +191,13 @@ runs:
         } >> "$GITHUB_ENV"
         trap - EXIT
         printf 'OpenAI OAuth is refreshed and routed through the loopback proxy\n'
+
+    - name: Dump OpenAI OAuth proxy log
+      if: always()
+      shell: bash
+      run: |
+        if [[ -s "$RUNNER_TEMP/openai-oauth-proxy.log" ]]; then
+          cat "$RUNNER_TEMP/openai-oauth-proxy.log"
+        else
+          printf 'No OpenAI OAuth proxy log was produced\n'
+        fi

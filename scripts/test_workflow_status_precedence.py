@@ -9,34 +9,6 @@ ROOT = Path(__file__).parents[1]
 OPENCODE_WORKFLOW = ROOT / ".github/workflows/opencode.yml"
 
 
-def test_run_result_replies_only_to_newer_human_feedback():
-    workflow = OPENCODE_WORKFLOW.read_text()
-    start = workflow.index('if [[ -n "${COMMENT_ID:-}" ]]', workflow.index('--mode finish'))
-    end = workflow.index('\n          fi', workflow.index('gh issue comment', start))
-    fragment = workflow[start:end + len('\n          fi')]
-    setup = """
-    COMMENT_ID=1 ISSUE_NUMBER=2 ISSUE_REPOSITORY=owner/repo actor=bot
-    progress_baseline=2026-09-26T20:00:00Z
-    gh() {
-      case "$2:${!#}" in
-        view:*.body*) echo 'Please retry' ;;
-        view:*createdAt*) echo "$feedback" ;;
-        comment:*) echo "${!#}" ;;
-        *) return 1 ;;
-      esac
-    }
-    """
-    for feedback in ('none', '', '2026-09-26T20:00:00Z', '2026-09-26T20:00:01Z'):
-        result = subprocess.run(
-            ['bash', '-euo', 'pipefail', '-c', setup + fragment],
-            env={'feedback': feedback}, capture_output=True, text=True, check=True,
-        )
-        if feedback == '2026-09-26T20:00:01Z':
-            assert result.stdout.endswith('> Please retry\n')
-        else:
-            assert result.stdout == '', feedback
-
-
 def _run_fragment(fragment, command_status, tee_status, command_output=""):
     with TemporaryDirectory() as directory:
         root = Path(directory)

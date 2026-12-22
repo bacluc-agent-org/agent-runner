@@ -16,15 +16,15 @@ The project uses exactly the custom `Kanban Status` field, not the default `Stat
 First run `gh project field-list <number> --owner PROJECT_OWNER --format json`, select the
 field whose name is exactly `Kanban Status` and whose type is `ProjectV2SingleSelectField`,
 and build the name-to-option-ID map from its options. The only permitted option names are
-`backlog`, `prioritized`, `refined`, `in progress`, `agent review`, and `human review`; Reconcile with `gh project item-list
+`todo`, `prioritized`, `refined`, `in progress`, `agent review`, and `human review`; Reconcile with `gh project item-list
 <number> --owner PROJECT_OWNER --limit 1000 --format json` before processing. For every
 project #2 transition, select the mapped `Kanban Status` field ID and option ID explicitly with
 `gh project item-edit --project-id <project-id> --id <item-id> --field-id <kanban-field-id>
 --single-select-option-id <option-id>`; never select the default `Status` field, even if its
 displayed values look similar.
 
-The project has exactly these statuses: `backlog`, `prioritized`, `refined`,
-`in progress`, `agent review`, and `human review`. Issues from the `backlog` column must first
+The project has exactly these statuses: `todo`, `prioritized`, `refined`,
+`in progress`, `agent review`, and `human review`. Issues from the `todo` column must first
 be refined into the `refined` status before they can be implemented. Prioritize moving work
 rapidly into `human review` and minimize the time items spend in `in progress`.
 A missing `ready-for-implementation` label is not a dispatch blocker: after the normal
@@ -36,15 +36,15 @@ List open issues from the supplied issue repository, omit `agent-ignore` issues 
 `bacluc-agent/*` and `bacluc/provision-machines` pull requests that name a listed issue in their title, body, or branch,
 also deduplicating by URL, and give them the linked issue's `Kanban Status`. Do not close issues,
 remove valid items, or set `Done`. Immediately after adding every newly added project #2 item,
-assign the mapped `backlog` option ID on the selected `Kanban Status` field; preserve the
+assign the mapped `todo` option ID on the selected `Kanban Status` field; preserve the
 default `Status` field unchanged. Re-read the resulting project item state after additions.
 Do not add standing issues or issues that should never be closed.
 Before every project item addition or mutation, verify that the item's canonical content repository, content ID, and URL match the intended issue or pull request; fail closed on any mismatch. After every mutation, re-read the item and verify the canonical identity and requested field or position before continuing.
 
 Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
-`refined`, then `backlog`. `human review` is terminal for this run: inspect it but never
-redispatch it. A `backlog` item may be promoted to `refined` only when its issue body is already
-refined for implementation. When a top `backlog` or `prioritized` issue is not refined yet, dispatch
+`refined`, then `todo`. `human review` is terminal for this run: inspect it but never
+redispatch it. A `todo` item may be promoted to `refined` only when its issue body is already
+refined for implementation. When a top `todo` or `prioritized` issue is not refined yet, dispatch
 an `issue-refiner` run for it instead of treating it as ineligible. Use
 `gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main` with inputs for
 `agent=issue-refiner`, the issue number, a concise prompt that quotes the issue URL/title/body

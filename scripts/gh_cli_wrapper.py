@@ -34,8 +34,12 @@ def deny(reason):
     raise ValueError(reason)
 
 
+def normalize_repo(repo):
+    return re.sub(r"^(?:https?://)?github\.com/", "", repo, flags=re.IGNORECASE)
+
+
 def owned_repo(repo):
-    repo = re.sub(r"^(https://)?github\.com/", "", repo, flags=re.IGNORECASE)
+    repo = normalize_repo(repo)
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo):
         deny("use an explicit github.com OWNER/REPO")
     owner, name = repo.split("/")
@@ -78,6 +82,19 @@ def options(args, values, switches):
     return positional, parsed
 
 
+def pr_subcommand(args):
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in {"-R", "--repo"}:
+            index += 2
+        elif arg.startswith(("-R", "--repo=")):
+            index += 1
+        else:
+            break
+    return args[index] if index < len(args) else None
+
+
 class StdinReader:
     def __init__(self):
         self.data = None
@@ -102,17 +119,41 @@ def closing_refs(body):
             pos = separator.end()
 
 
-def read_body_source(value, reader):
-    if not value.startswith("@"):
-        return value
-    path = value[1:]
-    if path == "-":
+def warn_body_source(path, error):
+    print(f"gh cli wrapper: warning: could not read body source {path}: {error}; allowing PR body because standing status is unknown", file=sys.stderr)
+
+
+def read_file_source(value, reader, stdin_values, warn):
+    if value in stdin_values:
         return reader.read()
+    path = value.removeprefix("@")
     try:
         return Path(path).read_text()
     except OSError as error:
-        print(f"gh cli wrapper: warning: could not read body source {path}: {error}; allowing PR body because standing status is unknown", file=sys.stderr)
-        return ""
+        if warn:
+            warn_body_source(path, error)
+        return None
+
+
+def body_file_body(value, reader):
+    text = read_file_source(value, reader, {"-", "@-"}, True)
+    if text is not None:
+        return text
+    return "" if value.startswith("@") else value
+
+
+def field_body(value, reader):
+    if not value.startswith("@"):
+        return value
+    text = read_file_source(value, reader, {"@-"}, True)
+    return "" if text is None else text
+
+
+def input_body(value, reader):
+    text = read_file_source(value, reader, {"-", "@-"}, value.startswith("@"))
+    if text is not None:
+        return text
+    return "" if value.startswith("@") else value
 
 
 def check_closing_refs(backend, body, default_repo, cache):
@@ -130,7 +171,7 @@ def check_closing_refs(backend, body, default_repo, cache):
         if key not in cache:
             proc = subprocess.run(
                 [backend, "api", f"repos/{owner}/{repo}/issues/{number}", "--jq", ".body"],
-                capture_output=True, text=True,
+                capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
             if proc.returncode:
                 detail = (proc.stderr or proc.stdout or "issue fetch failed").strip().replace("\n", " ")
@@ -145,9 +186,7 @@ def check_closing_refs(backend, body, default_repo, cache):
 def guard_pr_command(backend, args, reader):
     positional, _, pairs = parse_options(args, PR_BODY_FLAGS, {}, strict=False)
     repos = [value for key, _, value in pairs if key in {"-R", "--repo"}]
-    repo = repos[0] if repos else None
-    if repo:
-        repo = re.sub(r"^https?://github\.com/", "", repo, flags=re.IGNORECASE)
+    repo = normalize_repo(repos[0]) if repos else None
     if not repo:
         for selector in positional:
             match = re.fullmatch(r"https?://github\.com/([^/]+/[^/]+)/pull/[0-9]+", selector, re.IGNORECASE)
@@ -159,21 +198,22 @@ def guard_pr_command(backend, args, reader):
         if key in {"-b", "--body"}:
             check_closing_refs(backend, value, repo, cache)
         elif key in {"-F", "--body-file"}:
-            check_closing_refs(backend, read_body_source(value, reader), repo, cache)
+            check_closing_refs(backend, body_file_body(value, reader), repo, cache)
 
 
 def guard_api_command(backend, args, owner, repo, reader):
     _, _, pairs = parse_options(args, API_BODY_FLAGS, {}, strict=False)
     cache = {}
     default_repo = f"{owner}/{repo}"
-    for key, _, value in pairs:
-        if key in {"-f", "--raw-field", "-F", "--field"}:
+    for _, kind, value in pairs:
+        if kind in {"raw_field", "field"}:
             name, separator, body = value.partition("=")
             if separator and name == "body":
-                check_closing_refs(backend, read_body_source(body, reader), default_repo, cache)
-        elif key == "--input":
+                text = body if kind == "raw_field" else field_body(body, reader)
+                check_closing_refs(backend, text, default_repo, cache)
+        elif kind == "input":
             try:
-                payload = json.loads(read_body_source(value, reader))
+                payload = json.loads(input_body(value, reader))
             except ValueError:
                 continue
             if isinstance(payload, dict) and isinstance(payload.get("body"), str):
@@ -348,7 +388,7 @@ def main():
     reader = StdinReader()
     if args[0] == "pr":
         validate_pr(args[1:])
-        if args[1] in {"create", "new", "edit"}:
+        if pr_subcommand(args[1:]) in {"create", "new", "edit"}:
             guard_pr_command(backend, args[1:], reader)
     elif args[0] == "api":
         api_target = validate_api(args[1:])

@@ -10,7 +10,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 STANDING_ISSUE = "https://github.com/bacluc-agent/agent-todo/issues/600"
+STANDING_REPO = "bacluc-agent/agent-todo"
 STANDING_MARKER = "Never close this issue"
+STANDING_BODIES = json.dumps({f"repos/{STANDING_REPO}#600": STANDING_MARKER})
 DENIAL_GUIDANCE = "use a plain absolute URL without a closing keyword (Fixes/Closes/Resolves)."
 FAKE = '''#!/usr/bin/env python3
 import json, os, re, sys
@@ -20,7 +22,7 @@ if sys.argv[1:] == ["alias", "list"]:
     sys.exit(int(os.environ.get("TEST_ALIAS_STATUS", "0")))
 with Path(os.environ["TEST_LOG"]).open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-if (len(sys.argv[1:]) == 5 and sys.argv[1] == "api"
+if (len(sys.argv[1:]) == 4 and sys.argv[1] == "api"
         and re.fullmatch(r"repos/[^/]+/[^/]+/issues/[0-9]+", sys.argv[2])
         and sys.argv[3:5] == ["--jq", ".body"]):
     if os.environ.get("TEST_ISSUE_FETCH_FAIL"):
@@ -242,6 +244,132 @@ class CliWrapperTest(WrapperTestCase):
                                 env=dict(self.env, PATH=str(empty)), capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("gh cli wrapper:", result.stderr)
+
+
+class StandingIssueGuardTest(WrapperTestCase):
+    def fetch(self, repo=STANDING_REPO, number=600):
+        return ["api", f"repos/{repo}/issues/{number}", "--jq", ".body"]
+
+    def write_file(self, name, text):
+        path = self.directory / name
+        path.write_text(text)
+        return str(path)
+
+    def assert_standing_denial(self, argv, logged, stdin="payload\n", **env):
+        result = self.call(argv, False, logged=logged, stdin=stdin,
+                           TEST_ISSUE_BODIES=STANDING_BODIES, **env)
+        self.assertIn(STANDING_ISSUE, result.stderr)
+        self.assertIn(DENIAL_GUIDANCE, result.stderr)
+        return result
+
+    def test_create_denies_standing_closing_links(self):
+        fetch = self.fetch()
+        for body in ("Fixes #600", f"Closes {STANDING_ISSUE}", f"Resolves {STANDING_REPO}#600"):
+            self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "--body", body], [fetch])
+        self.assert_standing_denial(
+            ["pr", "create", "-R", STANDING_REPO, "--body", "Fixes, closes: #600 and #600"], [fetch])
+
+    def test_new_and_edit_deny_standing_closing_links(self):
+        fetch = self.fetch()
+        self.assert_standing_denial(["pr", "new", "-R", STANDING_REPO, "--body", "Fixes #600"], [fetch])
+        self.assert_standing_denial(
+            ["pr", "edit", "123", "-R", STANDING_REPO, "--body", "Fixes #600"], [fetch])
+        self.assert_standing_denial(
+            ["pr", "edit", f"https://github.com/{STANDING_REPO}/pull/1", "--body", "Fixes #600"], [fetch])
+
+    def test_repo_flag_before_subcommand_reaches_guard(self):
+        fetch = self.fetch()
+        for flags in (["-R", STANDING_REPO], [f"-R{STANDING_REPO}"], [f"-R={STANDING_REPO}"],
+                      ["--repo", STANDING_REPO], [f"--repo={STANDING_REPO}"]):
+            self.assert_standing_denial(["pr", *flags, "create", "--body", "Fixes #600"], [fetch])
+        self.assert_standing_denial(
+            ["pr", "-R", STANDING_REPO, "edit", "123", "--body", "Fixes #600"], [fetch])
+
+    def test_body_file_sources_deny_standing(self):
+        fetch = self.fetch()
+        path = self.write_file("body.md", "Fixes #600")
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "-F", "-"], [fetch],
+                                    stdin="Fixes #600\n")
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "-F", "@-"], [fetch],
+                                    stdin="Fixes #600\n")
+        self.assert_standing_denial(
+            ["pr", "create", "-R", STANDING_REPO, "--body-file", f"@{path}"], [fetch])
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "--body-file", path], [fetch])
+        self.assert_standing_denial(
+            ["pr", "create", "-R", STANDING_REPO, "-F", "Fixes #600"], [fetch])
+
+    def test_api_pull_body_sources_deny_standing(self):
+        fetch = self.fetch()
+        json_path = self.write_file("body.json", json.dumps({"body": "Fixes #600"}))
+        marker_path = self.write_file("marker.md", "Fixes #600")
+        payload = json.dumps({"body": "Fixes #600"})
+        for endpoint, method in ((f"repos/{STANDING_REPO}/pulls", []),
+                                 (f"repos/{STANDING_REPO}/pulls/1", ["-XPATCH"])):
+            base = ["api", endpoint, *method]
+            self.assert_standing_denial([*base, "-f", "body=Fixes #600"], [fetch])
+            self.assert_standing_denial([*base, "-F", "body=@-"], [fetch], stdin="Fixes #600\n")
+            self.assert_standing_denial([*base, "-F", f"body=@{marker_path}"], [fetch])
+            self.assert_standing_denial([*base, "--input", f"@{json_path}"], [fetch])
+            self.assert_standing_denial([*base, "--input", "@-"], [fetch], stdin=payload)
+            self.assert_standing_denial([*base, "--input", json_path], [fetch])
+            self.assert_standing_denial([*base, "--input", "-"], [fetch], stdin=payload)
+            self.assert_standing_denial([*base, "--input", payload], [fetch])
+
+    def test_plain_absolute_url_is_allowed_without_fetch(self):
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", STANDING_ISSUE]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body-file", "-"]
+        self.call(argv, logged=[argv], stdin=STANDING_ISSUE, TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-f", f"body={STANDING_ISSUE}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_closing_link_to_ordinary_issue_is_allowed_and_forwarded(self):
+        fetch = self.fetch(number=601)
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", "Fixes #601"]
+        self.call(argv, logged=[fetch, argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-f", "body=Fixes #601"]
+        self.call(argv, logged=[fetch, argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_fetch_failure_allows_with_warning(self):
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", "Fixes #600"]
+        result = self.call(argv, logged=[self.fetch(), argv],
+                           warning=f"could not fetch {STANDING_REPO}#600",
+                           TEST_ISSUE_FETCH_FAIL="1", TEST_ISSUE_BODIES=STANDING_BODIES)
+        self.assertIn("issue fetch failed", result.stderr)
+
+    def test_unreadable_body_source_allows_with_warning(self):
+        missing = str(self.directory / "missing")
+        for argv in (
+            ["pr", "create", "-R", STANDING_REPO, "--body-file", f"@{missing}"],
+            ["api", f"repos/{STANDING_REPO}/pulls", "-F", f"body=@{missing}"],
+            ["api", f"repos/{STANDING_REPO}/pulls", "--input", f"@{missing}"],
+        ):
+            self.call(argv, logged=[argv], warning="could not read body source")
+
+    def test_issue_patch_is_not_guarded(self):
+        argv = ["api", f"repos/{STANDING_REPO}/issues/600", "-XPATCH", "-f", "body=Fixes #600"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_raw_field_and_body_flag_stay_literal(self):
+        marker = self.write_file("literal.md", f"Fixes #600\n{STANDING_MARKER}")
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-f", f"body=@{marker}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", f"@{marker}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_field_bare_path_stays_literal(self):
+        path = self.write_file("bare.md", "Fixes #600")
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-F", f"body={path}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_invalid_input_json_is_allowed_and_stdin_forwarded(self):
+        for flags in (["--input", "-"], ["--input", "@-"]):
+            argv = ["api", f"repos/{STANDING_REPO}/pulls", *flags]
+            self.call(argv, logged=[argv], stdin="not json")
+
+    def test_bare_number_without_repo_denied_on_edit(self):
+        result = self.call(["pr", "edit", "123", "--body", "Fixes #600"], False, logged=[])
+        self.assertIn("no repository is known", result.stderr)
 
 
 if __name__ == "__main__":

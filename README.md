@@ -134,6 +134,18 @@ The installer saves the real CLI's absolute path before changing PATH.
   `--input`. Ambiguous options, noncanonical paths and routing overrides fail
   closed. Ordinary REST reads, issue comments, PATCH, forks and dispatches remain
   available; accepted calls preserve arguments, stdin, output and exit status.
+- PR bodies that closing-link a standing issue (an issue whose body contains
+  `Never close this issue`) are denied before reaching GitHub, with guidance to
+  use a plain absolute URL instead. Closing keywords are `Fixes`, `Closes`,
+  `Resolves` and their inflections, including comma/`and` keyword lists.
+  Inspected sources: `gh pr create`/`new`/`edit` `-b`/`--body`, and
+  `-F`/`--body-file` (`-`/`@-` stdin, `@path` or plain path); `gh api` POST
+  `repos/OWNER/REPO/pulls` and PATCH `repos/OWNER/REPO/pulls/N` via `-f`
+  (literal), `-F` (`@path`/`@-`), and `--input` (`@path`, `@-`, `-`, file or
+  inline JSON). The repository is resolved from `-R`/`--repo` in any position or
+  a PR URL (`OWNER/REPO`, `github.com/OWNER/REPO`,
+  `https://github.com/OWNER/REPO`). A failed issue lookup or unreadable body
+  file only warns and forwards.
 - `gh api graphql` is allowed only for project-v2 queries using the supported
   fields and operations (`ProjectV2`, `projectV2Items`,
   `updateProjectV2ItemFieldValue`, `updateProjectV2ItemPosition`, ...); any

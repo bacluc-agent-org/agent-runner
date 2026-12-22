@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,14 +9,27 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+STANDING_ISSUE = "https://github.com/bacluc-agent/agent-todo/issues/600"
+STANDING_MARKER = "Never close this issue"
+DENIAL_GUIDANCE = "use a plain absolute URL without a closing keyword (Fixes/Closes/Resolves)."
 FAKE = '''#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 from pathlib import Path
 if sys.argv[1:] == ["alias", "list"]:
     print(os.environ.get("TEST_ALIASES", ""), end="")
     sys.exit(int(os.environ.get("TEST_ALIAS_STATUS", "0")))
 with Path(os.environ["TEST_LOG"]).open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
+if (len(sys.argv[1:]) == 5 and sys.argv[1] == "api"
+        and re.fullmatch(r"repos/[^/]+/[^/]+/issues/[0-9]+", sys.argv[2])
+        and sys.argv[3:5] == ["--jq", ".body"]):
+    if os.environ.get("TEST_ISSUE_FETCH_FAIL"):
+        print("issue fetch failed", file=sys.stderr)
+        sys.exit(int(os.environ["TEST_ISSUE_FETCH_FAIL"]))
+    repo, number = sys.argv[2].split("/issues/")
+    body = json.loads(os.environ.get("TEST_ISSUE_BODIES", "{}")).get(repo + "#" + number, "")
+    print("" if body is None else body)
+    sys.exit(0)
 print(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}))
 print("backend stderr", file=sys.stderr)
 sys.exit(int(os.environ.get("TEST_STATUS", "0")))
@@ -59,7 +73,7 @@ def verify_installed():
     print("Installed composite wrapper: forwarding and historical denial passed")
 
 
-class CliWrapperTest(unittest.TestCase):
+class WrapperTestCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -74,22 +88,37 @@ class CliWrapperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.env["PATH"] = f"{(self.directory / 'path').read_text().strip()}:{self.env['PATH']}"
 
-    def call(self, argv, allowed=True, **env):
+    def log_calls(self):
+        log = Path(self.env["TEST_LOG"])
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def call(self, argv, allowed=True, logged=None, warning=None, stdin="payload\n", **env):
         log = Path(self.env["TEST_LOG"])
         log.unlink(missing_ok=True)
         result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                cwd="/tmp", env=dict(self.env, **env), input="payload\n",
+                                cwd="/tmp", env=dict(self.env, **env), input=stdin,
                                 capture_output=True, text=True)
+        calls = self.log_calls()
+        if logged is not None:
+            self.assertEqual(calls, logged)
         if allowed:
             self.assertEqual(result.returncode, int(env.get("TEST_STATUS", "0")), result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": "payload\n"})
-            self.assertEqual(result.stderr, "backend stderr\n")
-            self.assertEqual(log.read_text().splitlines(), [json.dumps(argv)])
+            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": stdin})
+            if warning:
+                self.assertIn(warning, result.stderr)
+            else:
+                self.assertEqual(result.stderr, "backend stderr\n")
+            if logged is None:
+                self.assertEqual(calls, [argv])
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("gh cli wrapper:", result.stderr)
-            self.assertFalse(log.exists(), result.stdout)
+            if logged is None:
+                self.assertFalse(log.exists(), result.stdout)
+        return result
 
+
+class CliWrapperTest(WrapperTestCase):
     def test_creation(self):
         self.call(["pr", "create", "-R", "ecamp/ecamp3", "--base", "devel", "--head",
                    "bacluc-agent:issue-221-move-doctrine-validate-to-required-ci"], False)

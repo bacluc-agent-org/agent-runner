@@ -1,9 +1,33 @@
 #!/usr/bin/env python3
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+
+STANDING_MARKER = "Never close this issue"
+CLOSING_KEYWORD = r"(?:fix(?:es|ed)?|close(?:s|d)?|resolve(?:s|d)?)"
+CLOSING_PREFIX = re.compile(
+    rf"(?<!\w)(?:{CLOSING_KEYWORD}(?:\s*(?:,|and|:)\s*{CLOSING_KEYWORD})*)\s*:?\s*",
+    re.IGNORECASE,
+)
+ISSUE_REF = re.compile(
+    r"(?:https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/issues/([0-9]+)"
+    r"|(?<![A-Za-z0-9_./-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)"
+    r"|(?<![A-Za-z0-9_./-])#([0-9]+))",
+    re.IGNORECASE,
+)
+REF_SEPARATOR = re.compile(r"\s*(?:,|and)\s*", re.IGNORECASE)
+PR_BODY_FLAGS = {
+    "-b": "body", "--body": "body", "-F": "body_file", "--body-file": "body_file",
+    "-R": "repo", "--repo": "repo",
+}
+API_BODY_FLAGS = {
+    "-f": "raw_field", "--raw-field": "raw_field", "-F": "field", "--field": "field",
+    "--input": "input",
+}
 
 
 def deny(reason):
@@ -19,8 +43,8 @@ def owned_repo(repo):
         deny("create the PR in the bacluc-agent fork, not the upstream repository")
 
 
-def options(args, values, switches):
-    positional, parsed = [], {}
+def parse_options(args, values, switches, strict=True):
+    positional, parsed, pairs = [], {}, []
     index = 0
     while index < len(args):
         arg = args[index]
@@ -28,21 +52,132 @@ def options(args, values, switches):
         if not arg.startswith("-"):
             positional.append(arg)
             continue
+        if arg == "--" and not strict:
+            positional.extend(args[index:])
+            break
         key, separator, value = arg.partition("=")
         if arg.startswith("-") and not arg.startswith("--") and len(arg) > 2:
             key, separator, value = arg[:2], "=", arg[2:].removeprefix("=")
         if key in values:
             if not separator:
                 if index == len(args):
-                    deny(f"missing value for {key}")
+                    if strict:
+                        deny(f"missing value for {key}")
+                    continue
                 value = args[index]
                 index += 1
             parsed.setdefault(values[key], []).append(value)
-        elif key in switches and (not separator or value in {"true", "false"}):
-            continue
-        else:
+            pairs.append((key, values[key], value))
+        elif strict and not (key in switches and (not separator or value in {"true", "false"})):
             deny(f"unsupported or ambiguous option {key}")
+    return positional, parsed, pairs
+
+
+def options(args, values, switches):
+    positional, parsed, _ = parse_options(args, values, switches)
     return positional, parsed
+
+
+class StdinReader:
+    def __init__(self):
+        self.data = None
+
+    def read(self):
+        if self.data is None:
+            self.data = sys.stdin.read()
+        return self.data
+
+
+def closing_refs(body):
+    for prefix in CLOSING_PREFIX.finditer(body):
+        pos = prefix.end()
+        while True:
+            match = ISSUE_REF.match(body, pos)
+            if not match:
+                break
+            yield match
+            separator = REF_SEPARATOR.match(body, match.end())
+            if not separator:
+                break
+            pos = separator.end()
+
+
+def read_body_source(value, reader):
+    if not value.startswith("@"):
+        return value
+    path = value[1:]
+    if path == "-":
+        return reader.read()
+    try:
+        return Path(path).read_text()
+    except OSError as error:
+        print(f"gh cli wrapper: warning: could not read body source {path}: {error}; allowing PR body because standing status is unknown", file=sys.stderr)
+        return ""
+
+
+def check_closing_refs(backend, body, default_repo, cache):
+    for match in closing_refs(body):
+        if match.group(1):
+            owner, repo, number = match.group(1), match.group(2), match.group(3)
+        elif match.group(4):
+            owner, repo, number = match.group(4), match.group(5), match.group(6)
+        elif default_repo and "/" in default_repo:
+            owner, repo = default_repo.split("/", 1)
+            number = match.group(7)
+        else:
+            deny("PR body closing-links an issue with #N but no repository is known; use an explicit -R/--repo or the absolute issue URL")
+        key = (owner.lower(), repo.lower(), number)
+        if key not in cache:
+            proc = subprocess.run(
+                [backend, "api", f"repos/{owner}/{repo}/issues/{number}", "--jq", ".body"],
+                capture_output=True, text=True,
+            )
+            if proc.returncode:
+                detail = (proc.stderr or proc.stdout or "issue fetch failed").strip().replace("\n", " ")
+                print(f"gh cli wrapper: warning: could not fetch {owner}/{repo}#{number} to check standing status; allowing PR body because issue standing status is unknown: {detail}", file=sys.stderr)
+                cache[key] = ""
+            else:
+                cache[key] = proc.stdout
+        if STANDING_MARKER in cache[key]:
+            deny(f'PR body closing-links standing issue https://github.com/{owner}/{repo}/issues/{number} ("{STANDING_MARKER}"); use a plain absolute URL without a closing keyword (Fixes/Closes/Resolves).')
+
+
+def guard_pr_command(backend, args, reader):
+    positional, _, pairs = parse_options(args, PR_BODY_FLAGS, {}, strict=False)
+    repos = [value for key, _, value in pairs if key in {"-R", "--repo"}]
+    repo = repos[0] if repos else None
+    if repo:
+        repo = re.sub(r"^https?://github\.com/", "", repo, flags=re.IGNORECASE)
+    if not repo:
+        for selector in positional:
+            match = re.fullmatch(r"https?://github\.com/([^/]+/[^/]+)/pull/[0-9]+", selector, re.IGNORECASE)
+            if match:
+                repo = match.group(1)
+                break
+    cache = {}
+    for key, _, value in pairs:
+        if key in {"-b", "--body"}:
+            check_closing_refs(backend, value, repo, cache)
+        elif key in {"-F", "--body-file"}:
+            check_closing_refs(backend, read_body_source(value, reader), repo, cache)
+
+
+def guard_api_command(backend, args, owner, repo, reader):
+    _, _, pairs = parse_options(args, API_BODY_FLAGS, {}, strict=False)
+    cache = {}
+    default_repo = f"{owner}/{repo}"
+    for key, _, value in pairs:
+        if key in {"-f", "--raw-field", "-F", "--field"}:
+            name, separator, body = value.partition("=")
+            if separator and name == "body":
+                check_closing_refs(backend, read_body_source(body, reader), default_repo, cache)
+        elif key == "--input":
+            try:
+                payload = json.loads(read_body_source(value, reader))
+            except ValueError:
+                continue
+            if isinstance(payload, dict) and isinstance(payload.get("body"), str):
+                check_closing_refs(backend, payload["body"], default_repo, cache)
 
 
 def validate_pr(args):
@@ -134,7 +269,7 @@ def validate_api(args):
     path = path.rstrip("/")
     if path.lower() == "graphql":
         validate_graphql(parsed)
-        return
+        return None
     if not re.fullmatch(r"[A-Za-z0-9_{}.-]+(?:/[A-Za-z0-9_{}.-]+)*", path) or any(
         part in {".", ".."} for part in path.split("/")
     ):
@@ -157,12 +292,13 @@ def validate_api(args):
                 and parts[3].lower() == "actions"
                 and parts[-1].lower() == "dispatches"
             ):
-                return
+                return method, path
             if len(parts) < 3:
                 deny("REST mutations require an owned repos/OWNER/REPO endpoint")
             owned_repo("/".join(parts[1:3]))
         else:
             deny("REST mutations require an owned repos/OWNER/REPO endpoint")
+    return method, path
 
 
 def validate_graphql(parsed):
@@ -209,10 +345,26 @@ def main():
         deny("configured alias execution is disabled; use the builtin command explicitly")
     if os.environ.get("GH_HOST", "github.com").lower() != "github.com":
         deny("only github.com is supported")
+    reader = StdinReader()
     if args[0] == "pr":
         validate_pr(args[1:])
+        if args[1] in {"create", "new", "edit"}:
+            guard_pr_command(backend, args[1:], reader)
     elif args[0] == "api":
-        validate_api(args[1:])
+        api_target = validate_api(args[1:])
+        if api_target:
+            method, path = api_target
+            parts = path.split("/")
+            pr_create = (method == "POST" and len(parts) == 4
+                         and parts[0].lower() == "repos" and parts[3].lower() == "pulls")
+            pr_patch = (method == "PATCH" and len(parts) == 5
+                        and parts[0].lower() == "repos" and parts[3].lower() == "pulls"
+                        and parts[4].isdigit())
+            if pr_create or pr_patch:
+                guard_api_command(backend, args[1:], parts[1], parts[2], reader)
+    if reader.data is not None:
+        proc = subprocess.run([backend, *args], input=reader.data, text=True)
+        sys.exit(proc.returncode)
     os.execv(backend, [backend, *args])
 
 

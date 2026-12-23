@@ -236,7 +236,7 @@ def test_fallback_push_is_limited_to_validated_target_repository():
     push = workflow[workflow.index("- name: Ensure work is pushed") : workflow.index("- name: Emit loop-termination metrics")]
     assert 'repo_dir="$GITHUB_WORKSPACE"' in push
     assert 'repo_slug" == "$GITHUB_REPOSITORY"' in push
-    assert 'git -C "$repo_dir" remote get-url origin' in push
+    assert 'git -C "$repo_dir" config --get remote.origin.url' in push
     assert 'find "$GITHUB_WORKSPACE"' not in push
     assert 'git push -u origin' in push
 

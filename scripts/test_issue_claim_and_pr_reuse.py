@@ -197,12 +197,12 @@ def test_existing_target_gated_steps_keep_their_conditions():
 def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False, open_pr_reuse=""):
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        repositories = repositories or [("workspace", branch, None)]
+        repositories = repositories or [("workspace", branch, f"https://github.com/{GITHUB_REPOSITORY}.git")]
         workspaces = []
-        for repository in repositories:
+        for repository in repositories[:1]:
             name, repository_branch, remote_url, *push_urls = repository
-            workspace = root / name
-            remote = root / f"{name}.git"
+            workspace = root
+            remote = root / "target.git"
             subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
             subprocess.run(["git", "init", str(workspace)], check=True, capture_output=True)
             subprocess.run(["git", "-C", str(workspace), "config", "user.email", "test@example.com"], check=True)
@@ -214,18 +214,25 @@ def _run_push_step(branch=None, detached=False, repositories=None, fail_first_pu
             subprocess.run(["git", "-C", str(workspace), "remote", "add", "origin", remote_url or str(remote)], check=True)
             if remote_url:
                 push_url = push_urls[0] if push_urls else remote_url
-                subprocess.run(["git", "-C", str(workspace), "remote", "set-url", "--push", "origin", push_url], check=True)
+                if push_urls:
+                    subprocess.run(["git", "-C", str(workspace), "remote", "set-url", "--push", "origin", push_url], check=True)
                 subprocess.run(
                     [
                         "git",
                         "-C",
                         str(workspace),
                         "config",
+                        "--replace-all",
                         f"url.file://{remote}.insteadOf",
                         f"https://x-access-token:token-under-test@{push_url.removeprefix('https://')}",
                     ],
                     check=True,
                 )
+                if push_url != remote_url:
+                    subprocess.run(
+                        ["git", "-C", str(workspace), "config", "--add", f"url.file://{remote}.insteadOf", push_url],
+                        check=True,
+                    )
             if repository_branch:
                 subprocess.run(["git", "-C", str(workspace), "checkout", "-b", repository_branch], check=True, capture_output=True)
             (workspace / "tracked.txt").write_text("after\n")
@@ -247,10 +254,13 @@ exec {shutil.which('git')} \"$@\"
             )
             git_shim.chmod(0o755)
             extra_env["PATH"] = f"{root}{os.pathsep}{os.environ['PATH']}"
+        target_url = push_urls[0] if push_urls else remote_url
+        target_slug = target_url.removeprefix("https://github.com/").removesuffix(".git")
         environment = {
             "GITHUB_WORKSPACE": str(root),
             "GITHUB_RUN_ID": "12345",
             "OPEN_PRS_REUSE": open_pr_reuse,
+            "GITHUB_REPOSITORY": target_slug or GITHUB_REPOSITORY,
         }
         environment.update(extra_env)
         result, outputs, _ = _run(_step_body("Ensure work is pushed"), extra_env=environment)
@@ -334,7 +344,7 @@ def test_push_step_uses_generated_branch_for_main_and_detached_work():
         assert "branch_name=agent-run/99-12345" in outputs
 
 
-def test_push_step_tracks_distinct_branches_per_repository():
+def test_push_step_only_considers_the_target_checkout():
     result, outputs, pushed, _ = _run_push_step(
         repositories=[
             ("repo-a", "feature/repo-a", "https://github.com/bacluc-agent/repo-a.git"),
@@ -346,10 +356,11 @@ def test_push_step_tracks_distinct_branches_per_repository():
         ),
     )
     assert result.returncode == 0, result.stderr
-    assert "feature/repo-a" in pushed and "feature/repo-b" in pushed
+    assert "feature/repo-a" in pushed
+    assert "feature/repo-b" not in pushed
     assert "pushed_branches<<EOF" in outputs
     assert "bacluc-agent/repo-a|feature/repo-a" in outputs
-    assert "bacluc-agent/repo-b|feature/repo-b" in outputs
+    assert "bacluc-agent/repo-b|feature/repo-b" not in outputs
     assert "branch_name=feature/repo-a" in outputs
 
 

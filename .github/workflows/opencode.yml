@@ -118,6 +118,9 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
+    concurrency:
+      group: opencode-issue-${{ inputs.issue_number || github.run_id }}
+      cancel-in-progress: false
     timeout-minutes: 130
     env:
       GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
@@ -238,24 +241,17 @@ jobs:
       - name: Claim the issue for this run
         id: claim-issue
         if: steps.target-issue.outputs.issue_number != '' && github.event_name == 'workflow_dispatch' && env.AGENT == 'coordinator' && steps.run-start-comment.outputs.comment_id != ''
-        continue-on-error: true
         shell: bash
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          # The standing manager skips labelled issues: this label is the dedup
-          # signal the standing dispatch path never had (only hourly set it).
-          if ! gh label create agent-running -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Claimed by a running agent dispatch' --force >/dev/null 2>&1; then
-            printf '::warning::could not ensure the agent-running label exists; the claim may not apply\n'
-          fi
-          if gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --add-label agent-running; then
-            printf 'Claimed issue #%s with agent-running.\n' "$ISSUE_NUMBER"
-            echo "claimed=true" >> "$GITHUB_OUTPUT"
-          else
-            printf '::warning::could not claim issue #%s; running unclaimed\n' "$ISSUE_NUMBER"
-          fi
+          claim_label="agent-running-${GITHUB_RUN_ID}"
+          gh label create "$claim_label" -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Claimed by a running agent dispatch' --force >/dev/null
+          gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --add-label "$claim_label"
+          printf 'Claimed issue #%s with %s.\n' "$ISSUE_NUMBER" "$claim_label"
+          printf 'claimed=true\n' >> "$GITHUB_OUTPUT"
 
       - name: Check model availability
         id: model-availability
@@ -656,6 +652,7 @@ jobs:
 
       - name: Run coordinator
         id: coordinator
+        if: steps.claim-issue.outcome == 'success' && steps.claim-issue.outputs.claimed == 'true'
         shell: bash
         env:
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
@@ -1242,8 +1239,9 @@ jobs:
           # separate hourly-issue.yml release job cannot.
           # shortcut: a claim still leaks if the runner itself dies; upgrade path is a
           # run-scoped label plus an expiry scanner (see hourly-issue.yml:32-35).
-          if ! gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --remove-label agent-running; then
-            printf '::warning::could not remove agent-running from #%s; it stays claimed until unlabelled by hand\n' "$ISSUE_NUMBER"
+          claim_label="agent-running-${GITHUB_RUN_ID}"
+          if ! gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --remove-label "$claim_label"; then
+            printf '::warning::could not remove %s from #%s; it stays claimed until unlabelled by hand\n' "$claim_label" "$ISSUE_NUMBER"
           else
-            printf 'Released the agent-running claim on #%s.\n' "$ISSUE_NUMBER"
+            printf 'Released the %s claim on #%s.\n' "$claim_label" "$ISSUE_NUMBER"
           fi

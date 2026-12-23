@@ -631,25 +631,6 @@ jobs:
             printf 'No open PRs found for issue #%s.\n' "$ISSUE_NUMBER"
           fi
 
-      - name: Ensure progress comment
-        if: steps.target-issue.outputs.issue_number != ''
-        continue-on-error: true
-        id: run-start-comment
-        shell: bash
-        env:
-          ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
-          GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-          MODEL: ${{ steps.select-model.outputs.model }}
-        run: |
-          printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          python3 "$RUNNER_TEMP/agent-runner/scripts/update_progress_comment.py" \
-            --issue "$ISSUE_NUMBER" \
-            --repo "$ISSUE_REPOSITORY" \
-            --model "$MODEL" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --mode ensure \
-            --github-output "$GITHUB_OUTPUT"
-
       - name: Validate selected model
         if: steps.select-model.outcome == 'success'
         shell: bash

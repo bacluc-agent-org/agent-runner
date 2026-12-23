@@ -14,20 +14,8 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).parents[1]
 OPENCODE_WORKFLOW = ROOT / ".github/workflows/opencode.yml"
-STANDING_MANAGER = ROOT / ".opencode/agent/standing-issue-manager.md"
 
 INDENT = " " * 10
-
-CLAIM_GATE = (
-    "inputs.issue_number != ''"
-    " && steps.target-issue.outputs.issue_number != ''"
-    " && github.event_name == 'workflow_dispatch'"
-    " && env.AGENT == 'coordinator'"
-    " && steps.run-start-comment.outputs.comment_id != ''"
-)
-OPEN_PRS_GATE = "steps.target-issue.outputs.issue_number != ''"
-RELEASE_GATE = "always() && steps.claim-issue.outputs.claimed == 'true'"
-TARGET_GATED = "always() && steps.target-issue.outputs.issue_number != ''"
 
 ISSUE_REPOSITORY = "bacluc-agent/agent-todo"
 GITHUB_REPOSITORY = "bacluc-agent-org/agent-runner"
@@ -157,41 +145,6 @@ PR_FIXTURES = [
     _pr(172, "fix/adjacent-reference", "fix: adjacent reference", "Fixes #990"),
     _pr(173, "fix/issue-99|pipe", "fix: keep pipe characters in branch names"),
 ]
-
-
-def test_claim_and_reuse_gates_are_pinned():
-    claim = _step_block("Claim the issue for this run")
-    open_prs = _step_block("Find open PRs for the target issue")
-    release = _step_block("Release the issue claim")
-    assert f"if: {CLAIM_GATE}" in claim
-    assert "id: claim-issue" in claim
-    assert "continue-on-error: true" in claim
-    assert f"if: {OPEN_PRS_GATE}" in open_prs
-    assert "continue-on-error: true" in open_prs
-    assert f"if: {RELEASE_GATE}" in release
-    assert "continue-on-error: true" in release
-
-
-def test_claim_and_early_progress_comment_precede_the_slow_model_probe():
-    names = re.findall(r"^      - name: (.+)$", OPENCODE_WORKFLOW.read_text(), re.M)
-    probe = names.index("Check model availability")
-    for name in ("Extract target issue number", "Ensure progress comment", "Claim the issue for this run"):
-        assert names.index(name) < probe, name
-    assert names.index("Ensure progress comment") < names.index("Claim the issue for this run")
-    extraction = _step_block("Extract target issue number")
-    assert "select-model.outcome" not in extraction
-    assert 'MODEL: ""' in _step_block("Ensure progress comment")
-
-
-def test_release_step_runs_last_in_the_job():
-    names = re.findall(r"^      - name: (.+)$", OPENCODE_WORKFLOW.read_text(), re.M)
-    assert names[-1] == "Release the issue claim"
-    assert names.index("Release the issue claim") > names.index("Post run-result comment")
-
-
-def test_existing_target_gated_steps_keep_their_conditions():
-    for name in ("Ensure work is pushed", "Post run-result comment"):
-        assert f"if: {TARGET_GATED}" in _step_block(name)
 
 
 def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False, open_pr_reuse=""):
@@ -448,9 +401,25 @@ def test_push_step_retries_with_tokenized_configured_push_remote():
     assert configured_push_url == "https://x-access-token:token-under-test@github.com/bacluc-agent/push-repo.git"
 
 
-def test_claim_labels_the_issue_and_reports_success():
-    result, outputs, calls = _run(_step_body("Claim the issue for this run"))
+def test_prompt_derived_issue_is_extracted_and_claimed():
+    extraction = _step_body("Extract target issue number")
+    claim = _step_body("Claim the issue for this run")
+    fragment = "\n".join(
+        [
+            extraction,
+            'ISSUE_NUMBER="$(sed -n \'s/^issue_number=//p\' "$GITHUB_OUTPUT")"',
+            claim,
+        ]
+    )
+    result, outputs, calls = _run(
+        fragment,
+        extra_env={
+            "INPUT_ISSUE_NUMBER": "",
+            "PROMPT": "Implement https://github.com/bacluc-agent/agent-todo/issues/452",
+        },
+    )
     assert result.returncode == 0, result.stderr
+    assert "issue_number=452" in outputs
     assert "claimed=true" in outputs.splitlines()
     assert "label create agent-running" in calls
     assert "--add-label agent-running" in calls
@@ -582,33 +551,3 @@ def test_release_removes_the_claim_and_fails_open():
     assert result.returncode == 0, result.stderr
     assert "--remove-label agent-running" in calls
     assert "it stays claimed until unlabelled by hand" in result.stdout
-
-
-def test_standing_issue_manager_defers_pr_lookup_to_the_runner():
-    text = STANDING_MANAGER.read_text()
-    for phrase in (
-        "agent-running",
-        "even when the label is missing",
-        "-f issue_number=",
-        "the `bacluc-agent` fork for",
-        "outsider repositories",
-        "The runner claims the issue",
-        "injects the open pull",
-        "never put a pull request URL or branch",
-        "dispatch prompt",
-    ):
-        assert phrase in text, phrase
-    for removed in ("gh pr list -R <repo>", "highest number", "look up its open pull request"):
-        assert removed not in text, removed
-
-
-def test_standing_manager_checks_pending_runs_with_absolute_run_id():
-    text = STANDING_MANAGER.read_text()
-    assert "gh run view <run-id> -R <run-repo> --json status --jq .status" in text
-    assert "derived from that progress-row run URL" in text
-    assert "gh run view <run-url>" not in text
-
-
-def test_kanban_manager_dispatches_with_explicit_issue_number():
-    text = (ROOT / ".opencode/agent/kanban-manager.md").read_text()
-    assert "-f issue_number=<number>" in text

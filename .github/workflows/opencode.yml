@@ -237,7 +237,7 @@ jobs:
 
       - name: Claim the issue for this run
         id: claim-issue
-        if: inputs.issue_number != '' && steps.target-issue.outputs.issue_number != '' && github.event_name == 'workflow_dispatch' && env.AGENT == 'coordinator' && steps.run-start-comment.outputs.comment_id != ''
+        if: steps.target-issue.outputs.issue_number != '' && github.event_name == 'workflow_dispatch' && env.AGENT == 'coordinator' && steps.run-start-comment.outputs.comment_id != ''
         continue-on-error: true
         shell: bash
         env:
@@ -1230,7 +1230,7 @@ jobs:
           fi
 
       - name: Release the issue claim
-        if: always() && steps.claim-issue.outputs.claimed == 'true'
+        if: always() && steps.target-issue.outputs.issue_number != '' && steps.claim-issue.outputs.claimed == 'true'
         continue-on-error: true
         shell: bash
         env:

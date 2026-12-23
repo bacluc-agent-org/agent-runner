@@ -168,12 +168,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         comment = find_comment(args.issue, args.repo)
         if comment is None:
-            lines = template
             if args.mode == "finish":
                 print(
-                    "warning: no progress comment found; creating it from the template",
+                    "warning: no progress comment found; finish mode will not create one",
                     file=sys.stderr,
                 )
+                return 1
+            lines = template
         else:
             lines = (comment.get("body") or "").split("\n")
         upsert_row(

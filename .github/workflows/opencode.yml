@@ -651,7 +651,6 @@ jobs:
               raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
           PY
 
-
       - name: Run coordinator
         id: coordinator
         shell: bash
@@ -990,12 +989,10 @@ jobs:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           OPEN_PRS_REUSE: ${{ steps.open-prs.outputs.pr_reuse }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
-          RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
-          RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          BRANCH_NAME="${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}"
+          BRANCH_NAME="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
           PUSHED_BRANCHES=""
@@ -1013,36 +1010,49 @@ jobs:
             [[ -n "$repo" && -n "$branch" ]] && grep -Fxq -- "${repo}"$'\t'"${branch}" <<< "$open_pr_reuse"
           }
 
-          repo_dir="$GITHUB_WORKSPACE"
-          [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
-          remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
-          repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
-          [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || {
-            printf 'Refusing to push unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
-            exit 1
-          }
-          cd "$repo_dir"
-
+          # Find all git repos in the workspace (including subdirs)
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
+          repo_dir="$GITHUB_WORKSPACE"
+          while IFS= read -r gitdir; do
+            repo_dir="$(dirname "$gitdir")"
+            cd "$repo_dir"
 
-          # Remember where the coordinator left its work, so the run-result
-          # comment can point at it even when there is nothing left to push.
-          current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
-            WORK_BRANCH="$current_branch"
-          fi
+            remote_url=$(git remote get-url origin 2>/dev/null || true)
+            push_url=$(git config --get remote.origin.pushurl 2>/dev/null || true)
+            push_url="${push_url:-$remote_url}"
+            remote_slug="$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"
+            repo_slug="$remote_slug"
+            [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || { printf 'Refusing to push unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2; exit 1; }
 
-          # Check if there are any changes to commit
-          if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
-            printf 'No changes in %s\n' "$repo_dir"
-          else
-            git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
+            # Remember where the coordinator left its work, so the run-result
+            # comment can point at it even when there is nothing left to push.
+            current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+            work_branch="$BRANCH_NAME"
+            reusable=false
+            if [[ "$current_branch" != "HEAD" && "$current_branch" != "main" ]] && is_reusable_branch "$remote_slug" "$current_branch"; then
+              work_branch="$current_branch"
+              reusable=true
+            fi
+            printf 'Branch reuse check: repo=%s branch=%s reusable=%s\n' "$remote_slug" "$current_branch" "$reusable"
+
+            # Check if there are any changes to commit
+            if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
+              printf 'No changes in %s\n' "$repo_dir"
+              if [[ "$reusable" == true && -z "$REUSED_BRANCH" ]]; then
+                REUSED_BRANCH="$work_branch"
+              fi
+              cd - >/dev/null
+              continue
+            fi
+
+            if [[ "$work_branch" == "$BRANCH_NAME" ]]; then
+              git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
+            fi
             git add -A
             git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true
-            git push -u origin "$BRANCH_NAME" 2>/dev/null || {
-
+            git push -u origin "$work_branch" 2>/dev/null || {
               # If origin push fails, try with token
               token_url="${push_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
               git remote set-url --push origin "$token_url"
@@ -1053,9 +1063,10 @@ jobs:
             fi
             PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${work_branch})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
-            PUSHED_SLUGS="${PUSHED_SLUGS}$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')\n"
-          fi
-
+            PUSHED_SLUGS="${PUSHED_SLUGS}${remote_slug}\n"
+            PUSHED_BRANCHES="${PUSHED_BRANCHES}${remote_slug}|${work_branch}\n"
+            cd - >/dev/null
+          done < <(printf '%s/.git\n' "$GITHUB_WORKSPACE")
 
           if [[ -n "$PUSHED_REPOS" ]]; then
             printf 'Pushed branches:\n%b' "$PUSHED_REPOS"
@@ -1074,11 +1085,8 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No changes to push.\n'
-            if [[ "$RECONCILED_PRESERVE" == true ]]; then
-              echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
-            elif [[ -n "$WORK_BRANCH" ]]; then
-              echo "branch_name=${WORK_BRANCH}" >> "$GITHUB_OUTPUT"
-
+            if [[ -n "$REUSED_BRANCH" ]]; then
+              echo "branch_name=${REUSED_BRANCH}" >> "$GITHUB_OUTPUT"
             fi
           fi
           printf '::%s::\n' "$stop_token"
@@ -1109,14 +1117,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           MODEL: ${{ steps.select-model.outputs.model }}
-          COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}
-          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
-          RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
+          COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status }}
+          COORDINATOR_TEE_STATUS: ${{ steps.coordinator.outputs.coordinator_tee_status }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
           PUSHED_SLUGS: ${{ steps.push-work.outputs.pushed_slugs }}
           PUSHED_BRANCHES: ${{ steps.push-work.outputs.pushed_branches }}
+          RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -1138,11 +1146,32 @@ jobs:
             esac
           fi
 
-          # Check for an existing PR in the fixed target repository.
+          # Check for an existing PR in every repo this run pushed to, not just this one.
+          # ponytail: 34 repos scanned per run, cache the repo list in an artifact if this shows up in run times
           PR_URL=""
-          if [[ -n "${BRANCH:-}" ]]; then
-            PR_URL=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
-
+          URLS=""
+          if [[ -n "${PUSHED_BRANCHES:-}" ]]; then
+            while IFS='|' read -r repo branch; do
+              [[ -n "$repo" && -n "$branch" ]] || continue
+              url=$(gh pr list -R "$repo" --head "$branch" --json url --jq '.[0].url' 2>/dev/null || true)
+              if [[ -n "$url" && "$url" != "null" ]]; then
+                URLS="${URLS:+$URLS$'\n'}$url"
+              fi
+            done <<< "$PUSHED_BRANCHES"
+          fi
+          if [[ -z "$URLS" && -n "${BRANCH:-}" ]]; then
+            if [[ -n "${PUSHED_SLUGS:-}" ]]; then
+              SLUGS="$PUSHED_SLUGS"
+            else
+              SLUGS=$(gh repo list bacluc-agent --limit 200 --json nameWithOwner --jq '.[].nameWithOwner' 2>/dev/null || true)
+            fi
+            while IFS= read -r repo; do
+              [[ -n "$repo" ]] || continue
+              url=$(gh pr list -R "$repo" --head "$BRANCH" --json url --jq '.[0].url' 2>/dev/null || true)
+              if [[ -n "$url" && "$url" != "null" ]]; then
+                URLS="${URLS:+$URLS$'\n'}$url"
+              fi
+            done < <(printf '%s\n' "$GITHUB_REPOSITORY" "$SLUGS" | sort -u)
           fi
           PR_URL="${URLS//$'\n'/ }"
 
@@ -1157,18 +1186,16 @@ jobs:
 
           new_comment_needed="false"
           progress_baseline=""
+          actor=""
           if [[ -n "${COMMENT_ID:-}" ]]; then
             actor=$(gh api user --jq .login)
             bot_comment_updated=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.updated_at // .created_at' 2>/dev/null || echo '')
             progress_baseline="$bot_comment_updated"
             last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .createdAt // \"none\"" 2>/dev/null || echo 'none')
-            if [[ -n "$last_human_comment" && "$last_human_comment" != "none" && -n "$bot_comment_updated" ]]; then
-              if [[ "$last_human_comment" > "$progress_baseline" ]]; then
-                new_comment_needed="true"
-              fi
+            if [[ -n "$last_human_comment" && "$last_human_comment" != "none" && -n "$bot_comment_updated" && "$last_human_comment" > "$progress_baseline" ]]; then
+              new_comment_needed="true"
             fi
           fi
-
 
           # The runner owns the single progress comment: the script replaces this run's
           # row and the Open PR line. Never append a free-form run report to the issue.
@@ -1185,12 +1212,13 @@ jobs:
             --github-output "$GITHUB_OUTPUT" \
             || printf 'warning: could not update the progress comment\n' >&2
 
-
           if [[ -n "${COMMENT_ID:-}" ]]; then
             last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .createdAt // \"none\"" 2>/dev/null || echo 'none')
             new_comment_needed="false"
-            if [[ -n "$progress_baseline" && -n "$last_human_comment" && "$last_human_comment" != "none" && "$last_human_comment" > "$progress_baseline" ]]; then
+            if [[ -n "$progress_baseline" && -n "$last_human_comment" && "$last_human_comment" != "none" ]]; then
+              if [[ "$last_human_comment" > "$progress_baseline" ]]; then
               new_comment_needed="true"
+              fi
             fi
           fi
 

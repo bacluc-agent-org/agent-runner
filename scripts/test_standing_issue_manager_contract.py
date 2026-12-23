@@ -21,46 +21,84 @@ EXPECTED_LIST_ARGS = [
     "--json",
     "number,title,labels,url",
 ]
-MUTATING_PREFIXES = (
-    ("issue", "create"),
-    ("issue", "edit"),
-    ("project",),
-    ("workflow", "run"),
-    ("api",),
-)
+CREATE_ARGS = [
+    "issue",
+    "create",
+    "-R",
+    ISSUE_REPOSITORY,
+    "--title",
+    TITLE,
+    "--body",
+    "standing issue",
+]
 
 
-def discover_issue(gh, repository, title):
-    result = subprocess.run(
+def discover_or_create(gh, repository, title):
+    list_args = [
+        gh,
+        "issue",
+        "list",
+        "-R",
+        repository,
+        "--state",
+        "open",
+        "--search",
+        f"{title} in:title",
+        "--json",
+        "number,title,labels,url",
+    ]
+    try:
+        result = subprocess.run(
+            list_args,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            env={**os.environ, "GH_LOG": str(Path(gh).with_name("gh.log"))},
+        )
+        issues = json.loads(result.stdout)
+        if not isinstance(issues, list):
+            return None
+        for issue in issues:
+            if (
+                not isinstance(issue, dict)
+                or not isinstance(issue.get("number"), int)
+                or not isinstance(issue.get("title"), str)
+                or not isinstance(issue.get("labels"), list)
+                or not isinstance(issue.get("url"), str)
+            ):
+                return None
+    except (json.JSONDecodeError, OSError, subprocess.SubprocessError):
+        return None
+
+    for issue in issues:
+        if issue["title"] == title:
+            return issue
+
+    subprocess.run(
         [
             gh,
             "issue",
-            "list",
+            "create",
             "-R",
             repository,
-            "--state",
-            "open",
-            "--search",
-            f"{title} in:title",
-            "--json",
-            "number,title,labels,url",
+            "--title",
+            title,
+            "--body",
+            "standing issue",
         ],
         check=True,
         capture_output=True,
         text=True,
         env={**os.environ, "GH_LOG": str(Path(gh).with_name("gh.log"))},
     )
-    for issue in json.loads(result.stdout):
-        if issue["title"] == title:
-            return issue
-    return None
+    return "created"
 
 
 class StandingIssueManagerContractTest(unittest.TestCase):
-    def make_fake_gh(self, issues):
-        directory = Path(tempfile.mkdtemp())
-        output = directory / "issues.json"
-        output.write_text(json.dumps(issues), encoding="utf-8")
+    def make_fake_gh(self, directory, output, list_exit=0):
+        output_path = directory / "issues.out"
+        output_path.write_text(output, encoding="utf-8")
         gh = directory / "gh"
         gh.write_text(
             """#!/usr/bin/env python3
@@ -73,58 +111,98 @@ pathlib.Path(os.environ["GH_LOG"]).open("a", encoding="utf-8").write(
     json.dumps(sys.argv[1:]) + "\\n"
 )
 if sys.argv[1:] == %r:
-    print(pathlib.Path(%r).read_text(encoding="utf-8"))
+    print(pathlib.Path(%r).read_text(encoding="utf-8"), end="")
+    raise SystemExit(%d)
+if sys.argv[1:] == %r:
+    print("https://github.com/bacluc-agent/agent-todo/issues/99")
     raise SystemExit(0)
 raise SystemExit(2)
 """
-            % (EXPECTED_LIST_ARGS, str(output)),
+            % (EXPECTED_LIST_ARGS, str(output_path), list_exit, CREATE_ARGS),
             encoding="utf-8",
         )
         gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
-        return directory, gh
+        return gh
 
-    def read_calls(self, directory):
-        log = directory / "gh.log"
-        return [json.loads(line) for line in log.read_text().splitlines()]
+    def run_case(self, output, list_exit=0):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            gh = self.make_fake_gh(directory, output, list_exit)
+            selected = discover_or_create(str(gh), ISSUE_REPOSITORY, TITLE)
+            log = directory / "gh.log"
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            return selected, calls
 
-    def assert_no_mutations(self, calls):
-        self.assertFalse(
-            [
-                call
-                for call in calls
-                if any(call[: len(prefix)] == list(prefix) for prefix in MUTATING_PREFIXES)
-            ]
-        )
-
-    def test_reuses_first_exact_match_and_makes_no_mutating_calls(self):
-        issues = [
-            {"number": 11, "title": f"{TITLE} later", "labels": [], "url": "url/11"},
-            {"number": 12, "title": TITLE, "labels": [], "url": "url/12"},
-            {"number": 13, "title": TITLE, "labels": [], "url": "url/13"},
+    def assert_no_forbidden_mutations(self, calls):
+        forbidden = [
+            call
+            for call in calls
+            if call[:2] == ["issue", "comment"]
+            or call[:2] == ["issue", "edit"]
+            or call[:2] == ["workflow", "run"]
+            or call[:1] == ["project"]
+            or call[:1] == ["api"]
+            or any("agent-progress" in argument for argument in call)
         ]
-        directory, gh = self.make_fake_gh(issues)
+        self.assertEqual(forbidden, [])
 
-        selected = discover_issue(str(gh), ISSUE_REPOSITORY, TITLE)
+    def issue(self, number, title):
+        return {"number": number, "title": title, "labels": [], "url": f"url/{number}"}
+
+    def test_reuses_first_exact_match_in_original_order(self):
+        selected, calls = self.run_case(
+            json.dumps(
+                [
+                    self.issue(11, f"{TITLE} later"),
+                    self.issue(12, TITLE),
+                    self.issue(13, TITLE),
+                ]
+            )
+        )
 
         self.assertEqual(selected["number"], 12)
-        calls = self.read_calls(directory)
         self.assertEqual(calls, [EXPECTED_LIST_ARGS])
-        self.assert_no_mutations(calls)
+        self.assert_no_forbidden_mutations(calls)
 
-    def test_no_exact_match_decides_to_create_without_creating(self):
-        directory, gh = self.make_fake_gh(
-            [
-                {"number": 11, "title": f"{TITLE} later", "labels": [], "url": "url/11"},
-                {"number": 12, "title": "A different standing issue", "labels": [], "url": "url/12"},
-            ]
+    def test_rejects_near_match_and_creates_once(self):
+        selected, calls = self.run_case(
+            json.dumps([self.issue(11, f"{TITLE} later"), self.issue(12, TITLE.lower())])
         )
 
-        selected = discover_issue(str(gh), ISSUE_REPOSITORY, TITLE)
+        self.assertEqual(selected, "created")
+        self.assertEqual(calls, [EXPECTED_LIST_ARGS, CREATE_ARGS])
+        self.assert_no_forbidden_mutations(calls)
+
+    def test_creates_once_for_empty_and_nonmatching_lists(self):
+        for issues in ([], [self.issue(11, "A different standing issue")]):
+            with self.subTest(issues=issues):
+                selected, calls = self.run_case(json.dumps(issues))
+                self.assertEqual(selected, "created")
+                self.assertEqual(calls, [EXPECTED_LIST_ARGS, CREATE_ARGS])
+                self.assert_no_forbidden_mutations(calls)
+
+    def test_does_not_create_when_list_fails(self):
+        selected, calls = self.run_case("[]", list_exit=1)
 
         self.assertIsNone(selected)
-        calls = self.read_calls(directory)
         self.assertEqual(calls, [EXPECTED_LIST_ARGS])
-        self.assert_no_mutations(calls)
+        self.assert_no_forbidden_mutations(calls)
+
+    def test_does_not_create_when_list_is_malformed(self):
+        selected, calls = self.run_case("[")
+
+        self.assertIsNone(selected)
+        self.assertEqual(calls, [EXPECTED_LIST_ARGS])
+        self.assert_no_forbidden_mutations(calls)
+
+    def test_does_not_create_when_list_is_truncated(self):
+        selected, calls = self.run_case(
+            json.dumps([{"number": 11, "title": TITLE, "labels": []}])
+        )
+
+        self.assertIsNone(selected)
+        self.assertEqual(calls, [EXPECTED_LIST_ARGS])
+        self.assert_no_forbidden_mutations(calls)
 
 
 if __name__ == "__main__":

@@ -49,9 +49,11 @@ export const readSnapshot = async (
   if (!path) return {};
   try {
     const value: unknown = JSON.parse(await readFile(path, "utf8"));
-    return value !== null && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, CacheRecord>)
-      : {};
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(([, entry]) => validRecord(entry)),
+    ) as Record<string, CacheRecord>;
   } catch {
     return {};
   }
@@ -80,6 +82,22 @@ type Mutation = {
   body?: string;
   body_unknown?: boolean;
   resource?: string;
+};
+
+const validRecord = (value: unknown): value is CacheRecord => {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const entry = value as Partial<CacheRecord>;
+  return (
+    typeof entry.stdout === "string" &&
+    Number.isInteger(entry.returncode) &&
+    typeof entry.cached_at === "string" &&
+    Number.isFinite(Date.parse(entry.cached_at)) &&
+    typeof entry.ttl_seconds === "number" &&
+    Number.isFinite(entry.ttl_seconds) &&
+    Number.isInteger(entry.ttl_seconds) &&
+    entry.ttl_seconds >= 0
+  );
 };
 
 const ttl = (): number => {
@@ -227,9 +245,10 @@ const readIssue = async (
   if (result.status) return {};
   try {
     const value: unknown = JSON.parse(result.stdout.toString("utf8"));
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, CacheRecord>)
-      : {};
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value).filter(([, entry]) => validRecord(entry)),
+    ) as Record<string, CacheRecord>;
   } catch {
     return {};
   }
@@ -296,6 +315,7 @@ const readBody = (args: string[]): { body?: string; unknown: boolean } => {
     if (value === undefined) continue;
     if (value === "-" || value.endsWith("=@-")) return { unknown: true };
     const body = value.startsWith("body=") ? value.slice(5) : value;
+    if (body.startsWith("@")) return { unknown: true };
     if (arg === "--body" || arg.startsWith("--body="))
       return { body, unknown: false };
     if (value.startsWith("body=")) return { body, unknown: false };
@@ -317,8 +337,9 @@ const mutation = (args: string[]): Mutation | undefined => {
         repoIndex >= 0 ? args[repoIndex + 1] : process.env.ISSUE_REPOSITORY;
       if (number && repo?.includes("/")) {
         const body = readBody(args.slice(2));
+        const kind = args[1] === "comment" ? "comment_create" : "issue_update";
         return {
-          kind: "issue_update",
+          kind,
           owner: repo.split("/")[0],
           repo: repo.split("/")[1],
           number,
@@ -355,6 +376,19 @@ const mutation = (args: string[]): Mutation | undefined => {
       owner: path[1],
       repo: path[2],
       comment_id: path[5],
+      ...body,
+    };
+  if (
+    path[3]?.toLowerCase() === "pulls" &&
+    path.length === 5 &&
+    ["PATCH", "PUT"].includes(method)
+  )
+    return {
+      kind: "issue_update",
+      owner: path[1],
+      repo: path[2],
+      number: path[4],
+      resource: "pr",
       ...body,
     };
   if (
@@ -410,8 +444,7 @@ const cacheable = (args: string[]): boolean => {
 
 const fresh = (entry: CacheRecord | undefined): boolean =>
   !!entry &&
-  typeof entry.stdout === "string" &&
-  Number.isInteger(entry.returncode) &&
+  validRecord(entry) &&
   Date.parse(entry.cached_at) + entry.ttl_seconds * 1000 > Date.now();
 const record = (stdout: Buffer, status: number): CacheRecord | undefined => {
   try {
@@ -472,23 +505,49 @@ const applyMutation = (
     }
     if (!Array.isArray(argv)) continue;
     const text = argv.join(" ").toLowerCase();
-    if (change.kind === "comment_create" && text.includes(`${prefix}issues/`))
+    const apiEndpoint =
+      argv[0] === "api" && typeof argv[1] === "string"
+        ? argv[1]
+            .replace(/^https:\/\/api\.github\.com\//, "")
+            .replace(/^\//, "")
+            .split("?")[0]
+            .replace(/\/$/, "")
+        : "";
+    const issueResource =
+      `repos/${change.owner}/${change.repo}/issues/${change.number}`.toLowerCase();
+    const prResource =
+      `repos/${change.owner}/${change.repo}/pulls/${change.number}`.toLowerCase();
+    const exactIssue =
+      apiEndpoint === issueResource ||
+      (argv[0] === "issue" &&
+        argv[1] === "view" &&
+        argv.includes(change.number ?? ""));
+    const exactPr =
+      apiEndpoint === prResource ||
+      (argv[0] === "pr" &&
+        argv[1] === "view" &&
+        argv.includes(change.number ?? ""));
+    const relatedList = text.includes("issue list") || text.includes("search ");
+    if (
+      change.kind === "comment_create" &&
+      (apiEndpoint === `${issueResource}/comments` ||
+        apiEndpoint ===
+          `repos/${change.owner}/${change.repo}/issues/comments`.toLowerCase() ||
+        (argv[0] === "issue" &&
+          argv[1] === "comment" &&
+          argv.includes(change.number ?? "")))
+    )
       delete result[cacheKey];
     if (change.kind === "issue_update") {
-      if (
-        text.includes(`${prefix}issues/${change.number}`) ||
-        text.includes(`issue view ${change.number}`) ||
-        text.includes(`pr view ${change.number}`)
-      ) {
+      if (exactIssue || exactPr) {
         if (change.body !== undefined)
           result[cacheKey] = record(Buffer.from(`${change.body}\n`), 0)!;
         else delete result[cacheKey];
-      } else if (text.includes("issue list") || text.includes("search "))
-        delete result[cacheKey];
+      } else if (relatedList) delete result[cacheKey];
     }
     if (
       change.kind === "comment_update" &&
-      text.includes(`${prefix}issues/comments/${change.comment_id}`)
+      apiEndpoint === `${prefix}issues/comments/${change.comment_id}`
     ) {
       if (change.body !== undefined)
         result[cacheKey] = record(Buffer.from(`${change.body}\n`), 0)!;
@@ -496,6 +555,61 @@ const applyMutation = (
     }
   }
   return result;
+};
+
+const purgeMutation = (
+  snapshot: Record<string, CacheRecord>,
+  change: Mutation,
+) =>
+  applyMutation(snapshot, { ...change, body: undefined, body_unknown: true });
+
+const readJournal = async (): Promise<
+  Array<{ mutation: Mutation; baseline: string }>
+> => {
+  const path = journalPath();
+  if (!path) return [];
+  try {
+    const lines = (await readFile(path, "utf8")).split("\n").filter(Boolean);
+    return lines.flatMap((line) => {
+      try {
+        const value = JSON.parse(line) as {
+          mutation?: Mutation;
+          baseline?: unknown;
+        };
+        return value.mutation && typeof value.baseline === "string"
+          ? [{ mutation: value.mutation, baseline: value.baseline }]
+          : [];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+};
+
+export const finalize = async (backend: string): Promise<void> => {
+  const journal = await readJournal();
+  if (!journal.length) return;
+  const local = await readSnapshot();
+  const repo = normaliseRepo(process.env.ISSUE_REPOSITORY);
+  const issue = await cacheIssue(backend, repo);
+  if (!issue) return;
+  let remote = await readIssue(backend, repo, issue);
+  for (const { mutation, baseline } of journal) {
+    if (
+      fingerprint(remote) === baseline ||
+      fingerprint(remote) === fingerprint(local)
+    ) {
+      remote = { ...remote, ...local };
+    } else {
+      remote = purgeMutation(remote, mutation);
+    }
+  }
+  const merged = prune(remote);
+  await writeSnapshot(merged);
+  await writeIssue(backend, repo, issue, merged);
+  await unlink(journalPath()!).catch(() => undefined);
 };
 
 export const handle = async (
@@ -508,10 +622,15 @@ export const handle = async (
   const issue = await cacheIssue(backend, repo);
   if (!issue) return undefined;
   const existing = await readCache();
-  const stored = Object.keys(existing).length
-    ? existing
-    : await readIssue(backend, repo, issue);
-  if (!Object.keys(existing).length && Object.keys(stored).length)
+  let hasLocal = false;
+  try {
+    hasLocal =
+      !!snapshotPath() && (await readFile(snapshotPath()!, "utf8")) !== "";
+  } catch {
+    hasLocal = false;
+  }
+  const stored = hasLocal ? existing : await readIssue(backend, repo, issue);
+  if (!hasLocal && Object.keys(stored).length)
     await writeSnapshot(stored).catch(() => undefined);
   const change = mutation(args);
   if (change) {
@@ -521,7 +640,6 @@ export const handle = async (
       const updated = applyMutation(stored, change);
       const pruned = prune(updated);
       await writeSnapshot(pruned).catch(() => undefined);
-      await writeIssue(backend, repo, issue, pruned).catch(() => undefined);
     }
     return result;
   }
@@ -559,6 +677,10 @@ export const handle = async (
 if (process.argv[1]?.endsWith("gh_cli_cache.ts")) {
   const args = JSON.parse(process.env.GH_CACHE_ARGS ?? "[]") as string[];
   try {
+    if (process.env.GH_CACHE_FINALIZE === "1") {
+      await finalize(process.env.GH_CACHE_BACKEND ?? "gh");
+      process.exit(0);
+    }
     const result = await handle(args, process.env.GH_CACHE_BACKEND ?? "gh");
     process.stdout.write(
       JSON.stringify(

@@ -9,5 +9,10 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": [".opencode/**/*.ts", "src/**/*.ts", ".github/actions/**/*.ts"]
+  "include": [
+    ".opencode/**/*.ts",
+    "src/**/*.ts",
+    ".github/actions/**/*.ts",
+    "scripts/gh_cli_cache.ts"
+  ]
 }

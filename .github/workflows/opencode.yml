@@ -1057,3 +1057,10 @@ jobs:
             fi
             gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --body "$reply_body"
           fi
+
+      - name: Finalize GitHub CLI read cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/gh-cli-cache
+          key: gh-cli-cache-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}

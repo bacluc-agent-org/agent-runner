@@ -1,4 +1,5 @@
 import json
+import base64
 import os
 import subprocess
 import sys
@@ -133,15 +134,22 @@ class GhCliCacheTest(unittest.TestCase):
         if env:
             e.update(env)
         e["TEST_BEHAVIOR"] = json.dumps(behavior or {})
-        cmd = [sys.executable, "-c",
-               "import json,os,sys; from gh_cli_cache import handle; "
-               "argv=json.loads(os.environ['TEST_ARGV']); "
-               "rc=handle(argv, os.environ['TEST_BACKEND']); "
-               "sys.exit(200 if rc is None else int(rc))"]
+        cmd = ["node", "--experimental-strip-types", str(SCRIPTS / "gh_cli_cache.ts")]
         e["TEST_ARGV"] = json.dumps(argv)
         e["TEST_BACKEND"] = str(self.backend)
-        e["PYTHONPATH"] = str(SCRIPTS) + os.pathsep + e.get("PYTHONPATH", "")
-        return subprocess.run(cmd, cwd=str(self.dir), env=e, capture_output=True, text=True)
+        e["GH_CACHE_ARGS"] = json.dumps(argv)
+        e["GH_CACHE_BACKEND"] = str(self.backend)
+        result = subprocess.run(cmd, cwd=str(self.dir), env=e, capture_output=True, text=True)
+        payload = json.loads(result.stdout)
+        if not payload.get("handled"):
+            result.returncode = 200
+            result.stdout = ""
+            result.stderr = ""
+        else:
+            result.returncode = payload["status"]
+            result.stdout = base64.b64decode(payload["stdout"]).decode()
+            result.stderr = base64.b64decode(payload["stderr"]).decode()
+        return result
 
     def load_local_cache(self):
         p = self.runner_temp / "gh-cli-cache" / "snapshot.json"

@@ -14,7 +14,6 @@ fi
 mkdir -p "$guard_dir"
 cp "$(dirname "${BASH_SOURCE[0]}")/gh_cli_wrapper.py" "$guard_dir/gh"
 chmod 755 "$guard_dir/gh"
-cp "$(dirname "${BASH_SOURCE[0]}")/gh_cli_cache.py" "$guard_dir/gh_cli_cache.py"
 cp "$(dirname "${BASH_SOURCE[0]}")/gh_cli_cache.ts" "$guard_dir/gh_cli_cache.ts"
 printf '%s\n' "$backend" > "$guard_dir/real-gh"
 printf '%s\n' "$guard_dir" >> "${GITHUB_PATH:?}"

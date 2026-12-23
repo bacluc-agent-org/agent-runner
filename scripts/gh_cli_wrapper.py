@@ -213,14 +213,23 @@ def main():
         validate_pr(args[1:])
     elif args[0] == "api":
         validate_api(args[1:])
-    try:
-        from gh_cli_cache import handle as cache_handle
-    except Exception:
-        cache_handle = None
-    if cache_handle is not None:
-        handled = cache_handle(args, backend)
-        if handled is not None:
-            sys.exit(int(handled))
+    cache_runtime = Path(__file__).resolve().with_name("gh_cli_cache.ts")
+    node = subprocess.run(["bash", "-c", "command -v node"], capture_output=True, text=True).stdout.strip()
+    if node and cache_runtime.is_file():
+        bridge = subprocess.run(
+            [node, "--experimental-strip-types", str(cache_runtime)],
+            env={**os.environ, "GH_CACHE_ARGS": __import__("json").dumps(args), "GH_CACHE_BACKEND": backend},
+            capture_output=True,
+        )
+        if bridge.returncode == 0:
+            try:
+                result = __import__("json").loads(bridge.stdout)
+                if result.get("handled"):
+                    sys.stdout.buffer.write(__import__("base64").b64decode(result["stdout"]))
+                    sys.stderr.buffer.write(__import__("base64").b64decode(result["stderr"]))
+                    sys.exit(int(result["status"]))
+            except (ValueError, KeyError):
+                pass
     os.execv(backend, [backend, *args])
 
 

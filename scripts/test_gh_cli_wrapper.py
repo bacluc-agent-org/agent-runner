@@ -202,6 +202,23 @@ class CliWrapperTest(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_installed_wrapper_uses_typescript_cache_runtime(self):
+        issue_body = self.directory / "cache-issue.json"
+        issue_body.write_text("{}")
+        argv = ["api", "repos/bacluc-agent/agent-todo/issues/579", "--jq", ".body"]
+        env = dict(self.env, ISSUE_REPOSITORY="bacluc-agent/agent-todo", GH_CACHE_ISSUE="589",
+                   TEST_CACHE_ISSUE="589", TEST_ISSUE_BODY=str(issue_body))
+        first = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                               cwd="/tmp", env=env, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                                cwd="/tmp", env=env, capture_output=True, text=True)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(json.loads(second.stdout)["argv"], argv)
+        calls = [json.loads(line) for line in Path(env["TEST_LOG"]).read_text().splitlines()]
+        self.assertEqual(calls.count(argv), 1)
+        self.assertTrue((self.directory / "gh-cli-cache" / "snapshot.json").exists())
+
     def test_installer_recursion_and_missing_backend(self):
         result = subprocess.run(["bash", str(ROOT / "scripts/install-gh-cli-wrapper.sh")],
                                 env=self.env, capture_output=True, text=True)

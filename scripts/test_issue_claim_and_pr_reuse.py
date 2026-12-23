@@ -38,6 +38,8 @@ def _step_body(name):
 GH_SHIM = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$GH_CALLS"
 if [[ "${GH_STATUS:-0}" != 0 ]]; then exit "$GH_STATUS"; fi
+if [[ "${1:-}" == label && "${2:-}" == create && "${GH_LABEL_CREATE_STATUS:-0}" != 0 ]]; then exit "$GH_LABEL_CREATE_STATUS"; fi
+if [[ "${1:-}" == issue && "${2:-}" == edit && "${GH_ISSUE_EDIT_STATUS:-0}" != 0 ]]; then exit "$GH_ISSUE_EDIT_STATUS"; fi
 repo=""
 filter=""
 previous=""
@@ -103,6 +105,7 @@ def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
             ISSUE_NUMBER="99",
             ISSUE_REPOSITORY=ISSUE_REPOSITORY,
             GITHUB_REPOSITORY=GITHUB_REPOSITORY,
+            GITHUB_RUN_ID="12345",
             PROMPT="",
         )
         environment.update(extra_env or {})
@@ -421,16 +424,31 @@ def test_prompt_derived_issue_is_extracted_and_claimed():
     assert result.returncode == 0, result.stderr
     assert "issue_number=452" in outputs
     assert "claimed=true" in outputs.splitlines()
-    assert "label create agent-running" in calls
-    assert "--add-label agent-running" in calls
+    assert "label create agent-running-12345" in calls
+    assert "--add-label agent-running-12345" in calls
 
 
-def test_claim_fails_open_when_gh_rejects():
-    result, outputs, calls = _run(_step_body("Claim the issue for this run"), gh_status=1)
-    assert result.returncode == 0, result.stderr
+def test_claim_failure_blocks_coordinator_execution():
+    claim = _step_body("Claim the issue for this run")
+    fragment = f'{claim}\nif grep -Fxq "claimed=true" "$GITHUB_OUTPUT"; then printf coordinator-started; fi'
+    result, outputs, calls = _run(fragment, gh_status=1)
+    assert result.returncode != 0
     assert "claimed=true" not in outputs
-    assert "could not ensure the agent-running label exists" in result.stdout
-    assert "--add-label agent-running" in calls
+    assert "coordinator-started" not in result.stdout
+    assert "--add-label agent-running-12345" not in calls
+
+
+def test_claim_add_failure_blocks_coordinator_execution():
+    claim = _step_body("Claim the issue for this run")
+    fragment = f'{claim}\nif grep -Fxq "claimed=true" "$GITHUB_OUTPUT"; then printf coordinator-started; fi'
+    result, outputs, calls = _run(
+        fragment,
+        extra_env={"GH_LABEL_CREATE_STATUS": "0", "GH_ISSUE_EDIT_STATUS": "1"},
+    )
+    assert result.returncode != 0
+    assert "claimed=true" not in outputs
+    assert "coordinator-started" not in result.stdout
+    assert "--add-label agent-running-12345" in calls
 
 
 def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue():
@@ -544,10 +562,20 @@ def test_release_removes_the_claim_and_fails_open():
     body = _step_body("Release the issue claim")
     result, _, calls = _run(body)
     assert result.returncode == 0, result.stderr
-    assert "--remove-label agent-running" in calls
-    assert "Released the agent-running claim on #99." in result.stdout
+    assert "--remove-label agent-running-12345" in calls
+    assert "Released the agent-running-12345 claim on #99." in result.stdout
 
     result, _, calls = _run(body, gh_status=1)
     assert result.returncode == 0, result.stderr
-    assert "--remove-label agent-running" in calls
-    assert "it stays claimed until unlabelled by hand" in result.stdout
+    assert "--remove-label agent-running-12345" in calls
+    assert "agent-running-12345" in result.stdout
+
+
+def test_release_does_not_remove_a_concurrent_run_claim():
+    result, _, calls = _run(
+        _step_body("Release the issue claim"),
+        extra_env={"EXISTING_CLAIM_LABEL": "agent-running-67890"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--remove-label agent-running-12345" in calls
+    assert "--remove-label agent-running-67890" not in calls

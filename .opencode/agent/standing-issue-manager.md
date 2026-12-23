@@ -30,19 +30,19 @@ the second item so useful work can continue without losing the deferred item.
 
 Dispatch the eligible top backlog work, at most `MAX_AGENT_DISPATCHES` items, defaulting to 5
 when the variable is empty or invalid. Project status
-and the normal active-run, `agent-running`, and open-PR deduplication checks determine
+and the normal active-run, `agent-running-*`, and open-PR deduplication checks determine
 eligibility; do not require `ready-for-implementation` or suppress an implementation attempt
 solely because that label is absent. Before checking dispatch eligibility, remove every stale
-`agent-running` label from the standing issues: list currently active or queued `opencode.yml`
+`agent-running-*` label from the standing issues: list currently active or queued `opencode.yml`
 workflow runs for the issue repository with `gh run list -R <owner/repo> --workflow opencode.yml
 --status queued --status in_progress --json databaseId,displayTitle,event,headBranch,status,conclusion`
 as needed, inspect enough run metadata to determine which issue numbers still have an active
-coordinator/refiner/agent run, and remove `agent-running` from any issue that has the label but
+coordinator/refiner/agent run, and remove `agent-running-*` from any issue that has the label but
 no matching active or queued run. Use `gh issue edit <number> -R <owner/repo> --remove-label
-agent-running` for each stale label removal, and print a concise line for every label removed.
-Never remove `agent-running` when a matching queued or in-progress run still exists or when the
+<agent-running-run-id>` for each stale label removal, and print a concise line for every label removed.
+Never remove `agent-running-*` when a matching queued or in-progress run still exists or when the
 run state cannot be determined safely. Deduplicate before every
-dispatch against the issue's `agent-running` label and an existing in-progress
+dispatch against the issue's `agent-running-*` label and an existing in-progress
 run for the issue. A pending row is stale when its action run is no longer queued or in progress; inspect it with `gh run view <run-id> -R <run-repo> --json status --jq .status` before removing the label. 
 Also skip an issue whose newest progress row is pending while its action run remains queued or in progress, even if the label is missing.
 Immediately before dispatching each selected eligible issue, re-read the project

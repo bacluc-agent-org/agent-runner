@@ -28,7 +28,7 @@ The project has exactly these statuses: `backlog`, `prioritized`, `refined`,
 be refined into the `refined` status before they can be implemented. Prioritize moving work
 rapidly into `human review` and minimize the time items spend in `in progress`.
 A missing `ready-for-implementation` label is not a dispatch blocker: after the normal
-active-run, `agent-running`, and open-PR deduplication checks, attempt implementation for an
+active-run, `agent-running-*`, and open-PR deduplication checks, attempt implementation for an
 eligible issue targeting `bacluc-agent-org/agent-runner` rather than reporting no dispatch
 solely because that label is absent.
 
@@ -84,7 +84,7 @@ run state; retain the active and most advanced item, and reconcile stale or dupl
 state justified by freshly read evidence. Re-read project state after each reconciliation. Dispatch
 nothing until at most one WIP item remains and its state is consistent. Then consider only the
 highest-priority eligible `refined` item and deduplicate
-before each dispatch against its `agent-running` label, an open PR, and an active `opencode.yml`
+before each dispatch against its `agent-running-*` label, an open PR, and an active `opencode.yml`
 run; print `skip #<n>: <reason>` for every skipped candidate. Dispatch the `opencode.yml`
 workflow with the issue number explicitly (`-f issue_number=<number>`), a precise implementation
 prompt, the absolute issue URL, `agent=coordinator`, and the absolute repository target. Move the

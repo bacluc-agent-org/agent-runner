@@ -458,6 +458,49 @@ class GhCliCacheTest(unittest.TestCase):
         self.assertEqual(r.returncode, 200, r.stderr)
         self.assertEqual(self.target_calls(), [])
 
+    def test_pr_patch_invalidates_exact_pull_resource(self):
+        read = ["api", "repos/bacluc-agent-org/agent-runner/pulls/210", "--jq", ".title"]
+        patch = ["api", "-X", "PATCH", "repos/bacluc-agent-org/agent-runner/pulls/210", "-f", "title=new"]
+        behavior = {
+            json.dumps(read): [{"stdout": "old\n", "exit": 0}, {"stdout": "new\n", "exit": 0}],
+            json.dumps(patch): {"stdout": "ok\n", "exit": 0},
+        }
+        self.assertEqual(self.run_handle(read, behavior).stdout, "old\n")
+        self.assertEqual(self.run_handle(patch, behavior).returncode, 0)
+        self.assertEqual(self.run_handle(read, behavior).stdout, "new\n")
+
+    def test_issue_update_does_not_seed_subresources(self):
+        body = ["api", "repos/o/r/issues/1", "--jq", ".body"]
+        events = ["api", "repos/o/r/issues/1/events", "--jq", ".[0].event"]
+        edit = ["api", "-X", "PATCH", "repos/o/r/issues/1", "-f", "body=updated"]
+        behavior = {
+            json.dumps(body): {"stdout": "old-body\n", "exit": 0},
+            json.dumps(events): {"stdout": "opened\n", "exit": 0},
+            json.dumps(edit): {"stdout": "ok\n", "exit": 0},
+        }
+        self.run_handle(body, behavior)
+        self.run_handle(events, behavior)
+        self.run_handle(edit, behavior)
+        self.assertEqual(self.run_handle(events, behavior).stdout, "opened\n")
+
+    def test_body_file_does_not_seed_filename(self):
+        body = ["api", "repos/o/r/issues/1", "--jq", ".body"]
+        edit = ["api", "-X", "PATCH", "repos/o/r/issues/1", "-F", "body=@payload.txt"]
+        behavior = {
+            json.dumps(body): [{"stdout": "old\n", "exit": 0}, {"stdout": "fresh\n", "exit": 0}],
+            json.dumps(edit): {"stdout": "ok\n", "exit": 0},
+        }
+        self.run_handle(body, behavior)
+        self.run_handle(edit, behavior)
+        self.assertEqual(self.run_handle(body, behavior).stdout, "fresh\n")
+
+    def test_malformed_stale_record_is_not_served(self):
+        argv = ["api", "repos/o/r/issues/1", "--jq", ".body"]
+        self.issue_body.write_text(json.dumps({json.dumps(argv): {"stdout": "bad", "returncode": 0, "cached_at": "not-a-date", "ttl_seconds": 86400}}), encoding="utf-8")
+        result = self.run_handle(argv, {json.dumps(argv): {"stdout": "live\n", "exit": 1}})
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "live\n")
+
 
 if __name__ == "__main__":
     unittest.main()

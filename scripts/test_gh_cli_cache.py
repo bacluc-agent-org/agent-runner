@@ -144,7 +144,7 @@ class GhCliCacheTest(unittest.TestCase):
         return subprocess.run(cmd, cwd=str(self.dir), env=e, capture_output=True, text=True)
 
     def load_local_cache(self):
-        p = self.runner_temp / "gh-cache.json"
+        p = self.runner_temp / "gh-cli-cache" / "snapshot.json"
         if not p.exists():
             return None
         return json.loads(p.read_text(encoding="utf-8"))
@@ -196,7 +196,7 @@ class GhCliCacheTest(unittest.TestCase):
         self.assertIsInstance(local, dict)
         for entry in local.values():
             entry["cached_at"] = "2000-01-01T00:00:00Z"
-        (self.runner_temp / "gh-cache.json").write_text(json.dumps(local), encoding="utf-8")
+        (self.runner_temp / "gh-cli-cache" / "snapshot.json").write_text(json.dumps(local), encoding="utf-8")
         # also expire remote cache
         remote = json.loads(self.issue_body.read_text(encoding="utf-8"))
         for entry in remote.values():
@@ -222,7 +222,7 @@ class GhCliCacheTest(unittest.TestCase):
         local = self.load_local_cache()
         for entry in local.values():
             entry["cached_at"] = "2000-01-01T00:00:00Z"
-        (self.runner_temp / "gh-cache.json").write_text(json.dumps(local), encoding="utf-8")
+        (self.runner_temp / "gh-cli-cache" / "snapshot.json").write_text(json.dumps(local), encoding="utf-8")
         remote = json.loads(self.issue_body.read_text(encoding="utf-8"))
         for entry in remote.values():
             entry["cached_at"] = "2000-01-01T00:00:00Z"
@@ -324,7 +324,7 @@ class GhCliCacheTest(unittest.TestCase):
         r1 = self.run_handle(argv, behavior)
         self.assertEqual(r1.stdout, "from-backend\n")
         # clear local cache only
-        local_path = self.runner_temp / "gh-cache.json"
+        local_path = self.runner_temp / "gh-cli-cache" / "snapshot.json"
         local_path.unlink()
         self.assertFalse(local_path.exists())
         # shared issue body should still have the entry
@@ -341,7 +341,7 @@ class GhCliCacheTest(unittest.TestCase):
         behavior = {json.dumps(argv): {"stdout": "x\n", "stderr": "", "exit": 0}}
         r = self.run_handle(argv, behavior, env={"ISSUE_REPOSITORY": "", "GH_CACHE_ISSUE": "", "TEST_ISSUE_LIST": "[]"})
         self.assertEqual(r.returncode, 200, r.stderr)
-        self.assertFalse((self.runner_temp / "gh-cache.json").exists())
+        self.assertFalse((self.runner_temp / "gh-cli-cache" / "snapshot.json").exists())
         # handle must not have invoked the target backend command
         self.assertEqual(self.target_calls(), [])
 
@@ -408,7 +408,7 @@ class GhCliCacheTest(unittest.TestCase):
             big[f"k-fresh-{i:02d}"] = entry("y" * 800 + str(i), 10 + i)
         self.issue_body.write_text(json.dumps(big), encoding="utf-8")
         # remove local so it reads remote
-        (self.runner_temp / "gh-cache.json").unlink(missing_ok=True)
+        (self.runner_temp / "gh-cli-cache" / "snapshot.json").unlink(missing_ok=True)
         # trigger a new read; cache should be pruned on persist
         argv2 = ["api", "repos/bacluc-agent/agent-todo/issues/580", "--jq", ".number"]
         behavior2 = {json.dumps(argv2): {"stdout": "580\n", "stderr": "", "exit": 0}}

@@ -64,7 +64,14 @@ def _cache_path():
     runner_temp = os.environ.get("RUNNER_TEMP")
     if not runner_temp:
         return None
-    return Path(runner_temp) / "gh-cache.json"
+    return Path(runner_temp) / "gh-cli-cache" / "snapshot.json"
+
+
+def _journal_path():
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if not runner_temp:
+        return None
+    return Path(runner_temp) / "gh-cli-cache" / "mutations.jsonl"
 
 
 def _load_local_cache():
@@ -84,11 +91,35 @@ def _save_local_cache(cache):
         return
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(cache, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
     except Exception:
         pass
+
+
+def _record_mutation(mutation, cache):
+    path = _journal_path()
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "mutation": mutation,
+            "baseline": _cache_fingerprint(cache),
+            "recorded_at": _format_rfc3339(_now_utc()),
+        }
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, separators=(",", ":"), ensure_ascii=False) + "\n")
+    except Exception:
+        _stderr("mutation journal update failed")
+
+
+def _cache_fingerprint(cache):
+    import hashlib
+    payload = json.dumps(cache if isinstance(cache, dict) else {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _normalise_repo(repo):
@@ -1091,7 +1122,9 @@ def handle(argv, backend):
             if returncode == 0:
                 try:
                     cache = _load_effective_cache(backend, repo, cache_issue)
+                    baseline = dict(cache)
                     cache = _apply_mutation_effect(cache, mutation)
+                    _record_mutation(mutation, baseline)
                     cache = _prune_to_limit(cache)
                     _save_local_cache(cache)
                     # merge into issue cache

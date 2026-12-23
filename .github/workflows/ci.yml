@@ -44,6 +44,13 @@ jobs:
       - name: Verify wrapper in subsequent step and child shell outside checkout
         run: python3 scripts/test_gh_cli_wrapper.py --verify-installed
 
+      - name: Finalize GitHub CLI read cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/gh-cli-cache
+          key: gh-cli-cache-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+
   completion-check:
     runs-on: ubuntu-latest
     timeout-minutes: 10

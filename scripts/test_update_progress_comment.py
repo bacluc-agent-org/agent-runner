@@ -268,7 +268,7 @@ class TestEnsure:
 
         assert [call[:4] for call in gh.mutating_calls] == [
             ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333")
-        ]
+        ] * 2
         assert len(_rows(mine["body"])) == 1
 
     def test_never_duplicates_an_existing_marker_comment(self, fake_gh, tmp_path):

@@ -410,6 +410,9 @@ jobs:
               model="$fallback_model"
             else
               model="$({ grep -oE 'coordinator: [^,[:space:]]+' "$discovery_output" || true; } | tail -n 1 | cut -d' ' -f2-)"
+              if [[ -z "$model" && -s "$discovery_output" ]]; then
+                model="$(grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.:-]+' "$discovery_output" | tail -n 1 || true)"
+              fi
               if [[ -z "$model" ]] || ! grep -Fxq "$model" "$available_models_file" || grep -Eq "$deny_re" <<<"$model"; then
                 printf 'Model discovery returned no usable available model; falling back to the verified model %q.\n' "$fallback_model"
                 model="$fallback_model"
@@ -545,7 +548,7 @@ jobs:
           fi
 
       - name: Find open PRs for the target issue
-        id: open-prs
+        id: open_prs
         if: steps.target-issue.outputs.issue_number != ''
         continue-on-error: true
         shell: bash
@@ -663,8 +666,8 @@ jobs:
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OPENCODE_FATAL_STAGE: coordinator
           AGENT: ${{ inputs.agent || 'coordinator' }}
-          OPEN_PRS: ${{ steps.open-prs.outputs.pr_lines }}
-          PR_LOOKUP_FAILED: ${{ steps.open-prs.outputs.lookup_failed }}
+          OPEN_PRS: ${{ steps.open_prs.outputs.pr_lines }}
+          PR_LOOKUP_FAILED: ${{ steps.open_prs.outputs.lookup_failed }}
         run: |
           set -Eeuo pipefail
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
@@ -987,7 +990,7 @@ jobs:
         shell: bash
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
-          OPEN_PRS_REUSE: ${{ steps.open-prs.outputs.pr_reuse }}
+          OPEN_PRS_REUSE: ${{ steps.open_prs.outputs.pr_reuse }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
           RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
@@ -997,6 +1000,8 @@ jobs:
           BRANCH_NAME="${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
+          PUSHED_BRANCHES=""
+          PUSHED_BRANCHES=""
           WORK_BRANCH=""
           open_pr_reuse="${OPEN_PRS_REUSE:-}"
           current_branch=""
@@ -1011,8 +1016,8 @@ jobs:
 
           repo_dir="$GITHUB_WORKSPACE"
           [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
-          remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
-          push_url=$(git -C "$repo_dir" remote get-url --push origin 2>/dev/null || true)
+          remote_url=$(git -C "$repo_dir" config --get remote.origin.url 2>/dev/null || true)
+          push_url=$(git -C "$repo_dir" config --get remote.origin.pushurl 2>/dev/null || true)
           push_url="${push_url:-$remote_url}"
           repo_slug=$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
           [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || {

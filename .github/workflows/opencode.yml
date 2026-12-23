@@ -989,84 +989,73 @@ jobs:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           OPEN_PRS_REUSE: ${{ steps.open-prs.outputs.pr_reuse }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
+          RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
+          RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          BRANCH_NAME="agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
+          BRANCH_NAME="${RECONCILED_BRANCH:-agent-run/${ISSUE_NUMBER}-${GITHUB_RUN_ID}}"
           PUSHED_REPOS=""
           PUSHED_SLUGS=""
-          PUSHED_BRANCHES=""
-          FIRST_PUSHED_BRANCH=""
-          REUSED_BRANCH=""
+          WORK_BRANCH=""
           open_pr_reuse="${OPEN_PRS_REUSE:-}"
-          # Only repo/branch pairs of open PRs injected for this issue may be reused;
-          # anything else (devel, master, a fork default, ...) is not ours to push.
+          current_branch=""
           is_reusable_branch() {
             local repo="$1" branch="$2"
             case "${repo%%/*}" in
               [Bb][Aa][Cc][Ll][Uu][Cc]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]-[Oo][Rr][Gg]) ;;
               *) return 1 ;;
             esac
-            [[ -n "$repo" && -n "$branch" ]] && grep -Fxq -- "${repo}"$'\t'"${branch}" <<< "$open_pr_reuse"
+            grep -Fxq -- "${repo}"$'\t'"${branch}" <<< "$open_pr_reuse"
           }
 
-          # Find all git repos in the workspace (including subdirs)
+          repo_dir="$GITHUB_WORKSPACE"
+          [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
+          remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
+          push_url=$(git -C "$repo_dir" remote get-url --push origin 2>/dev/null || true)
+          push_url="${push_url:-$remote_url}"
+          repo_slug=$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
+          [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || {
+            printf 'Refusing to push unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
+            exit 1
+          }
+          cd "$repo_dir"
+
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
-          repo_dir="$GITHUB_WORKSPACE"
-          while IFS= read -r gitdir; do
-            repo_dir="$(dirname "$gitdir")"
-            cd "$repo_dir"
 
-            remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
-            push_url=$(git config --get remote.origin.pushurl 2>/dev/null || true)
-            push_url="${push_url:-$remote_url}"
-            remote_slug="$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')"
-            repo_slug="$remote_slug"
-            [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || { printf 'Refusing to push unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2; exit 1; }
+          # Remember where the coordinator left its work, so the run-result
+          # comment can point at it even when there is nothing left to push.
+          current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+          reusable=false
+          if [[ "$current_branch" != "HEAD" && "$current_branch" != "main" ]] && is_reusable_branch "$repo_slug" "$current_branch"; then
+            BRANCH_NAME="$current_branch"
+            reusable=true
+          fi
+          printf 'Branch reuse check: repo=%s branch=%s reusable=%s\n' "$repo_slug" "$current_branch" "$reusable"
+          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
+            WORK_BRANCH="$current_branch"
+          fi
 
-            # Remember where the coordinator left its work, so the run-result
-            # comment can point at it even when there is nothing left to push.
-            current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-            work_branch="$BRANCH_NAME"
-            reusable=false
-            if [[ "$current_branch" != "HEAD" && "$current_branch" != "main" ]] && is_reusable_branch "$remote_slug" "$current_branch"; then
-              work_branch="$current_branch"
-              reusable=true
-            fi
-            printf 'Branch reuse check: repo=%s branch=%s reusable=%s\n' "$remote_slug" "$current_branch" "$reusable"
-
-            # Check if there are any changes to commit
-            if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
-              printf 'No changes in %s\n' "$repo_dir"
-              if [[ "$reusable" == true && -z "$REUSED_BRANCH" ]]; then
-                REUSED_BRANCH="$work_branch"
-              fi
-              cd - >/dev/null
-              continue
-            fi
-
-            if [[ "$work_branch" == "$BRANCH_NAME" ]]; then
-              git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
-            fi
+          # Check if there are any changes to commit
+          if git diff --quiet HEAD 2>/dev/null && git diff --cached --quiet 2>/dev/null && [[ -z "$(git ls-files --others --exclude-standard)" ]]; then
+            printf 'No changes in %s\n' "$repo_dir"
+          else
+            git checkout -B "$BRANCH_NAME" 2>/dev/null || git checkout "$BRANCH_NAME"
             git add -A
             git commit -m "agent-run: automated commit for issue #${ISSUE_NUMBER} (run ${GITHUB_RUN_ID})" || true
-            git push -u origin "$work_branch" 2>/dev/null || {
+            git push -u origin "$BRANCH_NAME" 2>/dev/null || {
               # If origin push fails, try with token
               token_url="${push_url/https:\/\//https:\/\/x-access-token:${GITHUB_TOKEN}@}"
               git remote set-url --push origin "$token_url"
-              git push -u origin "$work_branch"
+              git push -u origin "$BRANCH_NAME"
             }
-            if [[ -z "$FIRST_PUSHED_BRANCH" ]]; then
-              FIRST_PUSHED_BRANCH="$work_branch"
-            fi
-            PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${work_branch})\n"
+            PUSHED_REPOS="${PUSHED_REPOS}${repo_dir} (${BRANCH_NAME})\n"
             # owner/repo slug of the pushed remote, for the org-wide PR lookup
-            PUSHED_SLUGS="${PUSHED_SLUGS}${remote_slug}\n"
-            PUSHED_BRANCHES="${PUSHED_BRANCHES}${remote_slug}|${work_branch}\n"
-            cd - >/dev/null
-          done < <(printf '%s/.git\n' "$GITHUB_WORKSPACE")
+            PUSHED_SLUGS="${PUSHED_SLUGS}${repo_slug}\n"
+            PUSHED_BRANCHES="${PUSHED_BRANCHES}${repo_slug}|${BRANCH_NAME}\n"
+          fi
 
           if [[ -n "$PUSHED_REPOS" ]]; then
             printf 'Pushed branches:\n%b' "$PUSHED_REPOS"
@@ -1081,12 +1070,14 @@ jobs:
               echo "pushed_branches<<EOF"
               printf '%b' "$PUSHED_BRANCHES"
               echo "EOF"
-              echo "branch_name=${FIRST_PUSHED_BRANCH}"
+              echo "branch_name=${BRANCH_NAME}"
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No changes to push.\n'
-            if [[ -n "$REUSED_BRANCH" ]]; then
-              echo "branch_name=${REUSED_BRANCH}" >> "$GITHUB_OUTPUT"
+            if [[ "$RECONCILED_PRESERVE" == true ]]; then
+              echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
+            elif [[ -n "$WORK_BRANCH" ]]; then
+              echo "branch_name=${WORK_BRANCH}" >> "$GITHUB_OUTPUT"
             fi
           fi
           printf '::%s::\n' "$stop_token"

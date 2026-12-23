@@ -990,7 +990,7 @@ jobs:
         shell: bash
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
-          OPEN_PRS_REUSE: ${{ steps.open_prs.outputs.pr_reuse }}
+          OPEN_PRS_REUSE: ${{ steps.open-prs.outputs.pr_reuse }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
           RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}

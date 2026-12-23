@@ -78,13 +78,6 @@ complete desired sequence with the current sequence, and re-read project state a
 mutation. If ordering or priority cannot be read or safely mutated, preserve the existing order
 and continue fail closed without changing a default field.
 
-deterministically by urgency, expected value, current state, readiness, age in that order. Use explicit normalized buckets and a stable final issue-number tie-breaker.
-Keep `agent review` and `in progress` ahead of dispatchable work, keep `human review` terminal, and
-do not reorder items whose effective order is already correct. Mutate positions only after comparing
-the complete desired sequence with the current sequence, and re-read project state after any
-mutation. If ordering or priority cannot be read or safely mutated, preserve the existing order and
-continue fail closed without changing a default field.
-
 Reconcile stale or multiple WIP items before dispatch instead of only blocking on them. Re-read
 each `in progress` and `agent review` issue, its progress comment, linked PRs, labels, and active
 run state; retain the active and most advanced item, and reconcile stale or duplicate items to the

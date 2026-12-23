@@ -229,27 +229,14 @@ class TestFinish:
             in body.split("### Open PR\n")[1].split("\n### ")[0]
         )
 
-    def test_creates_comment_when_missing(self, fake_gh):
+    def test_finish_does_not_create_comment_when_missing(self, fake_gh, capsys):
         gh = fake_gh(
             [_comment(999, "unrelated", login="someone-else", created_at="2026-09-27T00:00:00Z")]
         )
 
-        assert (
-            upc.main(_argv("--result", "⚠️ failed (coordinator exit failure)", "--mode", "finish"))
-            == 0
-        )
-
-        body = gh.written[0]
-        assert body.split("\n")[0] == "<!-- agent-progress -->"
-        assert [_cells(row) for row in _rows(body)] == [
-            [
-                RUN_URL,
-                "opencode/big-pickle",
-                "run started",
-                "⚠️ failed (coordinator exit failure)",
-                "",
-            ]
-        ]
+        assert upc.main(_argv("--result", "⚠️ failed (coordinator exit failure)", "--mode", "finish")) == 1
+        assert gh.mutating_calls == []
+        assert "finish mode will not create one" in capsys.readouterr().err
 
 
 class TestEnsure:

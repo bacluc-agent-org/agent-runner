@@ -23,6 +23,19 @@ the guard in `scripts/gh_cli_wrapper.py`. Do not use any other direct GraphQL
 operation. Print concise inspection and dispatch results so the workflow log is
 useful.
 
+## Issue discovery
+
+Resolve the requested standing issue by exact title before creating anything.
+Run this command exactly, with the requested title substituted:
+
+```bash
+gh issue list -R "$ISSUE_REPOSITORY" --state open --search "<exact title> in:title" --json number,title,labels,url
+```
+
+Inspect the returned entries in order and reuse only the first entry whose
+`title` exactly equals the requested title. Ignore fuzzy, substring, and near
+matches. Create an issue only when no returned entry has an exact title match.
+
 The project has one status: `backlog`. Ensure the standing issues are on this
 project and preserve their priority order. A completed item moves to the end
 of the backlog. If the top item is explicitly deferred or not due yet, swap it with

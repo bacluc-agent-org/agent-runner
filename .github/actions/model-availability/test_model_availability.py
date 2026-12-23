@@ -129,9 +129,19 @@ class TestDiscoverModels:
             }
         }
 
-    def test_discovers_probeable_openai_oauth_models(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize(
+        ("configured_version", "expected_version"),
+        [(None, "2.4.5"), ("2.5.0", "2.5.0")],
+    )
+    def test_discovers_probeable_openai_oauth_models(
+        self, monkeypatch, tmp_path, configured_version, expected_version
+    ):
         captured = {}
         monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "test-token")
+        if configured_version is None:
+            monkeypatch.delenv("OPENCODE_VERSION", raising=False)
+        else:
+            monkeypatch.setenv("OPENCODE_VERSION", configured_version)
 
         class FakeResponse:
             def __enter__(self):
@@ -172,7 +182,9 @@ class TestDiscoverModels:
             {},
             datetime(2026, 9, 6, 12, 0, tzinfo=timezone.utc),
         ) == ["openai/gpt-5.6-luna"]
-        assert captured["url"].startswith("https://chatgpt.com/backend-api/codex/models?")
+        assert captured["url"] == (
+            f"https://chatgpt.com/backend-api/codex/models?client_version={expected_version}"
+        )
         assert captured["authorization"] == "Bearer test-token"
         assert captured["originator"] == "opencode"
         assert captured["beta"] == "responses=experimental"

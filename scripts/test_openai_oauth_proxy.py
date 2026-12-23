@@ -149,14 +149,14 @@ def test_proxy_refreshes_once_rewrites_codex_and_streams():
 
 
 @pytest.mark.parametrize(
-    ("configured_client_id", "expected_client_id"),
+    ("configured_client_id", "expected_client_id", "configured_version", "expected_version"),
     [
-        (None, "app_EMoamEEZ73f0CkXaXp7hrann"),
-        ("custom-client-id", "custom-client-id"),
+        (None, "app_EMoamEEZ73f0CkXaXp7hrann", "", "2.4.5"),
+        ("custom-client-id", "custom-client-id", "2.5.0", "2.5.0"),
     ],
 )
 def test_proxy_uses_default_or_configured_client_id(
-    configured_client_id, expected_client_id
+    configured_client_id, expected_client_id, configured_version, expected_version
 ):
     state = {"refresh_body": None, "refresh_headers": None, "path": None, "headers": None}
 
@@ -196,7 +196,7 @@ def test_proxy_uses_default_or_configured_client_id(
             "refresh",
             extra_env={
                 "OPENAI_OAUTH_CLIENT_ID": configured_client_id or "",
-                "OPENCODE_VERSION": "",
+                "OPENCODE_VERSION": configured_version,
             },
         )
         try:
@@ -213,9 +213,9 @@ def test_proxy_uses_default_or_configured_client_id(
             assert parse_qs(state["refresh_body"])["client_id"] == [
                 expected_client_id
             ]
-            assert state["refresh_headers"]["User-Agent"] == "opencode/2.2.5"
-            assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"
-            assert state["headers"]["User-Agent"] == "opencode/2.2.5"
+            assert state["refresh_headers"]["User-Agent"] == f"opencode/{expected_version}"
+            assert state["path"] == f"/backend-api/codex/models?client_version={expected_version}"
+            assert state["headers"]["User-Agent"] == f"opencode/{expected_version}"
         finally:
             process.terminate()
             process.wait(timeout=5)
@@ -274,9 +274,9 @@ def test_proxy_treats_empty_env_overrides_as_unset():
             assert parse_qs(state["refresh_body"])["client_id"] == [
                 "app_EMoamEEZ73f0CkXaXp7hrann"
             ]
-            assert state["refresh_headers"]["User-Agent"] == "opencode/2.2.5"
-            assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"
-            assert state["headers"]["User-Agent"] == "opencode/2.2.5"
+            assert state["refresh_headers"]["User-Agent"] == "opencode/2.4.5"
+            assert state["path"] == "/backend-api/codex/models?client_version=2.4.5"
+            assert state["headers"]["User-Agent"] == "opencode/2.4.5"
         finally:
             process.terminate()
             process.wait(timeout=5)

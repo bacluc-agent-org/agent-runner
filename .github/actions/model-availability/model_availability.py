@@ -40,7 +40,11 @@ CACHE_ISSUE_TITLE = "model-discovery cache"
 DISCOVERY_TIMEOUT_SECONDS = 120
 DISCOVERY_TIMED_OUT = False
 GITHUB_ISSUE_BODY_LIMIT = 65536
-OPENAI_CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models?client_version=2.2.5"
+
+
+def openai_codex_models_url() -> str:
+    version = os.environ.get("OPENCODE_VERSION") or "2.4.5"
+    return f"https://chatgpt.com/backend-api/codex/models?client_version={version}"
 
 
 def run_gh(*args: str) -> str:
@@ -382,8 +386,9 @@ def fetch_openai_oauth_model_ids() -> list[str]:
     if not access_token:
         return []
 
+    url = openai_codex_models_url()
     request = urllib.request.Request(
-        OPENAI_CODEX_MODELS_URL,
+        url,
         headers={
             "Authorization": f"Bearer {access_token}",
             "Originator": "opencode",
@@ -406,7 +411,7 @@ def fetch_openai_oauth_model_ids() -> list[str]:
             }
         )
     except Exception as e:
-        print(f"warning: failed to discover models from {OPENAI_CODEX_MODELS_URL}: {e}", file=sys.stderr)
+        print(f"warning: failed to discover models from {url}: {e}", file=sys.stderr)
         return []
 
 

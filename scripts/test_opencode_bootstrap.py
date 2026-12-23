@@ -32,7 +32,7 @@ class BootstrapTests(unittest.TestCase):
         (self.root / "home").mkdir()
         (self.root / "cache").mkdir()
         (self.root / "workspace/.opencode/package-lock.json").write_text('{"lockfileVersion": 3}\n')
-        (self.root / "bin/opencode").write_text("#!/bin/sh\nprintf '2.2.5\\n'\n")
+        (self.root / "bin/opencode").write_text("#!/bin/sh\nprintf '2.4.5\\n'\n")
         (self.root / "bin/opencode").chmod(0o755)
         (self.root / "warmup.sh").write_text(
             "#!/bin/sh\n"
@@ -72,7 +72,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_cli_version_change_runs_again(self):
         self.assertEqual(self.run_bootstrap(self.root).returncode, 0)
-        (self.root / "bin/opencode").write_text("#!/bin/sh\nprintf '2.2.6\\n'\n")
+        (self.root / "bin/opencode").write_text("#!/bin/sh\nprintf '2.4.6\\n'\n")
         (self.root / "bin/opencode").chmod(0o755)
         self.assertEqual(self.run_bootstrap(self.root).returncode, 0)
         self.assertEqual((self.root / "cache/count").read_text().strip(), "2")

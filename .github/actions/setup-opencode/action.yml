@@ -17,7 +17,11 @@ runs:
 
     - name: Install OpenCode
       shell: bash
-      run: npm install --global @opencode/cli@2.4.5
+      run: |
+        # renovate: datasource=npm depName=@opencode/cli
+        OPENCODE_VERSION=2.4.5
+        printf 'OPENCODE_VERSION=%s\n' "$OPENCODE_VERSION" >> "$GITHUB_ENV"
+        npm install --global "@opencode/cli@$OPENCODE_VERSION"
 
     - name: Cache OpenCode plugin dependencies
       id: opencode-plugin-cache

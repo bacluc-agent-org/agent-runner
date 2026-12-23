@@ -31,6 +31,10 @@ runs:
       shell: bash
       run: npm ci --prefix .opencode
 
+    - name: Install uv
+      shell: bash
+      run: pip install --quiet uv
+
     - name: Fetch and prepare OpenCode configuration
       id: config
       shell: bash

@@ -29,5 +29,8 @@ jobs:
         ${{ vars.STANDING_PROJECT_NUMBER }}, the issue repository is
         ${{ vars.ISSUE_REPOSITORY || 'bacluc-agent/agent-todo' }}, and the maximum
         number of new agent dispatches for this run is
-        ${{ vars.MAX_AGENT_DISPATCHES || '5' }}.
+        ${{ vars.MAX_AGENT_DISPATCHES || '5' }}. The prompt does not supply an
+        issue title: for each project item, use the canonical issue title from
+        the issue repository as the exact title, copied without modification.
+        Never invent a title or create an issue from project or issue content.
     secrets: inherit

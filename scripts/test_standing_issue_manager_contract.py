@@ -34,6 +34,9 @@ CREATE_ARGS = [
 
 
 def discover_or_create(gh, repository, title):
+    if not isinstance(title, str) or not title:
+        return None
+
     list_args = [
         gh,
         "issue",
@@ -202,6 +205,20 @@ raise SystemExit(2)
 
         self.assertIsNone(selected)
         self.assertEqual(calls, [EXPECTED_LIST_ARGS])
+        self.assert_no_forbidden_mutations(calls)
+
+    def test_does_not_invent_title_when_task_prompt_omits_it(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            gh = self.make_fake_gh(directory, "[]")
+            selected = discover_or_create(str(gh), ISSUE_REPOSITORY, None)
+            log = directory / "gh.log"
+            calls = [] if not log.exists() else [
+                json.loads(line) for line in log.read_text().splitlines()
+            ]
+
+        self.assertIsNone(selected)
+        self.assertEqual(calls, [])
         self.assert_no_forbidden_mutations(calls)
 
 

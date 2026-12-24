@@ -1,225 +1,99 @@
-import json
-import os
-import stat
-import subprocess
-import tempfile
+import re
 import unittest
 from pathlib import Path
 
 
-ISSUE_REPOSITORY = "bacluc-agent/agent-todo"
-TITLE = "Standing Task: improve the standing issue manager"
-EXPECTED_LIST_ARGS = [
-    "issue",
-    "list",
-    "-R",
-    ISSUE_REPOSITORY,
-    "--state",
-    "open",
-    "--search",
-    f"{TITLE} in:title",
-    "--json",
-    "number,title,labels,url",
-]
-CREATE_ARGS = [
-    "issue",
-    "create",
-    "-R",
-    ISSUE_REPOSITORY,
-    "--title",
-    TITLE,
-    "--body",
-    "standing issue",
-]
+ROOT = Path(__file__).parents[1]
+WORKFLOW = ROOT / ".github/workflows/standing-issue-manager.yml"
+AGENT = ROOT / ".opencode/agent/standing-issue-manager.md"
 
 
-def discover_or_create(gh, repository, title):
-    if not isinstance(title, str) or not title:
-        return None
-
-    list_args = [
-        gh,
-        "issue",
-        "list",
-        "-R",
-        repository,
-        "--state",
-        "open",
-        "--search",
-        f"{title} in:title",
-        "--json",
-        "number,title,labels,url",
-    ]
-    try:
-        result = subprocess.run(
-            list_args,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=2,
-            env={**os.environ, "GH_LOG": str(Path(gh).with_name("gh.log"))},
-        )
-        issues = json.loads(result.stdout)
-        if not isinstance(issues, list):
-            return None
-        for issue in issues:
-            if (
-                not isinstance(issue, dict)
-                or not isinstance(issue.get("number"), int)
-                or not isinstance(issue.get("title"), str)
-                or not isinstance(issue.get("labels"), list)
-                or not isinstance(issue.get("url"), str)
-            ):
-                return None
-    except (json.JSONDecodeError, OSError, subprocess.SubprocessError):
-        return None
-
-    for issue in issues:
-        if issue["title"] == title:
-            return issue
-
-    subprocess.run(
-        [
-            gh,
-            "issue",
-            "create",
-            "-R",
-            repository,
-            "--title",
-            title,
-            "--body",
-            "standing issue",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "GH_LOG": str(Path(gh).with_name("gh.log"))},
+def workflow_prompt(values):
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    start = next(
+        index for index, line in enumerate(lines) if line.strip() == "prompt: >-"
     )
-    return "created"
+    prompt_lines = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("        "):
+            break
+        prompt_lines.append(line[8:])
+    prompt = "\n".join(prompt_lines)
+    return re.sub(
+        r"\$\{\{\s*vars\.([A-Z_]+)(?:\s*\|\|\s*([^}]+))?\s*\}\}",
+        lambda match: values.get(match.group(1), match.group(2) or ""),
+        prompt,
+    )
 
 
-class StandingIssueManagerContractTest(unittest.TestCase):
-    def make_fake_gh(self, directory, output, list_exit=0):
-        output_path = directory / "issues.out"
-        output_path.write_text(output, encoding="utf-8")
-        gh = directory / "gh"
-        gh.write_text(
-            """#!/usr/bin/env python3
-import json
-import os
-import pathlib
-import sys
+def manager_prompt(values):
+    return workflow_prompt(values) + "\n\n" + AGENT.read_text(encoding="utf-8")
 
-pathlib.Path(os.environ["GH_LOG"]).open("a", encoding="utf-8").write(
-    json.dumps(sys.argv[1:]) + "\\n"
-)
-if sys.argv[1:] == %r:
-    print(pathlib.Path(%r).read_text(encoding="utf-8"), end="")
-    raise SystemExit(%d)
-if sys.argv[1:] == %r:
-    print("https://github.com/bacluc-agent/agent-todo/issues/99")
-    raise SystemExit(0)
-raise SystemExit(2)
-"""
-            % (EXPECTED_LIST_ARGS, str(output_path), list_exit, CREATE_ARGS),
-            encoding="utf-8",
+
+class StandingIssueManagerPromptContractTest(unittest.TestCase):
+    def setUp(self):
+        self.prompt = manager_prompt(
+            {
+                "PROJECT_OWNER": "example-owner",
+                "STANDING_PROJECT_NUMBER": "42",
+                "ISSUE_REPOSITORY": "example/issues",
+                "MAX_AGENT_DISPATCHES": "3",
+            }
         )
-        gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
-        return gh
+        self.normalized_prompt = re.sub(r"\s+", " ", self.prompt)
 
-    def run_case(self, output, list_exit=0):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            directory = Path(temporary_directory)
-            gh = self.make_fake_gh(directory, output, list_exit)
-            selected = discover_or_create(str(gh), ISSUE_REPOSITORY, TITLE)
-            log = directory / "gh.log"
-            calls = [json.loads(line) for line in log.read_text().splitlines()]
-            return selected, calls
-
-    def assert_no_forbidden_mutations(self, calls):
-        forbidden = [
-            call
-            for call in calls
-            if call[:2] == ["issue", "comment"]
-            or call[:2] == ["issue", "edit"]
-            or call[:2] == ["workflow", "run"]
-            or call[:1] == ["project"]
-            or call[:1] == ["api"]
-            or any("agent-progress" in argument for argument in call)
-        ]
-        self.assertEqual(forbidden, [])
-
-    def issue(self, number, title):
-        return {"number": number, "title": title, "labels": [], "url": f"url/{number}"}
-
-    def test_reuses_first_exact_match_in_original_order(self):
-        selected, calls = self.run_case(
-            json.dumps(
-                [
-                    self.issue(11, f"{TITLE} later"),
-                    self.issue(12, TITLE),
-                    self.issue(13, TITLE),
-                ]
-            )
+    def test_workflow_prompt_renders_configured_manager_inputs(self):
+        self.assertIn("example-owner", self.prompt)
+        self.assertIn("42", self.prompt)
+        self.assertIn("example/issues", self.prompt)
+        self.assertIn("3", self.prompt)
+        self.assertIn(
+            "The prompt does not supply an issue title", self.normalized_prompt
         )
 
-        self.assertEqual(selected["number"], 12)
-        self.assertEqual(calls, [EXPECTED_LIST_ARGS])
-        self.assert_no_forbidden_mutations(calls)
-
-    def test_rejects_near_match_and_creates_once(self):
-        selected, calls = self.run_case(
-            json.dumps([self.issue(11, f"{TITLE} later"), self.issue(12, TITLE.lower())])
+    def test_missing_canonical_title_fails_closed(self):
+        self.assertIn(
+            "If the canonical issue or its title cannot be read unambiguously, "
+            "fail closed for that item.",
+            self.normalized_prompt,
+        )
+        self.assertIn(
+            "A missing exact match is a failed identity check: do not alter the "
+            "project or dispatch work for that item.",
+            self.normalized_prompt,
+        )
+        self.assertNotIn(
+            "A missing exact match is a failed identity check: create",
+            self.normalized_prompt,
         )
 
-        self.assertEqual(selected, "created")
-        self.assertEqual(calls, [EXPECTED_LIST_ARGS, CREATE_ARGS])
-        self.assert_no_forbidden_mutations(calls)
-
-    def test_creates_once_for_empty_and_nonmatching_lists(self):
-        for issues in ([], [self.issue(11, "A different standing issue")]):
-            with self.subTest(issues=issues):
-                selected, calls = self.run_case(json.dumps(issues))
-                self.assertEqual(selected, "created")
-                self.assertEqual(calls, [EXPECTED_LIST_ARGS, CREATE_ARGS])
-                self.assert_no_forbidden_mutations(calls)
-
-    def test_does_not_create_when_list_fails(self):
-        selected, calls = self.run_case("[]", list_exit=1)
-
-        self.assertIsNone(selected)
-        self.assertEqual(calls, [EXPECTED_LIST_ARGS])
-        self.assert_no_forbidden_mutations(calls)
-
-    def test_does_not_create_when_list_is_malformed(self):
-        selected, calls = self.run_case("[")
-
-        self.assertIsNone(selected)
-        self.assertEqual(calls, [EXPECTED_LIST_ARGS])
-        self.assert_no_forbidden_mutations(calls)
-
-    def test_does_not_create_when_list_is_truncated(self):
-        selected, calls = self.run_case(
-            json.dumps([{"number": 11, "title": TITLE, "labels": []}])
+    def test_exact_title_policy_preserves_reuse_and_explicit_create(self):
+        self.assertIn(
+            "reuse only the first entry whose `title` exactly equals the "
+            "requested title",
+            self.normalized_prompt,
+        )
+        self.assertIn(
+            "If a different task prompt explicitly supplies a non-empty exact "
+            "title for issue creation, create at most one issue",
+            self.normalized_prompt,
+        )
+        self.assertIn(
+            "Never create a replacement when the first exact match is found",
+            self.normalized_prompt,
         )
 
-        self.assertIsNone(selected)
-        self.assertEqual(calls, [EXPECTED_LIST_ARGS])
-        self.assert_no_forbidden_mutations(calls)
+    def test_prompt_only_harness_uses_the_actual_manager_sources(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        agent = AGENT.read_text(encoding="utf-8")
 
-    def test_does_not_invent_title_when_task_prompt_omits_it(self):
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            directory = Path(temporary_directory)
-            gh = self.make_fake_gh(directory, "[]")
-            selected = discover_or_create(str(gh), ISSUE_REPOSITORY, None)
-            log = directory / "gh.log"
-            calls = [] if not log.exists() else [
-                json.loads(line) for line in log.read_text().splitlines()
-            ]
-
-        self.assertIsNone(selected)
-        self.assertEqual(calls, [])
-        self.assert_no_forbidden_mutations(calls)
+        self.assertLess(self.prompt.index("Manage the standing-issues"), len(self.prompt))
+        self.assertIn("The project has one status: `backlog`.", self.prompt)
+        self.assertIn(
+            "The manager must not post or edit issue comments", self.prompt
+        )
+        self.assertIn("issue title from", workflow)
+        self.assertIn("## Issue discovery", agent)
 
 
 if __name__ == "__main__":

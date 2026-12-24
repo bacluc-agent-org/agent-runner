@@ -1014,12 +1014,6 @@ jobs:
             actor=$(gh api user --jq .login)
             bot_comment_updated=$(gh api "repos/$ISSUE_REPOSITORY/issues/comments/$COMMENT_ID" --jq '.updated_at // .created_at' 2>/dev/null || echo '')
             progress_baseline="$bot_comment_updated"
-            last_human_comment=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .createdAt // \"none\"" 2>/dev/null || echo 'none')
-            if [[ -n "$last_human_comment" && "$last_human_comment" != "none" && -n "$bot_comment_updated" ]]; then
-              if [[ "$last_human_comment" > "$progress_baseline" ]]; then
-                new_comment_needed="true"
-              fi
-            fi
           fi
 
 

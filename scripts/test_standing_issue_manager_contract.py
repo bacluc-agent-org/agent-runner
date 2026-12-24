@@ -1,140 +1,123 @@
-import re
+import json
+import os
+import subprocess
+import tempfile
 import unittest
-from dataclasses import dataclass
 from pathlib import Path
 
 
 ROOT = Path(__file__).parents[1]
-WORKFLOW = ROOT / ".github/workflows/standing-issue-manager.yml"
-AGENT = ROOT / ".opencode/agent/standing-issue-manager.md"
+HELPER = ROOT / "scripts/standing_issue_discovery.ts"
 
 
-def workflow_prompt(values):
-    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
-    start = next(
-        index for index, line in enumerate(lines) if line.strip() == "prompt: >-"
-    )
-    prompt_lines = []
-    for line in lines[start + 1 :]:
-        if not line.startswith("        "):
-            break
-        prompt_lines.append(line[8:])
-    prompt = "\n".join(prompt_lines)
-    return re.sub(
-        r"\$\{\{\s*vars\.([A-Z_]+)(?:\s*\|\|\s*([^}]+))?\s*\}\}",
-        lambda match: values.get(match.group(1), match.group(2) or ""),
-        prompt,
-    )
-
-
-def manager_prompt(values):
-    return workflow_prompt(values) + "\n\n" + AGENT.read_text(encoding="utf-8")
-
-
-@dataclass(frozen=True)
-class DiscoveryContract:
-    title_is_supplied: bool
-    fail_closed_without_title: bool
-    exact_match_reuse: bool
-    explicit_title_creation: bool
-
-
-def parse_discovery_contract(prompt):
-    normalized = re.sub(r"\s+", " ", prompt)
-    return DiscoveryContract(
-        title_is_supplied=not re.search(
-            r"The prompt does not supply an issue title", normalized
-        ),
-        fail_closed_without_title=bool(
-            re.search(
-                r"If the canonical issue or its title cannot be read unambiguously, "
-                r"fail closed for that item",
-                normalized,
-            )
-        ),
-        exact_match_reuse=bool(
-            re.search(
-                r"reuse only the first entry whose `title` exactly equals the "
-                r"requested title",
-                normalized,
-            )
-        ),
-        explicit_title_creation=bool(
-            re.search(
-                r"If a different task prompt explicitly supplies a non-empty exact "
-                r"title for issue creation, create at most one issue only after a "
-                r"successful complete discovery with no exact match",
-                normalized,
-            )
-        ),
-    )
-
-
-def discover_issue(contract, requested_title, issues):
-    if not requested_title and (
-        not contract.title_is_supplied or contract.fail_closed_without_title
-    ):
-        return ("fail-closed", None)
-
-    exact_matches = [
-        issue for issue in issues if issue.get("title") == requested_title
-    ]
-    if exact_matches and contract.exact_match_reuse:
-        return ("reuse", exact_matches[0])
-    if not exact_matches and requested_title and contract.explicit_title_creation:
-        return ("create", {"title": requested_title})
-    return ("fail-closed", None)
-
-
-class StandingIssueManagerPromptContractTest(unittest.TestCase):
-    def setUp(self):
-        self.prompt = manager_prompt(
-            {
-                "PROJECT_OWNER": "example-owner",
-                "STANDING_PROJECT_NUMBER": "42",
-                "ISSUE_REPOSITORY": "example/issues",
-                "MAX_AGENT_DISPATCHES": "3",
-            }
+def run_helper(title, listed, create=False, create_output="https://github.com/example/issues/1"):
+    with tempfile.TemporaryDirectory() as directory:
+        log = Path(directory) / "args.jsonl"
+        fake_gh = Path(directory) / "gh"
+        fake_gh.write_text(
+            f"""#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
+log = pathlib.Path(os.environ["GH_LOG"])
+with log.open("a") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1:2] == ["issue"] and sys.argv[2:3] == ["list"]:
+    print(json.dumps({json.dumps(listed)}))
+elif sys.argv[1:2] == ["issue"] and sys.argv[2:3] == ["create"]:
+    print({create_output!r})
+""",
+            encoding="utf-8",
         )
-        self.contract = parse_discovery_contract(self.prompt)
-
-    def test_workflow_prompt_renders_configured_manager_inputs(self):
-        action, issue = discover_issue(
-            self.contract,
-            "",
-            [{"title": "Standing issue from project content"}],
-        )
-        self.assertEqual(("fail-closed", None), (action, issue))
-
-    def test_missing_canonical_title_fails_closed(self):
-        action, issue = discover_issue(
-            self.contract,
-            "",
-            [{"title": "A canonical title"}],
-        )
-        self.assertEqual("fail-closed", action)
-        self.assertIsNone(issue)
-
-    def test_exact_title_policy_preserves_reuse_and_explicit_create(self):
-        issues = [
-            {"number": 7, "title": "Exact title"},
-            {"number": 8, "title": "Exact title"},
-            {"number": 9, "title": "Exact title with suffix"},
+        fake_gh.chmod(0o755)
+        environment = os.environ | {
+            "ISSUE_REPOSITORY": "example/issues",
+            "GH_LOG": str(log),
+            "PATH": f"{directory}:{os.environ['PATH']}",
+        }
+        command = [
+            "node",
+            "--experimental-strip-types",
+            str(HELPER),
+            "--title",
+            title,
         ]
-        action, issue = discover_issue(self.contract, "Exact title", issues)
-        self.assertEqual("reuse", action)
-        self.assertEqual(7, issue["number"])
-
-        action, issue = discover_issue(
-            self.contract, "Title that does not exist", issues
+        if create:
+            command.append("--create")
+        result = subprocess.run(
+            command, cwd=ROOT, env=environment, capture_output=True, text=True
         )
-        self.assertEqual(("create", {"title": "Title that does not exist"}), (action, issue))
+        calls = [
+            json.loads(line)
+            for line in log.read_text(encoding="utf-8").splitlines()
+        ]
+        return result, calls
 
-    def test_prompt_only_harness_uses_the_actual_manager_sources(self):
-        self.assertFalse(self.contract.title_is_supplied)
-        self.assertTrue(self.contract.fail_closed_without_title)
-        self.assertTrue(self.contract.exact_match_reuse)
-        self.assertTrue(self.contract.explicit_title_creation)
+
+class StandingIssueDiscoveryTest(unittest.TestCase):
+    def test_reuses_first_exact_match_and_uses_mandated_list_arguments(self):
+        result, calls = run_helper(
+            "Exact title",
+            [
+                {"number": 7, "title": "Exact title", "labels": [], "url": "u7"},
+                {"number": 8, "title": "Exact title", "labels": [], "url": "u8"},
+                {
+                    "number": 9,
+                    "title": "Exact title with suffix",
+                    "labels": [],
+                    "url": "u9",
+                },
+            ],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["issue"]["number"], 7)
+        self.assertEqual(
+            calls,
+            [
+                [
+                    "issue",
+                    "list",
+                    "-R",
+                    "example/issues",
+                    "--state",
+                    "open",
+                    "--search",
+                    "Exact title in:title",
+                    "--json",
+                    "number,title,labels,url",
+                ]
+            ],
+        )
+
+    def test_explicit_create_runs_once_after_a_complete_miss(self):
+        result, calls = run_helper("New title", [], create=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["action"], "create")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1], ["issue", "create", "-R", "example/issues", "--title", "New title"])
+
+    def test_missing_exact_match_without_explicit_create_does_not_create(self):
+        result, calls = run_helper("Missing", [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["action"], "missing")
+        self.assertEqual(len(calls), 1)
+
+    def test_malformed_or_truncated_discovery_fails_closed(self):
+        malformed, malformed_calls = run_helper("Title", [{"number": 1}])
+        self.assertNotEqual(malformed.returncode, 0)
+        self.assertEqual(len(malformed_calls), 1)
+
+        truncated, truncated_calls = run_helper(
+            "Title",
+            [
+                {"number": number, "title": f"Title {number}", "labels": [], "url": f"u{number}"}
+                for number in range(30)
+            ],
+            create=True,
+        )
+        self.assertNotEqual(truncated.returncode, 0)
+        self.assertEqual(len(truncated_calls), 1)
 
 
 if __name__ == "__main__":

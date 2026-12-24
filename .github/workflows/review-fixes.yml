@@ -54,19 +54,28 @@ jobs:
 
           prs_file="$RUNNER_TEMP/prs.json"
           : > "$prs_file"
-          declare -A seen
+          declare -A bacluc_seen agent_seen
 
           for reviewer in Bacluc bacluc-agent; do
             while IFS= read -r pr; do
-              [[ "$pr" =~ ^[0-9]+$ ]] && seen["$pr"]=1
+              [[ "$pr" =~ ^[0-9]+$ ]] || continue
+              if [[ "$reviewer" == Bacluc ]]; then
+                bacluc_seen["$pr"]=1
+              else
+                agent_seen["$pr"]=1
+              fi
             done < <(
-              gh api --paginate \
+              gh api -R "${{ github.repository }}" --paginate \
                 "search/issues?q=repo:${{ github.repository }}+is:pr+is:open+reviewed-by:${reviewer}&per_page=100" \
                 --jq '.items[].number' 2>/dev/null || true
             )
           done
 
-          mapfile -t unique_prs < <(printf '%s\n' "${!seen[@]}" | sort -n)
+          mapfile -t unique_prs < <(
+            for pr in "${!bacluc_seen[@]}"; do
+              [[ -n "${agent_seen[$pr]:-}" ]] && printf '%s\n' "$pr"
+            done | sort -n
+          )
 
           empty_outputs() {
             {

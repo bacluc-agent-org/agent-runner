@@ -25,6 +25,12 @@ useful.
 
 ## Issue discovery
 
+The current manager task prompt is the only source for the requested title.
+Define `<exact title>` as the non-empty title supplied by that prompt, copied
+exactly. If the prompt does not supply an exact title, or the title is empty or
+ambiguous, fail closed: do not invent a title, create an issue, alter the
+project, dispatch work, or make any other manager mutation.
+
 Resolve the requested standing issue by exact title before creating anything.
 Run this command exactly, with the requested title substituted; do not add,
 remove, reorder, or replace any arguments:
@@ -37,8 +43,10 @@ Inspect the complete returned list in its original order and reuse only the
 first entry whose `title` exactly equals the requested title. Ignore fuzzy,
 substring, and near matches, including entries that merely contain the title.
 Treat a nonzero list command, malformed JSON, missing or malformed fields,
-truncated or incomplete output, or any other uncertainty about having received
-the complete list as a failed discovery. Fail closed on failed discovery: do
+truncated or incomplete output, pagination or output limits that prevent
+confirming the complete result, or any other uncertainty about having received
+the complete list as a failed discovery. Do not infer completeness from a
+plausible-looking partial result. Fail closed on failed discovery: do
 not create an issue, alter the project, dispatch work, or make any other
 manager mutation.
 

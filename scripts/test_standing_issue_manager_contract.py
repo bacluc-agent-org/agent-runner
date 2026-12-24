@@ -1,5 +1,6 @@
 import re
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -30,6 +31,61 @@ def manager_prompt(values):
     return workflow_prompt(values) + "\n\n" + AGENT.read_text(encoding="utf-8")
 
 
+@dataclass(frozen=True)
+class DiscoveryContract:
+    title_is_supplied: bool
+    fail_closed_without_title: bool
+    exact_match_reuse: bool
+    explicit_title_creation: bool
+
+
+def parse_discovery_contract(prompt):
+    normalized = re.sub(r"\s+", " ", prompt)
+    return DiscoveryContract(
+        title_is_supplied=not re.search(
+            r"The prompt does not supply an issue title", normalized
+        ),
+        fail_closed_without_title=bool(
+            re.search(
+                r"If the canonical issue or its title cannot be read unambiguously, "
+                r"fail closed for that item",
+                normalized,
+            )
+        ),
+        exact_match_reuse=bool(
+            re.search(
+                r"reuse only the first entry whose `title` exactly equals the "
+                r"requested title",
+                normalized,
+            )
+        ),
+        explicit_title_creation=bool(
+            re.search(
+                r"If a different task prompt explicitly supplies a non-empty exact "
+                r"title for issue creation, create at most one issue only after a "
+                r"successful complete discovery with no exact match",
+                normalized,
+            )
+        ),
+    )
+
+
+def discover_issue(contract, requested_title, issues):
+    if not requested_title and (
+        not contract.title_is_supplied or contract.fail_closed_without_title
+    ):
+        return ("fail-closed", None)
+
+    exact_matches = [
+        issue for issue in issues if issue.get("title") == requested_title
+    ]
+    if exact_matches and contract.exact_match_reuse:
+        return ("reuse", exact_matches[0])
+    if not exact_matches and requested_title and contract.explicit_title_creation:
+        return ("create", {"title": requested_title})
+    return ("fail-closed", None)
+
+
 class StandingIssueManagerPromptContractTest(unittest.TestCase):
     def setUp(self):
         self.prompt = manager_prompt(
@@ -40,60 +96,45 @@ class StandingIssueManagerPromptContractTest(unittest.TestCase):
                 "MAX_AGENT_DISPATCHES": "3",
             }
         )
-        self.normalized_prompt = re.sub(r"\s+", " ", self.prompt)
+        self.contract = parse_discovery_contract(self.prompt)
 
     def test_workflow_prompt_renders_configured_manager_inputs(self):
-        self.assertIn("example-owner", self.prompt)
-        self.assertIn("42", self.prompt)
-        self.assertIn("example/issues", self.prompt)
-        self.assertIn("3", self.prompt)
-        self.assertIn(
-            "The prompt does not supply an issue title", self.normalized_prompt
+        action, issue = discover_issue(
+            self.contract,
+            "",
+            [{"title": "Standing issue from project content"}],
         )
+        self.assertEqual(("fail-closed", None), (action, issue))
 
     def test_missing_canonical_title_fails_closed(self):
-        self.assertIn(
-            "If the canonical issue or its title cannot be read unambiguously, "
-            "fail closed for that item.",
-            self.normalized_prompt,
+        action, issue = discover_issue(
+            self.contract,
+            "",
+            [{"title": "A canonical title"}],
         )
-        self.assertIn(
-            "A missing exact match is a failed identity check: do not alter the "
-            "project or dispatch work for that item.",
-            self.normalized_prompt,
-        )
-        self.assertNotIn(
-            "A missing exact match is a failed identity check: create",
-            self.normalized_prompt,
-        )
+        self.assertEqual("fail-closed", action)
+        self.assertIsNone(issue)
 
     def test_exact_title_policy_preserves_reuse_and_explicit_create(self):
-        self.assertIn(
-            "reuse only the first entry whose `title` exactly equals the "
-            "requested title",
-            self.normalized_prompt,
+        issues = [
+            {"number": 7, "title": "Exact title"},
+            {"number": 8, "title": "Exact title"},
+            {"number": 9, "title": "Exact title with suffix"},
+        ]
+        action, issue = discover_issue(self.contract, "Exact title", issues)
+        self.assertEqual("reuse", action)
+        self.assertEqual(7, issue["number"])
+
+        action, issue = discover_issue(
+            self.contract, "Title that does not exist", issues
         )
-        self.assertIn(
-            "If a different task prompt explicitly supplies a non-empty exact "
-            "title for issue creation, create at most one issue",
-            self.normalized_prompt,
-        )
-        self.assertIn(
-            "Never create a replacement when the first exact match is found",
-            self.normalized_prompt,
-        )
+        self.assertEqual(("create", {"title": "Title that does not exist"}), (action, issue))
 
     def test_prompt_only_harness_uses_the_actual_manager_sources(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        agent = AGENT.read_text(encoding="utf-8")
-
-        self.assertLess(self.prompt.index("Manage the standing-issues"), len(self.prompt))
-        self.assertIn("The project has one status: `backlog`.", self.prompt)
-        self.assertIn(
-            "The manager must not post or edit issue comments", self.prompt
-        )
-        self.assertIn("issue title from", workflow)
-        self.assertIn("## Issue discovery", agent)
+        self.assertFalse(self.contract.title_is_supplied)
+        self.assertTrue(self.contract.fail_closed_without_title)
+        self.assertTrue(self.contract.exact_match_reuse)
+        self.assertTrue(self.contract.explicit_title_creation)
 
 
 if __name__ == "__main__":

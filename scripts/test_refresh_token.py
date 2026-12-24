@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import urllib.parse
 
 
 spec = importlib.util.spec_from_file_location(
@@ -20,6 +21,44 @@ def test_current_refresh_token_returns_none_without_standalone_secret(monkeypatc
     monkeypatch.delenv("OPENAI_REFRESH_TOKEN", raising=False)
     monkeypatch.delenv("OPENCODE_AUTH_CONTENT", raising=False)
     assert refresh_token.current_refresh_token() is None
+
+
+def test_refresh_tokens_constructs_request_and_returns_tokens(monkeypatch):
+    monkeypatch.setenv("OPENAI_OAUTH_CLIENT_ID", "effective-client-id")
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {"access_token": "fresh-access", "refresh_token": "fresh-refresh"}
+            ).encode()
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(refresh_token.urllib.request, "urlopen", fake_urlopen)
+
+    assert refresh_token.refresh_tokens("previous-refresh") == {
+        "access_token": "fresh-access",
+        "refresh_token": "fresh-refresh",
+    }
+
+    request = captured["request"]
+    assert urllib.parse.parse_qs(request.data.decode()) == {
+        "grant_type": ["refresh_token"],
+        "refresh_token": ["previous-refresh"],
+        "client_id": ["effective-client-id"],
+        "scope": ["openid profile email offline_access"],
+    }
+    assert captured["timeout"] == 30
 
 
 def test_refresh_outputs_tokens_without_writing_opencode_auth(monkeypatch, capsys):

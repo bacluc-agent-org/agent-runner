@@ -147,6 +147,33 @@ prevention**. An absolute executable path, direct HTTP, changing PATH or changin
 the wrapper can bypass it. CLI builtin commands may internally use GraphQL;
 only direct `gh api graphql` is denied.
 
+Read-only `gh` calls can be served from a shared cache to reduce GitHub API
+traffic. The wrapper caches only `api` GET/HEAD reads (no body/`--input` and no
+GraphQL), `issue|pr|run|repo view|list`, and `search <subcommand>` results. Cache
+entries are JSON records (`stdout`, `returncode`, `cached_at`, `ttl_seconds`) in
+`$RUNNER_TEMP/gh-cli-cache/snapshot.json` and in the shared issue titled `gh-cli cache` in
+`ISSUE_REPOSITORY` (JSON body, kept under the 65536-byte GitHub issue-body
+limit). The cache issue is resolved from `GH_CACHE_ISSUE` first, otherwise by an
+exact-title lookup in `ISSUE_REPOSITORY`; if no cache issue can be resolved the
+cache is bypassed (no local-only cache). `GH_CACHE_TTL_SECONDS` sets the TTL
+(default 86400 seconds). Expired entries are refreshed on the next read; when a
+refresh fails, a stale entry is served instead of failing the command.
+
+After a validated mutation that writes an issue/PR body or comment succeeds, the
+cache seeds the affected resource body and drops related list/comment-list
+entries so later reads see the new content. Mutations, `auth` commands, GraphQL,
+stdin-backed body/input (`-`), and commands denied by the wrapper are never
+cached and are never served from cache.
+
+The setup action restores this directory with a run-specific immutable key and
+a shared restore prefix. Mutation-capable workflows save a finalized snapshot
+with `if: always()`. Successful mutations append a baseline fingerprint and
+mutation record to `mutations.jsonl`; finalization can use that journal to
+detect concurrent updates and purge the exact resource plus related lists
+instead of overwriting newer data. Cache persistence is best effort: an
+unavailable cache issue, action-cache failure, or malformed snapshot bypasses
+the cache and leaves the real `gh` result unchanged.
+
 Regression tests use a fake backend and never create forbidden PRs. Run
 `python3 -m unittest discover -s scripts -p test_gh_cli_wrapper.py` locally. The
 dispatchable CI workflow also runs the actual setup composite with a fake backend

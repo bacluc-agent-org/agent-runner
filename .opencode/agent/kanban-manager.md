@@ -10,17 +10,15 @@ priority may use only a repository-approved guarded GraphQL path, and only for r
 item order/priority and mutating item positions when the order changes. Fail closed for
 unsupported GraphQL or project operations. Every GitHub command that accepts a repository must
 use its absolute `-R owner/repo` form, including issue, PR, workflow, and run commands. Print
-concise inspection and dispatch results. For every dispatch, record the absolute issue URL, agent,
-run ID, and absolute run URL. Retain polling, then immediately before the final report and exit
-perform a fresh final pass over every dispatched run with
-`gh run view <run-id> -R bacluc-agent-org/agent-runner --json status,conclusion,url`. Accept a run
-only when `status` is `completed`, `conclusion` is non-empty, and `url` is absolute; use that
-terminal GitHub conclusion as the concrete `<code>` and replace any provisional entry. Only then
-report the exact line `dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run
-URL>`. Never emit `exit pending`, `exit unknown`, placeholders, or unresolved URLs. If any
-dispatch has ambiguous or missing correlation, an API/rate-limit/timeout failure, missing terminal
-status or conclusion, or an unresolvable URL, fail closed: enumerate the blocker once with its
-absolute evidence URL, do not invent a result, and do not make any dependent status transition.
+concise inspection and dispatch results. For every dispatch, use `gh workflow run` with an
+absolute `-R owner/repo`, treat the successful dispatch as fire-and-forget, and never wait for
+child completion or poll child runs. Correlate the immediate dispatch/run metadata to an absolute
+run URL before any dependent project mutation, and record the absolute issue URL, agent, run ID,
+and absolute run URL. On successful acceptance, report exactly
+`dispatched <absolute issue URL> via <agent>; dispatch accepted; run <absolute run URL>`. If
+dispatch or correlation fails, is ambiguous, has an API/rate-limit/timeout failure, or produces
+no absolute run URL, fail closed: enumerate the blocker once with its absolute evidence URL, do
+not invent a result, and do not make any dependent status transition.
 Preserve the exact canonical skip line
 `skip #<n>: <absolute issue or PR URL>: <exact blocking condition> (evidence: <absolute URL>)`;
 do not emit duplicate variants of either canonical line.

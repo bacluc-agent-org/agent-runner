@@ -142,7 +142,8 @@ class CliWrapperTest(WrapperTestCase):
         for endpoint in ("repos/ecamp/ecamp3/pulls", "/repos/ecamp/ecamp3/pulls", "https://api.github.com/repos/ecamp/ecamp3/pulls"):
             for flags in (["-X", "POST"], ["--method=POST"], ["-XPOST"], ["-f", "title=test"], ["-Ftitle=test"], ["--input", "-"]):
                 self.call(["api", endpoint, *flags], False)
-                self.call(["api", endpoint.replace("ecamp/ecamp3", "BaClUc-AgEnT/r"), *flags])
+                self.call(["api", endpoint.replace("ecamp/ecamp3", "BaClUc-AgEnT/r"), *flags],
+                          warning="could not parse PR request body" if "--input" in flags else None)
             self.call(["api", endpoint])
             self.call(["api", endpoint, "-XGET", "-f", "q=hello"])
         for endpoint in ("graphql", "/graphql", "https://api.github.com/graphql", "repos/{owner}/{repo}/pulls",
@@ -367,7 +368,18 @@ class StandingIssueGuardTest(WrapperTestCase):
     def test_invalid_input_json_is_allowed_and_stdin_forwarded(self):
         for flags in (["--input", "-"], ["--input", "@-"]):
             argv = ["api", f"repos/{STANDING_REPO}/pulls", *flags]
-            self.call(argv, logged=[argv], stdin="not json")
+            self.call(argv, logged=[argv], stdin="not json",
+                      warning="could not parse PR request body")
+
+    def test_unrelated_qualified_issue_is_ignored(self):
+        body = "Fixes bacluc-agent/other#600 and https://github.com/bacluc-agent/other/issues/600"
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", body]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_unreadable_input_path_warns_and_forwards(self):
+        missing = str(self.directory / "missing.json")
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "--input", missing]
+        self.call(argv, logged=[argv], warning="could not read body source")
 
     def test_bare_number_without_repo_denied_on_edit(self):
         result = self.call(["pr", "edit", "123", "--body", "Fixes #600"], False, logged=[])

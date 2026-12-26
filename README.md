@@ -144,8 +144,9 @@ The installer saves the real CLI's absolute path before changing PATH.
   (literal), `-F` (`@path`/`@-`), and `--input` (`@path`, `@-`, `-`, file or
   inline JSON). The repository is resolved from `-R`/`--repo` in any position or
   a PR URL (`OWNER/REPO`, `github.com/OWNER/REPO`,
-  `https://github.com/OWNER/REPO`). A failed issue lookup or unreadable body
-  file only warns and forwards.
+  `https://github.com/OWNER/REPO`). Unrelated repository references are
+  ignored; failed issue lookup, parsing, or unreadable sources only warn and
+  forward the request.
 - `gh api graphql` is allowed only for project-v2 queries using the supported
   fields and operations (`ProjectV2`, `projectV2Items`,
   `updateProjectV2ItemFieldValue`, `updateProjectV2ItemPosition`, ...); any

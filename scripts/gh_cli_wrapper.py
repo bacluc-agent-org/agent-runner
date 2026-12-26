@@ -129,7 +129,7 @@ def read_file_source(value, reader, stdin_values, warn):
     path = value.removeprefix("@")
     try:
         return Path(path).read_text()
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         if warn:
             warn_body_source(path, error)
         return None
@@ -139,7 +139,9 @@ def body_file_body(value, reader):
     text = read_file_source(value, reader, {"-", "@-"}, True)
     if text is not None:
         return text
-    return "" if value.startswith("@") else value
+    if not value.startswith("@") and re.search(r"\s", value):
+        return value
+    return None
 
 
 def field_body(value, reader):
@@ -150,13 +152,27 @@ def field_body(value, reader):
 
 
 def input_body(value, reader):
-    text = read_file_source(value, reader, {"-", "@-"}, value.startswith("@"))
+    if value in {"-", "@-"} or value.startswith("@"):
+        text = read_file_source(value, reader, {"-", "@-"}, True)
+    elif value.lstrip().startswith(("{", "[")):
+        return value
+    else:
+        text = read_file_source(value, reader, set(), True)
     if text is not None:
         return text
-    return "" if value.startswith("@") else value
+    return None
+
+
+def same_repo(left, right):
+    return bool(left and right and normalize_repo(left).lower() == normalize_repo(right).lower())
 
 
 def check_closing_refs(backend, body, default_repo, cache):
+    if body is None:
+        return
+    if not isinstance(body, str):
+        print("gh cli wrapper: warning: could not parse PR body; allowing because standing status is unknown", file=sys.stderr)
+        return
     for match in closing_refs(body):
         if match.group(1):
             owner, repo, number = match.group(1), match.group(2), match.group(3)
@@ -167,12 +183,19 @@ def check_closing_refs(backend, body, default_repo, cache):
             number = match.group(7)
         else:
             deny("PR body closing-links an issue with #N but no repository is known; use an explicit -R/--repo or the absolute issue URL")
+        if (match.group(1) or match.group(4)) and not same_repo(f"{owner}/{repo}", default_repo):
+            continue
         key = (owner.lower(), repo.lower(), number)
         if key not in cache:
-            proc = subprocess.run(
-                [backend, "api", f"repos/{owner}/{repo}/issues/{number}", "--jq", ".body"],
-                capture_output=True, text=True, stdin=subprocess.DEVNULL,
-            )
+            try:
+                proc = subprocess.run(
+                    [backend, "api", f"repos/{owner}/{repo}/issues/{number}", "--jq", ".body"],
+                    capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                )
+            except (OSError, UnicodeError, ValueError) as error:
+                print(f"gh cli wrapper: warning: could not fetch {owner}/{repo}#{number} to check standing status; allowing PR body because issue standing status is unknown: {error}", file=sys.stderr)
+                cache[key] = ""
+                continue
             if proc.returncode:
                 detail = (proc.stderr or proc.stdout or "issue fetch failed").strip().replace("\n", " ")
                 print(f"gh cli wrapper: warning: could not fetch {owner}/{repo}#{number} to check standing status; allowing PR body because issue standing status is unknown: {detail}", file=sys.stderr)
@@ -212,9 +235,13 @@ def guard_api_command(backend, args, owner, repo, reader):
                 text = body if kind == "raw_field" else field_body(body, reader)
                 check_closing_refs(backend, text, default_repo, cache)
         elif kind == "input":
+            text = input_body(value, reader)
+            if text is None:
+                continue
             try:
-                payload = json.loads(input_body(value, reader))
-            except ValueError:
+                payload = json.loads(text)
+            except (TypeError, ValueError) as error:
+                print(f"gh cli wrapper: warning: could not parse PR request body; allowing because standing status is unknown: {error}", file=sys.stderr)
                 continue
             if isinstance(payload, dict) and isinstance(payload.get("body"), str):
                 check_closing_refs(backend, payload["body"], default_repo, cache)

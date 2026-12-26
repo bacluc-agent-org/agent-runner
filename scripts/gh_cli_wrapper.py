@@ -170,6 +170,8 @@ def validate_pr(args):
             prefix.append(value)
     if not args or args[0].startswith("-"):
         deny("use gh pr SUBCOMMAND followed by options")
+    if args[0] == "merge":
+        validate_pr_mutation(prefix, args)
     if args[0] == "revert":
         validate_revert(prefix, args)
         return
@@ -208,6 +210,28 @@ def validate_revert(prefix, args):
         owned_repo(url_repo)
     if not repos and not url_repo:
         deny("PR revert requires an explicit -R/--repo destination or a github.com PR URL")
+
+
+def validate_pr_mutation(prefix, args):
+    values = {key: "repo" for key in ("-R", "--repo")}
+    values.update({key: key for key in ("-b", "--body", "-F", "--body-file", "-t", "--title")})
+    positional, parsed = options(
+        prefix + args[1:], values, {"-d", "--admin", "--auto", "--delete-branch", "--help"}
+    )
+    if len(positional) != 1:
+        deny(f"PR {args[0]} requires exactly one PR number or github.com PR URL")
+    repos = parsed.get("repo", [])
+    if len(repos) > 1:
+        deny(f"PR {args[0]} requires exactly one explicit -R/--repo destination")
+    selector = positional[0]
+    match = re.fullmatch(r"https?://github\.com/([^/]+/[^/]+)/pull/[0-9]+", selector, flags=re.IGNORECASE)
+    url_repo = match.group(1) if match else None
+    if repos:
+        owned_repo(repos[0])
+    if url_repo:
+        owned_repo(url_repo)
+    if not repos and not url_repo:
+        deny(f"PR {args[0]} requires an explicit -R/--repo destination or a github.com PR URL")
 
 
 ISSUE_VALUES = {

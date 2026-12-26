@@ -69,9 +69,14 @@ class StandingIssueDiscoveryTest(unittest.TestCase):
                     "url": "u9",
                 },
             ],
+            create=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["issue"]["number"], 7)
+        self.assertEqual(
+            [call for call in calls if call[:3] == ["issue", "create", "-R"]],
+            [],
+        )
         self.assertEqual(
             calls,
             [

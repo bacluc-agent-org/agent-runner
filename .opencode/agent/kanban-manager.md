@@ -28,7 +28,7 @@ The project has exactly these statuses: `backlog`, `prioritized`, `refined`,
 be refined into the `refined` status before they can be implemented. Prioritize moving work
 rapidly into `human review` and minimize the time items spend in `in progress`.
 A missing `ready-for-implementation` label is not a dispatch blocker: after the normal
-active-run, `agent-running`, and open-PR deduplication checks, attempt implementation for an
+active-run, `agent-running-*`, and open-PR deduplication checks, attempt implementation for an
 eligible issue targeting `bacluc-agent-org/agent-runner` rather than reporting no dispatch
 solely because that label is absent.
 
@@ -77,3 +77,39 @@ items whose effective order is already correct. Mutate positions only after comp
 complete desired sequence with the current sequence, and re-read project state after any
 mutation. If ordering or priority cannot be read or safely mutated, preserve the existing order
 and continue fail closed without changing a default field.
+
+Reconcile stale or multiple WIP items before dispatch instead of only blocking on them. Re-read
+each `in progress` and `agent review` issue, its progress comment, linked PRs, labels, and active
+run state; retain the active and most advanced item, and reconcile stale or duplicate items to the
+state justified by freshly read evidence. Re-read project state after each reconciliation. Dispatch
+nothing until at most one WIP item remains and its state is consistent. Then consider only the
+highest-priority eligible `refined` item and deduplicate
+before each dispatch against its `agent-running-*` label, an open PR, and an active `opencode.yml`
+run; print `skip #<n>: <reason>` for every skipped candidate. Dispatch the `opencode.yml`
+workflow with the issue number explicitly (`-f issue_number=<number>`), a precise implementation
+prompt, the absolute issue URL, `agent=coordinator`, and the absolute repository target. Move the
+item to `in progress` only after dispatch exits 0. Treat an unsuccessful dispatch as no dispatch;
+do not consume the cap or mark it in progress. Use `MAX_AGENT_DISPATCHES`, defaulting to 5 when
+empty or invalid, and never exceed it.
+
+For new actionable review feedback, use the sole `agent-progress` comment on the exact-title
+standing issue `Standing Task: improve the kanban manager` as durable manager state. Store a
+`review-feedback-cursor` consisting of the last successfully processed comment's UTC
+`created_at`, numeric ID, and canonical URL. At the start of a run, collect review comments and
+review threads whose tuple `(created_at, id, canonical URL)` is greater than that cursor; sort by
+that tuple; do not advance the cursor until all selected feedback has been processed successfully;
+if processing fails, retain the old cursor. On the first run use the issue's creation timestamp as
+the boundary, so pre-existing feedback is not silently treated as new. Normalize each actionable
+rule deterministically by Unicode NFKC, lowercasing, canonicalizing URLs (HTTPS, no fragment,
+no trailing slash), replacing Markdown quote/backtick markers with spaces, collapsing whitespace,
+and trimming. Ignore a suggestion whose normalized result is empty; do not create a rule, issue, or
+project item for it. For non-empty rules, compare that normalized string against the same normalized
+rule in open prevention issues before creating one. A prevention issue must include the comment URL, quoted rule, affected
+repository, normalized-rule key, and required behavior, then be added to the implementation
+project in `backlog`; never file the same rule twice.
+
+After processing, run read-only project reconciliation again. The final output must establish no
+duplicate or closed project items, every eligible item has the correct `Kanban Status`, the desired
+ordering is reflected when the approved ordering path was available, at most one item is `in progress`
+or `agent review`, no human-review item was dispatched, and every successful dispatch is represented
+by an `in progress` item. Do not close issues automatically.

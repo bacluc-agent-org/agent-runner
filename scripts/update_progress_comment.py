@@ -48,23 +48,28 @@ def upsert_row(lines: list[str], row: str) -> None:
     while end < len(lines) and lines[end].startswith("|"):
         end += 1
     run_url = _cell(row.removeprefix("| ").split(" | ")[0])
-    for index in range(start, end):
-        if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url:
-            lines[index] = row
-            return
+    matches = [
+        index
+        for index in range(start, end)
+        if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url
+    ]
+    if matches:
+        lines[matches[0]] = row
+        for index in reversed(matches[1:]):
+            del lines[index]
+        return
     lines.insert(end, row)
 
 
 def set_open_pr(lines: list[str], pr_urls: list[str]) -> None:
     """Replace the whole '### Open PR' section with one bare pull request URL per line."""
-    if not pr_urls:
-        return
     start = lines.index("### Open PR")
     end = next(
         (i for i in range(start + 1, len(lines)) if lines[i].startswith("### ")),
         len(lines),
     )
-    lines[start + 1 : end] = ["", *pr_urls, ""]
+    values = pr_urls or ["none - this run pushed no pull request"]
+    lines[start + 1 : end] = ["", *values, ""]
 
 
 def authenticated_login() -> str:
@@ -167,16 +172,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         comment = find_comment(args.issue, args.repo)
-        if args.mode == "ensure" and comment is not None:
-            write_outputs(args.github_output, comment)
-            return 0
         if comment is None:
-            lines = template
             if args.mode == "finish":
                 print(
-                    "warning: no progress comment found; creating it from the template",
+                    "warning: no progress comment found; finish mode will not create one",
                     file=sys.stderr,
                 )
+                return 1
+            lines = template
         else:
             lines = (comment.get("body") or "").split("\n")
         upsert_row(
@@ -184,9 +187,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())
-        comment = send_comment(
-            args.repo, args.issue, "\n".join(lines), str(comment["id"]) if comment else None
-        )
+        body = "\n".join(lines)
+        if comment is not None and body == (comment.get("body") or ""):
+            write_outputs(args.github_output, comment)
+            return 0
+        comment = send_comment(args.repo, args.issue, body, str(comment["id"]) if comment else None)
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

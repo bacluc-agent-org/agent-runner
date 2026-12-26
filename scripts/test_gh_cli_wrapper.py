@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,14 +9,29 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+STANDING_ISSUE = "https://github.com/bacluc-agent/agent-todo/issues/600"
+STANDING_REPO = "bacluc-agent/agent-todo"
+STANDING_MARKER = "Never close this issue"
+STANDING_BODIES = json.dumps({f"repos/{STANDING_REPO}#600": STANDING_MARKER})
+DENIAL_GUIDANCE = "use a plain absolute URL without a closing keyword (Fixes/Closes/Resolves)."
 FAKE = '''#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 from pathlib import Path
 if sys.argv[1:] == ["alias", "list"]:
     print(os.environ.get("TEST_ALIASES", ""), end="")
     sys.exit(int(os.environ.get("TEST_ALIAS_STATUS", "0")))
 with Path(os.environ["TEST_LOG"]).open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
+if (len(sys.argv[1:]) == 4 and sys.argv[1] == "api"
+        and re.fullmatch(r"repos/[^/]+/[^/]+/issues/[0-9]+", sys.argv[2])
+        and sys.argv[3:5] == ["--jq", ".body"]):
+    if os.environ.get("TEST_ISSUE_FETCH_FAIL"):
+        print("issue fetch failed", file=sys.stderr)
+        sys.exit(int(os.environ["TEST_ISSUE_FETCH_FAIL"]))
+    repo, number = sys.argv[2].split("/issues/")
+    body = json.loads(os.environ.get("TEST_ISSUE_BODIES", "{}")).get(repo + "#" + number, "")
+    print("" if body is None else body)
+    sys.exit(0)
 print(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}))
 print("backend stderr", file=sys.stderr)
 sys.exit(int(os.environ.get("TEST_STATUS", "0")))
@@ -59,7 +75,7 @@ def verify_installed():
     print("Installed composite wrapper: forwarding and historical denial passed")
 
 
-class CliWrapperTest(unittest.TestCase):
+class WrapperTestCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -74,22 +90,37 @@ class CliWrapperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.env["PATH"] = f"{(self.directory / 'path').read_text().strip()}:{self.env['PATH']}"
 
-    def call(self, argv, allowed=True, **env):
+    def log_calls(self):
+        log = Path(self.env["TEST_LOG"])
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def call(self, argv, allowed=True, logged=None, warning=None, stdin="payload\n", **env):
         log = Path(self.env["TEST_LOG"])
         log.unlink(missing_ok=True)
         result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                cwd="/tmp", env=dict(self.env, **env), input="payload\n",
+                                cwd="/tmp", env=dict(self.env, **env), input=stdin,
                                 capture_output=True, text=True)
+        calls = self.log_calls()
+        if logged is not None:
+            self.assertEqual(calls, logged)
         if allowed:
             self.assertEqual(result.returncode, int(env.get("TEST_STATUS", "0")), result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": "payload\n"})
-            self.assertEqual(result.stderr, "backend stderr\n")
-            self.assertEqual(log.read_text().splitlines(), [json.dumps(argv)])
+            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": stdin})
+            if warning:
+                self.assertIn(warning, result.stderr)
+            else:
+                self.assertEqual(result.stderr, "backend stderr\n")
+            if logged is None:
+                self.assertEqual(calls, [argv])
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("gh cli wrapper:", result.stderr)
-            self.assertFalse(log.exists(), result.stdout)
+            if logged is None:
+                self.assertFalse(log.exists(), result.stdout)
+        return result
 
+
+class CliWrapperTest(WrapperTestCase):
     def test_creation(self):
         self.call(["pr", "create", "-R", "ecamp/ecamp3", "--base", "devel", "--head",
                    "bacluc-agent:issue-221-move-doctrine-validate-to-required-ci"], False)
@@ -111,7 +142,8 @@ class CliWrapperTest(unittest.TestCase):
         for endpoint in ("repos/ecamp/ecamp3/pulls", "/repos/ecamp/ecamp3/pulls", "https://api.github.com/repos/ecamp/ecamp3/pulls"):
             for flags in (["-X", "POST"], ["--method=POST"], ["-XPOST"], ["-f", "title=test"], ["-Ftitle=test"], ["--input", "-"]):
                 self.call(["api", endpoint, *flags], False)
-                self.call(["api", endpoint.replace("ecamp/ecamp3", "BaClUc-AgEnT/r"), *flags])
+                self.call(["api", endpoint.replace("ecamp/ecamp3", "BaClUc-AgEnT/r"), *flags],
+                          warning="could not parse PR request body" if "--input" in flags else None)
             self.call(["api", endpoint])
             self.call(["api", endpoint, "-XGET", "-f", "q=hello"])
         for endpoint in ("graphql", "/graphql", "https://api.github.com/graphql", "repos/{owner}/{repo}/pulls",
@@ -213,6 +245,145 @@ class CliWrapperTest(unittest.TestCase):
                                 env=dict(self.env, PATH=str(empty)), capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("gh cli wrapper:", result.stderr)
+
+
+class StandingIssueGuardTest(WrapperTestCase):
+    def fetch(self, repo=STANDING_REPO, number=600):
+        return ["api", f"repos/{repo}/issues/{number}", "--jq", ".body"]
+
+    def write_file(self, name, text):
+        path = self.directory / name
+        path.write_text(text)
+        return str(path)
+
+    def assert_standing_denial(self, argv, logged, stdin="payload\n", **env):
+        result = self.call(argv, False, logged=logged, stdin=stdin,
+                           TEST_ISSUE_BODIES=STANDING_BODIES, **env)
+        self.assertIn(STANDING_ISSUE, result.stderr)
+        self.assertIn(DENIAL_GUIDANCE, result.stderr)
+        return result
+
+    def test_create_denies_standing_closing_links(self):
+        fetch = self.fetch()
+        for body in ("Fixes #600", f"Closes {STANDING_ISSUE}", f"Resolves {STANDING_REPO}#600"):
+            self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "--body", body], [fetch])
+        self.assert_standing_denial(
+            ["pr", "create", "-R", STANDING_REPO, "--body", "Fixes, closes: #600 and #600"], [fetch])
+
+    def test_new_and_edit_deny_standing_closing_links(self):
+        fetch = self.fetch()
+        self.assert_standing_denial(["pr", "new", "-R", STANDING_REPO, "--body", "Fixes #600"], [fetch])
+        self.assert_standing_denial(
+            ["pr", "edit", "123", "-R", STANDING_REPO, "--body", "Fixes #600"], [fetch])
+        self.assert_standing_denial(
+            ["pr", "edit", f"https://github.com/{STANDING_REPO}/pull/1", "--body", "Fixes #600"], [fetch])
+
+    def test_repo_flag_before_subcommand_reaches_guard(self):
+        fetch = self.fetch()
+        for flags in (["-R", STANDING_REPO], [f"-R{STANDING_REPO}"], [f"-R={STANDING_REPO}"],
+                      ["--repo", STANDING_REPO], [f"--repo={STANDING_REPO}"]):
+            self.assert_standing_denial(["pr", *flags, "create", "--body", "Fixes #600"], [fetch])
+        self.assert_standing_denial(
+            ["pr", "-R", STANDING_REPO, "edit", "123", "--body", "Fixes #600"], [fetch])
+
+    def test_body_file_sources_deny_standing(self):
+        fetch = self.fetch()
+        path = self.write_file("body.md", "Fixes #600")
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "-F", "-"], [fetch],
+                                    stdin="Fixes #600\n")
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "--body-file", "-"], [fetch],
+                                    stdin="Fixes #600\n")
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "-F", "@-"], [fetch],
+                                    stdin="Fixes #600\n")
+        self.assert_standing_denial(
+            ["pr", "create", "-R", STANDING_REPO, "--body-file", f"@{path}"], [fetch])
+        self.assert_standing_denial(["pr", "create", "-R", STANDING_REPO, "--body-file", path], [fetch])
+        self.assert_standing_denial(
+            ["pr", "create", "-R", STANDING_REPO, "-F", "Fixes #600"], [fetch])
+
+    def test_api_pull_body_sources_deny_standing(self):
+        fetch = self.fetch()
+        json_path = self.write_file("body.json", json.dumps({"body": "Fixes #600"}))
+        marker_path = self.write_file("marker.md", "Fixes #600")
+        payload = json.dumps({"body": "Fixes #600"})
+        for endpoint, method in ((f"repos/{STANDING_REPO}/pulls", []),
+                                 (f"repos/{STANDING_REPO}/pulls/1", ["-XPATCH"])):
+            base = ["api", endpoint, *method]
+            self.assert_standing_denial([*base, "-f", "body=Fixes #600"], [fetch])
+            self.assert_standing_denial([*base, "-F", "body=@-"], [fetch], stdin="Fixes #600\n")
+            self.assert_standing_denial([*base, "-F", f"body=@{marker_path}"], [fetch])
+            self.assert_standing_denial([*base, "--input", f"@{json_path}"], [fetch])
+            self.assert_standing_denial([*base, "--input", "@-"], [fetch], stdin=payload)
+            self.assert_standing_denial([*base, "--input", json_path], [fetch])
+            self.assert_standing_denial([*base, "--input", "-"], [fetch], stdin=payload)
+            self.assert_standing_denial([*base, "--input", payload], [fetch])
+
+    def test_plain_absolute_url_is_allowed_without_fetch(self):
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", STANDING_ISSUE]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body-file", "-"]
+        self.call(argv, logged=[argv], stdin=STANDING_ISSUE, TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-f", f"body={STANDING_ISSUE}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_closing_link_to_ordinary_issue_is_allowed_and_forwarded(self):
+        fetch = self.fetch(number=601)
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", "Fixes #601"]
+        self.call(argv, logged=[fetch, argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-f", "body=Fixes #601"]
+        self.call(argv, logged=[fetch, argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_fetch_failure_allows_with_warning(self):
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", "Fixes #600"]
+        result = self.call(argv, logged=[self.fetch(), argv],
+                           warning=f"could not fetch {STANDING_REPO}#600",
+                           TEST_ISSUE_FETCH_FAIL="1", TEST_ISSUE_BODIES=STANDING_BODIES)
+        self.assertIn("issue fetch failed", result.stderr)
+
+    def test_unreadable_body_source_allows_with_warning(self):
+        missing = str(self.directory / "missing")
+        for argv in (
+            ["pr", "create", "-R", STANDING_REPO, "--body-file", f"@{missing}"],
+            ["api", f"repos/{STANDING_REPO}/pulls", "-F", f"body=@{missing}"],
+            ["api", f"repos/{STANDING_REPO}/pulls", "--input", f"@{missing}"],
+        ):
+            self.call(argv, logged=[argv], warning="could not read body source")
+
+    def test_issue_patch_is_not_guarded(self):
+        argv = ["api", f"repos/{STANDING_REPO}/issues/600", "-XPATCH", "-f", "body=Fixes #600"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_raw_field_and_body_flag_stay_literal(self):
+        marker = self.write_file("literal.md", f"Fixes #600\n{STANDING_MARKER}")
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-f", f"body=@{marker}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", f"@{marker}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_field_bare_path_stays_literal(self):
+        path = self.write_file("bare.md", "Fixes #600")
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "-F", f"body={path}"]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_invalid_input_json_is_allowed_and_stdin_forwarded(self):
+        for flags in (["--input", "-"], ["--input", "@-"]):
+            argv = ["api", f"repos/{STANDING_REPO}/pulls", *flags]
+            self.call(argv, logged=[argv], stdin="not json",
+                      warning="could not parse PR request body")
+
+    def test_unrelated_qualified_issue_is_ignored(self):
+        body = "Fixes bacluc-agent/other#600 and https://github.com/bacluc-agent/other/issues/600"
+        argv = ["pr", "create", "-R", STANDING_REPO, "--body", body]
+        self.call(argv, logged=[argv], TEST_ISSUE_BODIES=STANDING_BODIES)
+
+    def test_unreadable_input_path_warns_and_forwards(self):
+        missing = str(self.directory / "missing.json")
+        argv = ["api", f"repos/{STANDING_REPO}/pulls", "--input", missing]
+        self.call(argv, logged=[argv], warning="could not read body source")
+
+    def test_bare_number_without_repo_denied_on_edit(self):
+        result = self.call(["pr", "edit", "123", "--body", "Fixes #600"], False, logged=[])
+        self.assertIn("no repository is known", result.stderr)
 
 
 if __name__ == "__main__":

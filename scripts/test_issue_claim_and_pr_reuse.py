@@ -51,7 +51,19 @@ done
 if [[ -n "${GH_STDOUT:-}" ]]; then printf '%s\\n' "$GH_STDOUT"; fi
 if [[ "${1:-}" == issue && "${2:-}" == view ]]; then
   if [[ "${GH_ISSUE_VIEW_FAIL:-0}" != 0 ]]; then exit "$GH_ISSUE_VIEW_FAIL"; fi
-  printf '%s\\n' "${GH_ISSUE_BODY:-}"
+  if [[ "$filter" == *labels* ]]; then
+    printf '%s\\n' "${GH_ISSUE_LABELS:-}"
+    [[ -f "${GH_LABELS_FILE:-}" ]] && cat "$GH_LABELS_FILE"
+  elif [[ "$*" == *"--json number,state"* ]]; then
+    printf '{"number":%s,"state":"OPEN"}\\n' "${ISSUE_NUMBER:-99}"
+  else
+    printf '%s\\n' "${GH_ISSUE_BODY:-}"
+  fi
+  exit 0
+fi
+if [[ "${1:-}" == issue && "${2:-}" == edit && "$*" == *"--add-label"* ]]; then
+  label="${@: -1}"
+  printf '%s\\n' "$label" > "${GH_LABELS_FILE:?}"
   exit 0
 fi
 if [[ "${1:-}" == repo && "${2:-}" == view ]]; then
@@ -73,6 +85,15 @@ if [[ "${1:-}" == pr && "${2:-}" == list ]]; then
   json="${GH_PR_JSON:-[]}"
   if [[ -n "${GH_PR_JSON_BY_REPO:-}" ]]; then
     json=$(printf '%s' "$GH_PR_JSON_BY_REPO" | jq -c --arg repo "$repo" '.[$repo] // []')
+  fi
+  printf '%s' "$json" | jq -r "$filter"
+fi
+if [[ "${1:-}" == api && "${2:-}" == --paginate && "${3:-}" == repos/*/pulls* ]]; then
+  api_repo="${3#repos/}"
+  api_repo="${api_repo%%/pulls*}"
+  json="${GH_PR_JSON:-[]}"
+  if [[ -n "${GH_PR_JSON_BY_REPO:-}" ]]; then
+    json=$(printf '%s' "$GH_PR_JSON_BY_REPO" | jq -c --arg repo "$api_repo" '.[$repo] // []')
   fi
   printf '%s' "$json" | jq -r "$filter"
 fi
@@ -107,6 +128,7 @@ def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
             GITHUB_REPOSITORY=GITHUB_REPOSITORY,
             GITHUB_RUN_ID="12345",
             PROMPT="",
+            GH_LABELS_FILE=str(root / "labels"),
         )
         environment.update(extra_env or {})
         result = subprocess.run(
@@ -560,12 +582,12 @@ def test_prompt_warns_when_the_open_pr_lookup_failed():
 
 def test_release_removes_the_claim_and_fails_open():
     body = _step_body("Release the issue claim")
-    result, _, calls = _run(body)
+    result, _, calls = _run(body, extra_env={"GH_ISSUE_LABELS": "agent-running-12345"})
     assert result.returncode == 0, result.stderr
     assert "--remove-label agent-running-12345" in calls
     assert "Released the agent-running-12345 claim on #99." in result.stdout
 
-    result, _, calls = _run(body, gh_status=1)
+    result, _, calls = _run(body, gh_status=1, extra_env={"GH_ISSUE_LABELS": "agent-running-12345"})
     assert result.returncode == 0, result.stderr
     assert "--remove-label agent-running-12345" in calls
     assert "agent-running-12345" in result.stdout
@@ -574,7 +596,7 @@ def test_release_removes_the_claim_and_fails_open():
 def test_release_does_not_remove_a_concurrent_run_claim():
     result, _, calls = _run(
         _step_body("Release the issue claim"),
-        extra_env={"EXISTING_CLAIM_LABEL": "agent-running-67890"},
+        extra_env={"EXISTING_CLAIM_LABEL": "agent-running-67890", "GH_ISSUE_LABELS": "agent-running-12345\nagent-running-67890"},
     )
     assert result.returncode == 0, result.stderr
     assert "--remove-label agent-running-12345" in calls

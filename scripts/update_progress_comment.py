@@ -48,23 +48,28 @@ def upsert_row(lines: list[str], row: str) -> None:
     while end < len(lines) and lines[end].startswith("|"):
         end += 1
     run_url = _cell(row.removeprefix("| ").split(" | ")[0])
-    for index in range(start, end):
-        if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url:
-            lines[index] = row
-            return
+    matches = [
+        index
+        for index in range(start, end)
+        if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url
+    ]
+    if matches:
+        lines[matches[0]] = row
+        for index in reversed(matches[1:]):
+            del lines[index]
+        return
     lines.insert(end, row)
 
 
 def set_open_pr(lines: list[str], pr_urls: list[str]) -> None:
     """Replace the whole '### Open PR' section with one bare pull request URL per line."""
-    if not pr_urls:
-        return
     start = lines.index("### Open PR")
     end = next(
         (i for i in range(start + 1, len(lines)) if lines[i].startswith("### ")),
         len(lines),
     )
-    lines[start + 1 : end] = ["", *pr_urls, ""]
+    values = pr_urls or ["none - this run pushed no pull request"]
+    lines[start + 1 : end] = ["", *values, ""]
 
 
 def authenticated_login() -> str:

@@ -101,6 +101,71 @@ def validate_pr_mutation(prefix, args):
         deny(f"PR {args[0]} requires an explicit -R/--repo destination or a github.com PR URL")
 
 
+def read_body_source(value, stdin):
+    if value == "-":
+        return stdin
+    if value.startswith("@"):
+        value = value[1:]
+        if value == "-":
+            return stdin
+    path = Path(value)
+    if path.is_file():
+        return path.read_bytes()
+    return value.encode()
+
+
+def pr_body_values(args):
+    return [
+        value
+        for index, arg in enumerate(args)
+        if arg in {"-b", "--body", "-F", "--body-file"} and index + 1 < len(args)
+        for value in [args[index + 1]]
+    ]
+
+
+def issue_references(body, repo):
+    reference = r"(?:#\d+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+|https?://github\.com/[^/\s]+/[^/\s]+/issues/\d+)"
+    result = []
+    for match in re.finditer(
+        rf"(?i)\b(?:fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved)\s*:?\s*([^\n]*)",
+        body,
+    ):
+        for value in re.findall(reference, match.group(1)):
+            if value.startswith("#"):
+                result.append((*repo.split("/"), value[1:]))
+            elif value.startswith(("http://", "https://")):
+                parts = value.split("/")
+                result.append((parts[3], parts[4], parts[6]))
+            else:
+                owner_repo, number = value.rsplit("#", 1)
+                result.append((*owner_repo.split("/"), number))
+    return result
+
+
+def guard_standing_issue_bodies(backend, args, repo, stdin):
+    bodies = [read_body_source(value, stdin) for value in pr_body_values(args)]
+    if not bodies:
+        return stdin
+    references = {
+        (owner.lower(), name.lower(), number)
+        for body in bodies
+        for owner, name, number in issue_references(b"".join(bodies).decode(errors="replace"), repo)
+    }
+    for owner, name, number in references:
+        endpoint = f"repos/{owner}/{name}/issues/{number}"
+        result = subprocess.run(
+            [backend, "api", endpoint, "--jq", ".body"],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode and result.stderr:
+            print(f"gh cli wrapper: could not inspect {owner}/{name}#{number}: {result.stderr.strip()}", file=sys.stderr)
+            continue
+        if "Never close this issue" in result.stdout:
+            deny("do not use a closing keyword for a standing issue; use its absolute URL without a closing keyword")
+    return stdin
+
+
 def validate_api(args):
     values = {key: key for key in ("--cache", "-q", "--jq", "-p", "--preview", "-t", "--template")}
     for name, flags in {
@@ -163,6 +228,32 @@ def validate_api(args):
             owned_repo("/".join(parts[1:3]))
         else:
             deny("REST mutations require an owned repos/OWNER/REPO endpoint")
+
+
+def api_pr_body_guard(backend, parsed, endpoint, method, stdin):
+    parts = endpoint.split("/")
+    if method not in {"POST", "PATCH"} or len(parts) not in {4, 5} or parts[:2] != ["repos", parts[1]]:
+        return stdin
+    if parts[0] != "repos" or parts[3] != "pulls" or (len(parts) == 5 and not parts[4].isdigit()):
+        return stdin
+    values = [field.partition("=")[2] for field in parsed.get("body", []) if field.partition("=")[0] in {"body", "input"}]
+    if not values:
+        return stdin
+    bodies = [read_body_source(value, stdin) for value in values]
+    repo = "/".join(parts[1:3])
+    references = issue_references(b"".join(bodies).decode(errors="replace"), repo)
+    for owner, name, number in set(references):
+        result = subprocess.run(
+            [backend, "api", f"repos/{owner}/{name}/issues/{number}", "--jq", ".body"],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode and result.stderr:
+            print(f"gh cli wrapper: could not inspect {owner}/{name}#{number}: {result.stderr.strip()}", file=sys.stderr)
+            continue
+        if "Never close this issue" in result.stdout:
+            deny("do not use a closing keyword for a standing issue; use its absolute URL without a closing keyword")
+    return stdin
 
 
 def validate_graphql(parsed):

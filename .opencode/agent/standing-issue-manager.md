@@ -29,11 +29,11 @@ of the backlog. If the top item is explicitly deferred or not due yet, swap it w
 the second item so useful work can continue without losing the deferred item.
 
 Dispatch the eligible top backlog work, at most `MAX_AGENT_DISPATCHES` items, defaulting to 5
-when the variable is empty or invalid. Project status
-and the normal active-run, `agent-running-*`, and open-PR deduplication checks determine
+when the variable is empty or invalid. Project status, active-run checks, plain `agent-running`
+or run-scoped `agent-running-<run-id>` claims, and stale pending progress rows determine
 eligibility; do not require `ready-for-implementation` or suppress an implementation attempt
 solely because that label is absent. Before checking dispatch eligibility, remove every stale
-`agent-running-*` label from the standing issues: list currently active or queued `opencode.yml`
+`agent-running` or `agent-running-*` label from the standing issues: list currently active or queued `opencode.yml`
 workflow runs for the issue repository with `gh run list -R <owner/repo> --workflow opencode.yml
 --status queued --status in_progress --json databaseId,displayTitle,event,headBranch,status,conclusion`
 as needed, inspect enough run metadata to determine which issue numbers still have an active
@@ -61,7 +61,7 @@ rules to other eligible issues. Report whether the item was already last or move
 and verified.
 
 Only after successful ordering verification, dispatch with `gh workflow run
-opencode.yml` with `-f issue_number=<number>` and pass the issue number explicitly. If that dispatch fails, leave the item at the end, report that it was
+opencode.yml -R bacluc-agent-org/agent-runner` with `-f issue_number=<number>` and pass the issue number explicitly. The runner claims the issue after its canonical progress comment exists and injects validated open pull requests; do not look up pull requests or put a PR URL or branch into the dispatch prompt. If that dispatch fails, leave the item at the end, report that it was
 moved before the failed dispatch, and stop dispatching any further issues in this
 run. Do not roll the item back.
 

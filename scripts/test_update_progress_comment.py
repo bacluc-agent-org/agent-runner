@@ -67,12 +67,15 @@ class FakeGh:
         self.login = login
         self.calls = []
         self.written = []
+        self.pagination_shape = "array"
 
     def __call__(self, *args):
         self.calls.append(args)
         if args[:2] == ("api", "user"):
             return self.login + "\n"
         if args[0] == "api" and args[1] == "--paginate" and args[2].startswith("repos/"):
+            if self.pagination_shape == "pages":
+                return json.dumps([self.comments[:1], self.comments[1:]]) + "\n"
             return json.dumps(self.comments) + "\n"
         if args[:3] == ("api", "-X", "POST") and args[3].endswith("/comments"):
             body = self._body(args)
@@ -332,18 +335,37 @@ class TestEnsure:
         assert gh.written == []
         assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
 
-    def test_creates_from_template_when_no_marker_comment(self, fake_gh, tmp_path):
+    def test_does_not_post_when_no_owned_marker_comment(self, fake_gh, tmp_path):
         gh = fake_gh([_comment(999, "unrelated", login="someone-else")])
         output = tmp_path / "github-output.txt"
 
-        assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 0
+        assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 1
 
-        assert len(gh.mutating_calls) == 1
-        assert gh.mutating_calls[0][:3] == ("api", "-X", "POST")
-        assert [_cells(row) for row in _rows(gh.written[0])] == [
-            [RUN_URL, "opencode/big-pickle", "run started", "pending", ""]
-        ]
-        assert "comment_id=1000" in output.read_text()
+        assert gh.mutating_calls == []
+        assert not output.exists()
+
+    def test_pagination_uses_newest_owned_marker_and_excludes_foreign_marker(self, fake_gh):
+        older = _comment(333, upc.TEMPLATE.read_text(encoding="utf-8"), created_at="2026-09-26T20:00:00Z")
+        newer = _comment(444, upc.TEMPLATE.read_text(encoding="utf-8"), created_at="2026-09-27T20:00:00Z")
+        foreign = _comment(555, upc.TEMPLATE.read_text(encoding="utf-8"), login="someone-else", created_at="2026-09-28T20:00:00Z")
+        gh = fake_gh([older, newer, foreign])
+        gh.pagination_shape = "pages"
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        assert gh.mutating_calls[0][3] == f"repos/{REPO}/issues/comments/444"
+        assert all("555" not in call for call in gh.mutating_calls)
+
+    def test_updates_use_file_form_field(self, fake_gh):
+        mine = _comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))
+        gh = fake_gh([mine])
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        patch = gh.mutating_calls[0]
+        assert "-F" in patch
+        assert any(argument.startswith("body=@") for argument in patch)
+        assert "-f" not in patch
 
 
 class TestErrors:

@@ -119,7 +119,7 @@ jobs:
   run:
     runs-on: ubuntu-latest
     concurrency:
-      group: opencode-issue-${{ inputs.issue_number || github.run_id }}
+      group: opencode-issue-${{ inputs.issue_number || inputs.prompt || github.run_id }}
       cancel-in-progress: false
     timeout-minutes: 130
     env:
@@ -227,7 +227,6 @@ jobs:
 
       - name: Ensure progress comment
         if: steps.target-issue.outputs.issue_number != ''
-        continue-on-error: true
         id: run-start-comment
         shell: bash
         env:
@@ -246,7 +245,7 @@ jobs:
 
       - name: Claim the issue for this run
         id: claim-issue
-        if: steps.target-issue.outputs.issue_number != '' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && env.AGENT == 'coordinator'
+        if: steps.target-issue.outputs.issue_number != '' && steps.run-start-comment.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && env.AGENT == 'coordinator'
         shell: bash
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
@@ -255,7 +254,7 @@ jobs:
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
           claim_label="agent-running-${GITHUB_RUN_ID}"
           existing_labels=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json labels --jq '.labels[].name')
-          if grep -Eq '^agent-running-[0-9]+$' <<<"$existing_labels"; then
+           if grep -Eq '^(agent-running|agent-running-[0-9]+)$' <<<"$existing_labels"; then
             printf 'Issue #%s already has an agent-running claim; refusing to start a second run.\n' "$ISSUE_NUMBER" >&2
             exit 1
           fi
@@ -567,7 +566,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
-          pattern="issue-${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|${ISSUE_REPOSITORY}#${ISSUE_NUMBER}([^0-9]|$)|${ISSUE_REPOSITORY}/issues/${ISSUE_NUMBER}([^0-9]|$)|(^|[^0-9A-Za-z])#${ISSUE_NUMBER}([^0-9]|$)|agent-run/${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)"
+           escaped_issue_repository=$(printf '%s' "$ISSUE_REPOSITORY" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+           pattern="issue-${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|agent-run/${ISSUE_NUMBER}([-_]|[^0-9A-Za-z_-]|$)|${escaped_issue_repository}#${ISSUE_NUMBER}([^0-9]|$)|${escaped_issue_repository}/issues/${ISSUE_NUMBER}([^0-9]|$)|(^|[^0-9A-Za-z])#${ISSUE_NUMBER}([^0-9]|$)"
           lookup_failed=false
           if ! body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json body --jq '.body // ""'); then
             printf 'WARNING: could not read the body of issue #%s; skipping open PR lookup.\n' "$ISSUE_NUMBER"
@@ -580,18 +580,17 @@ jobs:
             | grep -oE '[A-Za-z0-9][A-Za-z0-9-]{2,}/[A-Za-z0-9][A-Za-z0-9_.-]{1,}' \
             | grep -vE '^(github|www|http|https)\.com$' \
             | sort -u)
-          for repo in "${candidate_repos[@]}"; do
+           candidate_limit=$((20 - ${#repo_list[@]}))
+           ((candidate_limit > 0)) || candidate_limit=0
+           mapfile -t candidate_repos < <(printf '%s\n' "${candidate_repos[@]}" | awk '!seen[$0]++' | head -n "$candidate_limit")
+           for repo in "${candidate_repos[@]}"; do
             gh repo view "$repo" --json nameWithOwner --jq .nameWithOwner >/dev/null 2>&1 || continue
             case " ${repo_list[*]} " in
               *" $repo "*) ;;
               *) repo_list+=("$repo") ;;
             esac
           done
-          mapfile -t repo_list < <(printf '%s\n' "${repo_list[@]}" | awk '!seen[$0]++')
-          (( ${#repo_list[@]} <= 20 )) || {
-            printf 'Refusing to inspect more than 20 candidate repositories.\n' >&2
-            exit 1
-          }
+           mapfile -t repo_list < <(printf '%s\n' "${repo_list[@]}" | awk '!seen[$0]++' | head -n 20)
 
           matches_file="$RUNNER_TEMP/open-pr-matches"
           : > "$matches_file"
@@ -605,14 +604,16 @@ jobs:
             fi
             while IFS=$'\t' read -r number pr_url head_ref title pr_body; do
                 [[ -z "$number" ]] && continue
-                [[ "$number" =~ ^[1-9][0-9]*$ && "$pr_url" == "https://github.com/$repo/pull/$number" ]] || {
-                  printf 'Invalid pull request metadata for %s; refusing lookup.\n' "$repo" >&2
-                  exit 1
-                }
-                [[ -n "$head_ref" && "$head_ref" != *$'\n'* && "$head_ref" != *$'\r'* ]] || {
-                  printf 'Invalid pull request branch metadata for %s #%s.\n' "$repo" "$number" >&2
-                  exit 1
-                }
+                 if [[ ! "$number" =~ ^[1-9][0-9]*$ || "$pr_url" != "https://github.com/$repo/pull/$number" ]]; then
+                   printf 'WARNING: invalid pull request metadata for %s; ignoring it.\n' "$repo"
+                   lookup_failed=true
+                   continue
+                 fi
+                 if [[ -z "$head_ref" || "$head_ref" == *$'\n'* || "$head_ref" == *$'\r'* ]] || ! git check-ref-format --branch "$head_ref" >/dev/null 2>&1; then
+                   printf 'WARNING: invalid pull request branch metadata for %s #%s; ignoring it.\n' "$repo" "$number"
+                   lookup_failed=true
+                   continue
+                 fi
                 if printf '%s\t%s\t%s' "$head_ref" "$title" "$pr_body" | grep -Eq "$pattern"; then
                   printf '%s\t%s\t%s\t%s\n' "$repo" "$number" "$pr_url" "$head_ref" >> "$matches_file"
                 fi
@@ -620,8 +621,17 @@ jobs:
             set -e
           done
           mapfile -t matches < <(sort -t $'\t' -k1,1 -k2,2n -u "$matches_file")
-          if (( ${#matches[@]} == 1 )); then
-            IFS=$'\t' read -r selected_repo selected_number selected_url selected_head <<<"${matches[0]}"
+           reusable_matches=()
+           for match in "${matches[@]}"; do
+             IFS=$'\t' read -r match_repo _ match_url match_head <<<"$match"
+             case "${match_repo%%/*}" in
+               [Bb][Aa][Cc][Ll][Uu][Cc]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]-[Oo][Rr][Gg])
+                 reusable_matches+=("$match")
+                 ;;
+             esac
+           done
+           if (( ${#reusable_matches[@]} == 1 )); then
+             IFS=$'\t' read -r selected_repo selected_number selected_url selected_head <<<"${reusable_matches[0]}"
             printf 'Selected open PR %s in %s on branch %s.\n' "$selected_url" "$selected_repo" "$selected_head"
             {
               echo "pr_lines<<EOF"
@@ -643,25 +653,31 @@ jobs:
                 IFS=$'\t' read -r match_repo _ match_url match_head <<<"$match"
                 printf '%s\n' "- $match_url (branch $match_head)"
               done
-              echo "EOF"
-              echo "pr_reuse<<EOF"
-              for match in "${matches[@]}"; do
-                IFS=$'\t' read -r match_repo _ match_url match_head <<<"$match"
-                case "${match_repo%%/*}" in
-                  [Bb][Aa][Cc][Ll][Uu][Cc]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]-[Oo][Rr][Gg])
-                    printf '%s\t%s\n' "$match_repo" "$match_head"
-                    ;;
-                  *) ;;
-                esac
-              done
+               echo "EOF"
+               echo "pr_reuse<<EOF"
+               if (( ${#reusable_matches[@]} <= 1 )); then
+                 for match in "${matches[@]}"; do
+                   IFS=$'\t' read -r match_repo _ match_url match_head <<<"$match"
+                   case "${match_repo%%/*}" in
+                     [Bb][Aa][Cc][Ll][Uu][Cc]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]-[Oo][Rr][Gg])
+                       printf '%s\t%s\n' "$match_repo" "$match_head"
+                       ;;
+                     *) ;;
+                   esac
+                 done
+               fi
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
           else
             printf 'No matching open PR found for issue #%s; the run may use one generated fallback branch.\n' "$ISSUE_NUMBER"
           fi
-          if [[ "$lookup_failed" == true ]]; then
-            echo "lookup_failed=true" >> "$GITHUB_OUTPUT"
-          fi
+           if [[ "$lookup_failed" == true ]]; then
+             echo "lookup_failed=true" >> "$GITHUB_OUTPUT"
+           fi
+           if (( ${#reusable_matches[@]} > 1 )); then
+             printf 'WARNING: multiple reusable open PRs matched; refusing to select a checkout target.\n'
+             echo "lookup_warning=multiple reusable matches; branch reuse disabled" >> "$GITHUB_OUTPUT"
+           fi
 
       - name: Check out selected open PR
         if: steps.open_prs.outputs.selected_repository != ''
@@ -671,7 +687,7 @@ jobs:
           SELECTED_HEAD: ${{ steps.open_prs.outputs.selected_head }}
         run: |
           set -Eeuo pipefail
-          [[ "$SELECTED_REPOSITORY" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || exit 1
+           [[ "$SELECTED_REPOSITORY" =~ ^([Bb][Aa][Cc][Ll][Uu][Cc]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]|[Bb][Aa][Cc][Ll][Uu][Cc]-[Aa][Gg][Ee][Nn][Tt]-[Oo][Rr][Gg])/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || exit 1
           [[ "$SELECTED_HEAD" != *$'\n'* && "$SELECTED_HEAD" != *$'\r'* ]] || exit 1
           git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${SELECTED_REPOSITORY}.git"
           git fetch --no-tags origin "$SELECTED_HEAD"
@@ -711,7 +727,8 @@ jobs:
           OPENCODE_FATAL_STAGE: coordinator
           AGENT: ${{ inputs.agent || 'coordinator' }}
           OPEN_PRS: ${{ steps.open_prs.outputs.pr_lines }}
-          PR_LOOKUP_FAILED: ${{ steps.open_prs.outputs.lookup_failed }}
+           PR_LOOKUP_FAILED: ${{ steps.open_prs.outputs.lookup_failed }}
+           PR_LOOKUP_WARNING: ${{ steps.open_prs.outputs.lookup_warning }}
           SELECTED_REPOSITORY: ${{ steps.open_prs.outputs.selected_repository }}
           SELECTED_NUMBER: ${{ steps.open_prs.outputs.selected_number }}
           SELECTED_URL: ${{ steps.open_prs.outputs.selected_url }}
@@ -723,15 +740,16 @@ jobs:
 
           coordinator_session_title='coordinator-run'
           pr_block=""
-          if [[ -n "${OPEN_PRS:-}" ]]; then
-            pr_block=$(printf '%s\n%s\n%s\n' \
-              'Open pull requests for this issue:' \
-              "$OPEN_PRS" \
-              'Never open a duplicate pull request for the same item. only reuse a pull request whose URL is in the bacluc-agent/<repo-name> fork, and never push to an upstream pull request.')
-          elif [[ "${PR_LOOKUP_FAILED:-false}" == true ]]; then
-            pr_block=$(printf '%s\n%s\n' \
-              'WARNING: the open pull request lookup failed; check for an existing pull request before opening one.' \
-              'Check for an existing pull request before opening one.')
+           if [[ -n "${OPEN_PRS:-}" ]]; then
+             pr_block=$(printf '%s\n%s\n%s\n' \
+               'Open pull requests for this issue:' \
+               "$OPEN_PRS" \
+               'Never open a duplicate pull request for the same item. only reuse a pull request whose URL is in the bacluc-agent/<repo-name> fork, and never push to an upstream pull request.')
+             [[ -z "${PR_LOOKUP_WARNING:-}" ]] || pr_block+="WARNING: ${PR_LOOKUP_WARNING}"$'\n'
+           elif [[ "${PR_LOOKUP_FAILED:-false}" == true || -n "${PR_LOOKUP_WARNING:-}" ]]; then
+             pr_block=$(printf '%s\n%s\n' \
+               "WARNING: ${PR_LOOKUP_WARNING:-the open pull request lookup failed; check for an existing pull request before opening one.}" \
+               'Check for an existing pull request before opening one.')
           fi
           selected_block=""
           if [[ -n "${SELECTED_REPOSITORY:-}" ]]; then
@@ -972,6 +990,7 @@ jobs:
         shell: bash
         env:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
+          SELECTED_REPOSITORY: ${{ steps.open_prs.outputs.selected_repository }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
           COORDINATOR_STARTED_AT: ${{ steps.coordinator.outputs.coordinator_started_at }}
@@ -995,8 +1014,9 @@ jobs:
            [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
            remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
            repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
-           [[ "$repo_slug" == "$GITHUB_REPOSITORY" ]] || {
-             printf 'Refusing to reconcile unvalidated repository %s (expected %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
+           expected_repo="${SELECTED_REPOSITORY:-$GITHUB_REPOSITORY}"
+           [[ "$repo_slug" == "$expected_repo" ]] || {
+             printf 'Refusing to reconcile unvalidated repository %s (expected %s)\n' "$repo_slug" "$expected_repo" >&2
              exit 1
            }
              issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
@@ -1294,10 +1314,11 @@ jobs:
             # A human answered after our last update: reply with the quoted comment plus one
             # acknowledgement line. The run report belongs in the progress comment, never here.
             last_human_body=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json comments --jq "[.comments[] | select(.author.login != \"$actor\")] | max_by(.createdAt) | .body // empty" 2>/dev/null || echo '')
-            reply_body="Thanks for the feedback — picking it up."
-            if [[ -n "$last_human_body" && "$last_human_body" != "null" ]]; then
-              reply_body="${reply_body}"$'\n\n'"$(printf '%s\n' "$last_human_body" | sed 's/^/> /')"
-            fi
+             reply_body=""
+             if [[ -n "$last_human_body" && "$last_human_body" != "null" ]]; then
+               reply_body="$(printf '%s\n' "$last_human_body" | sed 's/^/> /')"$'\n\n'
+             fi
+             reply_body+="Thanks for the feedback — picking it up."
             gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --body "$reply_body"
           fi
 

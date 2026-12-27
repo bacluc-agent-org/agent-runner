@@ -505,6 +505,7 @@ def test_open_pr_matcher_lists_all_matching_prs_without_selecting_one():
         for index in (0, 1, 3, 4, 6, 7, 9)
     }
     assert "selected_number=" not in outputs
+    assert _multiline_output(outputs, "pr_reuse") == ""
     assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls
 
 
@@ -552,6 +553,66 @@ def test_open_pr_matcher_ignores_slugs_that_are_not_repositories():
     assert "lookup_failed" not in outputs
 
 
+def test_outsider_match_is_injected_but_never_reused():
+    outsider = _pr(42, "issue-99-outsider", "fix outsider")
+    outsider["url"] = "https://github.com/example/upstream/pull/42"
+    result, outputs, _ = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={
+            "GH_ISSUE_BODY": "Track example/upstream#99",
+            "GH_PR_JSON_BY_REPO": json.dumps({"example/upstream": [outsider]}),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert outsider["url"] in _multiline_output(outputs, "pr_lines")
+    assert _multiline_output(outputs, "pr_reuse") == ""
+    assert "selected_repository=" not in outputs
+
+
+def test_allowed_match_wins_over_outsider_match():
+    allowed = _pr(43, "issue-99-allowed", "fix allowed")
+    allowed["url"] = "https://github.com/bacluc-agent/repo/pull/43"
+    outsider = _pr(44, "issue-99-outsider", "fix outsider")
+    outsider["url"] = "https://github.com/example/upstream/pull/44"
+    result, outputs, _ = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={
+            "GH_ISSUE_BODY": "Track example/upstream#99 and bacluc-agent/repo#99",
+            "GH_PR_JSON_BY_REPO": json.dumps(
+                {
+                    "bacluc-agent/repo": [allowed],
+                    "example/upstream": [outsider],
+                }
+            ),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert "selected_repository=bacluc-agent/repo" in outputs
+    assert "selected_head=issue-99-allowed" in outputs
+
+
+def test_open_pr_matcher_caps_repository_scan_at_twenty():
+    repos = {f"example/repo-{index}": [] for index in range(25)}
+    body = " ".join(f"example/repo-{index}#99" for index in range(25))
+    result, _, calls = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={"GH_ISSUE_BODY": body, "GH_PR_JSON_BY_REPO": json.dumps(repos)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert len([line for line in calls.splitlines() if line.startswith("repo view ")]) <= 20
+
+
+def test_malformed_branch_metadata_is_ignored():
+    malformed = _pr(45, "bad branch\ninjection", "bad")
+    result, outputs, _ = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={"GH_PR_JSON_BY_REPO": json.dumps({GITHUB_REPOSITORY: [malformed]})},
+    )
+    assert result.returncode == 0, result.stderr
+    assert _multiline_output(outputs, "pr_lines") == ""
+    assert "lookup_failed=true" in outputs
+
+
 def _prompt_assembly_fragment():
     body = _step_body("Run coordinator")
     start = body.index("coordinator_session_title='coordinator-run'")
@@ -594,6 +655,13 @@ def test_prompt_warns_when_the_open_pr_lookup_failed():
     assert result.stdout.startswith("model: M \nWARNING: the open pull request lookup failed")
     assert "Check for an existing pull request before opening one." in result.stdout
     assert result.stdout.endswith("TASK\n\nREPORTING-BLOCK")
+
+
+def test_claim_requires_successful_canonical_progress_step():
+    workflow = OPENCODE_WORKFLOW.read_text()
+    claim = _step_block("Claim the issue for this run")
+    assert "steps.run-start-comment.outcome == 'success'" in claim
+    assert "continue-on-error: true" not in _step_block("Ensure progress comment")
 
 
 def test_release_removes_the_claim_and_fails_open():

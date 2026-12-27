@@ -95,13 +95,13 @@ def find_comment(issue: str, repo: str) -> dict | None:
             if (comment.get("user") or {}).get("login") == login
             and MARKER in (comment.get("body") or "")
         ),
-        key=lambda comment: comment["created_at"],
+        key=lambda comment: (comment.get("created_at", ""), int(comment.get("id", 0))),
         default=None,
     )
 
 
-def send_comment(repo: str, issue: str, body: str, comment_id: str | None) -> dict:
-    """Create (POST) or replace (PATCH) the comment body from a temp file.
+def send_comment(repo: str, issue: str, body: str, comment_id: str) -> dict:
+    """Replace the canonical comment body from a temp file.
 
     -F, not -f: -f is --raw-field and would send the literal '@<file>' string, which
     replaces the comment body with that text.
@@ -118,20 +118,14 @@ def send_comment(repo: str, issue: str, body: str, comment_id: str | None) -> di
                 f"warning: comment body is {size} bytes, over the {BODY_LIMIT} byte limit",
                 file=sys.stderr,
             )
-        if comment_id:
-            return json.loads(
-                run_gh(
-                    "api",
-                    "-X",
-                    "PATCH",
-                    f"repos/{repo}/issues/comments/{comment_id}",
-                    "-F",
-                    f"body=@{path}",
-                )
-            )
         return json.loads(
             run_gh(
-                "api", "-X", "POST", f"repos/{repo}/issues/{issue}/comments", "-F", f"body=@{path}"
+                "api",
+                "-X",
+                "PATCH",
+                f"repos/{repo}/issues/comments/{comment_id}",
+                "-F",
+                f"body=@{path}",
             )
         )
     finally:
@@ -173,15 +167,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         comment = find_comment(args.issue, args.repo)
         if comment is None:
-            if args.mode == "finish":
-                print(
-                    "warning: no progress comment found; finish mode will not create one",
-                    file=sys.stderr,
-                )
-                return 1
-            lines = template
-        else:
-            lines = (comment.get("body") or "").split("\n")
+            print(
+                f"warning: no owned {MARKER} comment found; {args.mode} mode will not create one",
+                file=sys.stderr,
+            )
+            return 1
+        lines = (comment.get("body") or "").split("\n")
         upsert_row(
             lines, _row(args.run_url, args.model, args.run_summary, args.result, args.failure_reason)
         )
@@ -191,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         if comment is not None and body == (comment.get("body") or ""):
             write_outputs(args.github_output, comment)
             return 0
-        comment = send_comment(args.repo, args.issue, body, str(comment["id"]) if comment else None)
+        comment = send_comment(args.repo, args.issue, body, str(comment["id"]))
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -247,7 +247,7 @@ def test_reconciliation_uses_target_repository_and_only_target_checkout():
     assert 'issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"' in reconciliation
     assert 'python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER"' in reconciliation
     assert 'repo_dir="$GITHUB_WORKSPACE"' in reconciliation
-    assert 'repo_slug" == "$GITHUB_REPOSITORY"' in reconciliation
+    assert 'expected_repo="${SELECTED_REPOSITORY:-$GITHUB_REPOSITORY}"' in reconciliation
     assert 'find "$GITHUB_WORKSPACE"' not in reconciliation
 
 

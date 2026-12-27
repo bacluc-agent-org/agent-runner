@@ -485,19 +485,26 @@ def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue()
     assert result.returncode == 0, result.stderr
     assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls and "--limit 200" in calls
     assert set(_multiline_output(outputs, "pr_lines").splitlines()) == {
-        f"- {PR_FIXTURES[0]['url']} (branch {PR_FIXTURES[0]['headRefName']})"
+        f"- {PR_FIXTURES[index]['url']} (branch {PR_FIXTURES[index]['headRefName']})"
+        for index in (0, 6)
     }
-    assert _multiline_output(outputs, "pr_reuse") == f"{GITHUB_REPOSITORY}\t{PR_FIXTURES[0]['headRefName']}"
-    assert f"selected_number={PR_FIXTURES[0]['number']}" in outputs
+    assert set(_multiline_output(outputs, "pr_reuse").splitlines()) == {
+        f"{GITHUB_REPOSITORY}\t{PR_FIXTURES[index]['headRefName']}" for index in (0, 6)
+    }
+    assert "selected_number=" not in outputs
 
 
-def test_open_pr_matcher_rejects_ambiguous_reuse_deterministically():
-    result, _, calls = _run(
+def test_open_pr_matcher_lists_all_matching_prs_without_selecting_one():
+    result, outputs, calls = _run(
         _step_body("Find open PRs for the target issue"),
         extra_env={"GH_PR_JSON_BY_REPO": json.dumps({GITHUB_REPOSITORY: PR_FIXTURES})},
     )
-    assert result.returncode != 0
-    assert result.stderr == "Ambiguous open PR reuse: 7 eligible pull requests match issue #99.\n"
+    assert result.returncode == 0, result.stderr
+    assert set(_multiline_output(outputs, "pr_lines").splitlines()) == {
+        f"- {PR_FIXTURES[index]['url']} (branch {PR_FIXTURES[index]['headRefName']})"
+        for index in (0, 1, 3, 4, 6, 7, 9)
+    }
+    assert "selected_number=" not in outputs
     assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls
 
 

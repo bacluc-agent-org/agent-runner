@@ -474,22 +474,31 @@ def test_claim_add_failure_blocks_coordinator_execution():
 
 
 def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue():
-    matched_numbers = {151, 153, 154, 155, 170, 171, 173}
-    expected = {
-        f"- {pr['url']} (branch {pr['headRefName']})" for pr in PR_FIXTURES if pr["number"] in matched_numbers
-    }
     result, outputs, calls = _run(
         _step_body("Find open PRs for the target issue"),
-        extra_env={"GH_PR_JSON_BY_REPO": json.dumps({GITHUB_REPOSITORY: PR_FIXTURES})},
+        extra_env={
+            "GH_PR_JSON_BY_REPO": json.dumps(
+                {GITHUB_REPOSITORY: [PR_FIXTURES[0], PR_FIXTURES[2], PR_FIXTURES[6]]}
+            )
+        },
     )
     assert result.returncode == 0, result.stderr
     assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls and "--limit 200" in calls
-    assert set(_multiline_output(outputs, "pr_lines").splitlines()) == expected
-    reuse = set(_multiline_output(outputs, "pr_reuse").splitlines())
-    assert reuse == {
-        f"{GITHUB_REPOSITORY}\t{pr['headRefName']}" for pr in PR_FIXTURES if pr["number"] in matched_numbers
+    assert set(_multiline_output(outputs, "pr_lines").splitlines()) == {
+        f"- {PR_FIXTURES[0]['url']} (branch {PR_FIXTURES[0]['headRefName']})"
     }
-    assert f"{GITHUB_REPOSITORY}\tfix/issue-99|pipe" in reuse
+    assert _multiline_output(outputs, "pr_reuse") == f"{GITHUB_REPOSITORY}\t{PR_FIXTURES[0]['headRefName']}"
+    assert f"selected_number={PR_FIXTURES[0]['number']}" in outputs
+
+
+def test_open_pr_matcher_rejects_ambiguous_reuse_deterministically():
+    result, _, calls = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={"GH_PR_JSON_BY_REPO": json.dumps({GITHUB_REPOSITORY: PR_FIXTURES})},
+    )
+    assert result.returncode != 0
+    assert result.stderr == "Ambiguous open PR reuse: 7 eligible pull requests match issue #99.\n"
+    assert "pr list" in calls and f"-R {GITHUB_REPOSITORY}" in calls
 
 
 def test_open_pr_matcher_records_lookup_failure_without_claiming_no_prs():
@@ -590,7 +599,8 @@ def test_release_removes_the_claim_and_fails_open():
     result, _, calls = _run(body, gh_status=1, extra_env={"GH_ISSUE_LABELS": "agent-running-12345"})
     assert result.returncode == 0, result.stderr
     assert "--remove-label agent-running-12345" in calls
-    assert "agent-running-12345" in result.stdout
+    assert "--remove-label agent-running-67890" not in calls
+    assert "Attempted to release agent-running-12345 after label lookup failed." in result.stdout
 
 
 def test_release_does_not_remove_a_concurrent_run_claim():

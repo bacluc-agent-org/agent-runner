@@ -218,16 +218,13 @@ class TestFinish:
         assert section.strip().split("\n") == [FORK_PR_URL, PR_URL]
         assert "the workflow replaces this line" not in body
 
-    def test_keeps_placeholder_when_no_pr_url(self, fake_gh):
+    def test_reports_no_pr_when_no_pr_url(self, fake_gh):
         gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
 
         assert upc.main(_argv("--result", "✅ completed", "--pr-url", "", "--mode", "finish")) == 0
 
         body = gh.written[0]
-        assert (
-            "the workflow replaces this line"
-            in body.split("### Open PR\n")[1].split("\n### ")[0]
-        )
+        assert body.split("### Open PR\n")[1].split("\n### ")[0].strip() == "none - this run pushed no pull request"
 
     def test_finish_does_not_create_comment_when_missing(self, fake_gh, capsys):
         gh = fake_gh(

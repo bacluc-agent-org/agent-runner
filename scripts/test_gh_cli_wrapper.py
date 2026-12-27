@@ -153,6 +153,30 @@ class CliWrapperTest(unittest.TestCase):
         self.env["TEST_ISSUE_STATUS"] = "1"
         self.call(["pr", "create", "-R", "BacLuc/r", "--body", "Fixes #600"])
 
+    def test_unrelated_repository_reference_is_allowed(self):
+        self.env.update(TEST_ISSUE_ENDPOINT="repos/BacLuc/r/issues/600",
+                        TEST_ISSUE_BODY="Never close this issue")
+        self.call(["pr", "create", "-R", "BacLuc/r",
+                   "--body", "Fixes other/r#600"])
+        self.call(["api", "repos/BacLuc/r/pulls", "-XPOST",
+                   "--raw-field", "body=Fixes other/r#600"])
+
+    def test_all_rest_body_field_aliases_guard_body(self):
+        self.env.update(TEST_ISSUE_ENDPOINT="repos/BacLuc/r/issues/600",
+                        TEST_ISSUE_BODY="Never close this issue")
+        for option in ("-f", "--raw-field", "-F", "--field"):
+            with self.subTest(option=option):
+                self.call(["api", "repos/BacLuc/r/pulls", "-XPOST",
+                           option, "body=Fixes #600"], False)
+
+    def test_rest_input_at_path_guards_body(self):
+        self.env.update(TEST_ISSUE_ENDPOINT="repos/BacLuc/r/issues/600",
+                        TEST_ISSUE_BODY="Never close this issue")
+        json_file = self.directory / "body-at-path.json"
+        json_file.write_text('{"body": "Fixes #600"}')
+        self.call(["api", "repos/BacLuc/r/pulls/12", "-XPATCH",
+                   "--input", "@%s" % json_file], False)
+
     def test_body_sources_fail_open_and_preserve_stdin(self):
         self.env.update(TEST_ISSUE_ENDPOINT="repos/BacLuc/r/issues/600",
                         TEST_ISSUE_BODY="Never close this issue")

@@ -1,6 +1,6 @@
 import loopMetrics, { computeMetrics, emitMetrics } from "./loop_metrics.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -59,5 +59,59 @@ test("tool execute returns metrics string", async () => {
     JSON.parse(readFileSync(join(ctx.worktree, "metrics.json"), "utf8")).steps,
     5,
   );
+  rmSync(ctx.worktree, { recursive: true, force: true });
+});
+
+test("tool execute rejects relative traversal paths without writing outside the worktree", async () => {
+  const ctx = mkCtx();
+  const outside = join(ctx.worktree, "..", "loop-metrics-outside.json");
+  await assert.rejects(
+    loopMetrics.execute(
+      {
+        steps: 1,
+        progressDelta: 1,
+        summaryPath: "../loop-metrics-outside.md",
+        artifactPath: "metrics.json",
+      },
+      ctx,
+    ),
+    /summaryPath must be inside the worktree/,
+  );
+  assert.equal(existsSync(outside.replace(".json", ".md")), false);
+  assert.equal(existsSync(join(ctx.worktree, "metrics.json")), false);
+  rmSync(ctx.worktree, { recursive: true, force: true });
+});
+
+test("tool execute rejects absolute paths outside the worktree without creating them", async () => {
+  const ctx = mkCtx();
+  const suffix = `${Date.now()}-${Math.random()}`;
+  const outsideSummary = join(tmpdir(), `loop-metrics-outside-${suffix}.md`);
+  const outsideArtifact = join(tmpdir(), `loop-metrics-outside-${suffix}.json`);
+  await assert.rejects(
+    loopMetrics.execute(
+      {
+        steps: 1,
+        progressDelta: 1,
+        summaryPath: outsideSummary,
+        artifactPath: "metrics.json",
+      },
+      ctx,
+    ),
+    /summaryPath must be inside the worktree/,
+  );
+  await assert.rejects(
+    loopMetrics.execute(
+      {
+        steps: 1,
+        progressDelta: 1,
+        summaryPath: "summary.md",
+        artifactPath: outsideArtifact,
+      },
+      ctx,
+    ),
+    /artifactPath must be inside the worktree/,
+  );
+  assert.equal(existsSync(outsideSummary), false);
+  assert.equal(existsSync(outsideArtifact), false);
   rmSync(ctx.worktree, { recursive: true, force: true });
 });

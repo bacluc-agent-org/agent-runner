@@ -1,4 +1,7 @@
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -26,5 +29,23 @@ def test_main_fails_when_required_string_missing(tmp_path: Path):
     main(tmp_path)
 
     _write(tmp_path, "AGENTS.md", "missing\n")
-    with pytest.raises(AssertionError):
+    with pytest.raises(SystemExit, match="required prompt-policy phrase"):
         main(tmp_path)
+
+
+def test_script_fails_under_optimized_python(tmp_path: Path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    script = scripts / "check_prompt_policy.py"
+    shutil.copy2(Path(__file__).with_name("check_prompt_policy.py"), script)
+    _write(tmp_path, "AGENTS.md", "missing\n")
+
+    result = subprocess.run(
+        [sys.executable, "-O", str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "required prompt-policy phrase" in result.stderr

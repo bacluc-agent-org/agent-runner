@@ -156,16 +156,16 @@ and verifies forwarding and historical denial in a later step outside the checko
 
 Set these in Settings → Secrets and variables → Actions → Variables:
 
-| Variable                         | Description                                                                                                                                | Default                             |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
-| `ISSUE_REPOSITORY`               | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `github.repository`                 |
-| `MODEL_AVAILABILITY_CACHE_ISSUE` | Issue number used as the model-availability cache                                                                                          | auto-detected                       |
-| `MODEL_TASK_CLUSTERS_CACHE_ISSUE` | Issue number used as the model-task recommendation cache                                                                                  | auto-detected                       |
-| `FORK_INVITE_USER`               | GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; empty disables) | unset (skill no-op)                 |
-| `PROJECT_OWNER`                  | GitHub account (organization or user) that owns the organization projects managed by the Kanban and standing-issue managers                | `github.repository_owner`           |
-| `KANBAN_PROJECT_NUMBER`          | Organization project number for the implementation Kanban manager                                                                          | unset (Kanban manager skips work)   |
-| `STANDING_PROJECT_NUMBER`        | Organization project number for the standing-issues manager                                                                                | unset (standing manager skips work) |
-| `MAX_AGENT_DISPATCHES`           | Maximum new coordinator dispatches per project-manager run                                                                                 | `5`                                 |
+| Variable                          | Description                                                                                                                                | Default                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
+| `ISSUE_REPOSITORY`                | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `github.repository`                 |
+| `MODEL_AVAILABILITY_CACHE_ISSUE`  | Issue number used as the model-availability cache                                                                                          | auto-detected                       |
+| `MODEL_TASK_CLUSTERS_CACHE_ISSUE` | Issue number used as the model-task recommendation cache                                                                                   | auto-detected                       |
+| `FORK_INVITE_USER`                | GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; empty disables) | unset (skill no-op)                 |
+| `PROJECT_OWNER`                   | GitHub account (organization or user) that owns the organization projects managed by the Kanban and standing-issue managers                | `github.repository_owner`           |
+| `KANBAN_PROJECT_NUMBER`           | Organization project number for the implementation Kanban manager                                                                          | unset (Kanban manager skips work)   |
+| `STANDING_PROJECT_NUMBER`         | Organization project number for the standing-issues manager                                                                                | unset (standing manager skips work) |
+| `MAX_AGENT_DISPATCHES`            | Maximum new coordinator dispatches per project-manager run                                                                                 | `5`                                 |
 
 ### Project manager configuration
 

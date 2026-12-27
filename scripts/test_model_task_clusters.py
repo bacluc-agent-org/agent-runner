@@ -295,6 +295,56 @@ def _cluster(model="opencode/big-pickle", n=6, distinct_issues=3, wilson_lb=0.61
 
 
 class TestRecommendationFor:
+    def test_rejects_cached_recommendation_without_eligible_model(self):
+        cache = _cache(
+            **{
+                "*:*": {
+                    "recommended": "opencode/big-pickle",
+                    "models": [],
+                }
+            }
+        )
+        assert mtc.recommendation_for(cache) is None
+
+    @pytest.mark.parametrize(
+        "metrics",
+        [
+            {"n": 4, "distinct_issues": 3, "wilson_lb": 0.9},
+            {"n": 5, "distinct_issues": 2, "wilson_lb": 0.9},
+            {"n": 5, "distinct_issues": 3, "wilson_lb": 0.49},
+            {"n": "5", "distinct_issues": 3, "wilson_lb": 0.9},
+            {"n": 5, "distinct_issues": None, "wilson_lb": 0.9},
+            {"n": 5, "distinct_issues": 3, "wilson_lb": "0.9"},
+        ],
+    )
+    def test_rejects_failed_or_malformed_metrics(self, metrics):
+        model = {"model": "opencode/big-pickle", **metrics}
+        cache = _cache(**{"*:*": {"recommended": model["model"], "models": [model]}})
+        assert mtc.recommendation_for(cache) is None
+
+    def test_uses_eligible_free_model_before_paid_cached_recommendation(self):
+        paid = {
+            "model": "openai/gpt-5",
+            "n": 8,
+            "distinct_issues": 4,
+            "wilson_lb": 0.8,
+        }
+        free = {
+            "model": "opencode/mimo-v2.5-free",
+            "n": 5,
+            "distinct_issues": 3,
+            "wilson_lb": 0.51,
+        }
+        cache = _cache(
+            **{
+                "*:*": {
+                    "recommended": paid["model"],
+                    "models": [paid, free],
+                }
+            }
+        )
+        assert mtc.recommendation_for(cache)["model"] == free["model"]
+
     def test_fallback_hierarchy(self):
         cache = _cache(**{"*:*": _cluster("opencode/nemotron-3-ultra-free")})
         result = mtc.recommendation_for(cache, "coordinator", "bugfix")

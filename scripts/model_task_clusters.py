@@ -312,16 +312,50 @@ def aggregate(observations: list[dict]) -> dict[str, dict]:
 
 def recommend(cluster: dict | None) -> str | None:
     """Best eligible model of a cluster: free before paid, higher reliability first."""
+    eligible = []
     for model in (cluster or {}).get("models") or []:
         if not isinstance(model, dict):
             continue
+        name = model.get("model")
+        n = model.get("n")
+        distinct_issues = model.get("distinct_issues")
+        wilson_lb = model.get("wilson_lb")
         if (
-            model.get("n", 0) >= MIN_N
-            and model.get("distinct_issues", 0) >= MIN_DISTINCT_ISSUES
-            and model.get("wilson_lb", 0) >= MIN_WILSON_LB
+            not isinstance(name, str)
+            or not name.strip()
+            or isinstance(n, bool)
+            or not isinstance(n, (int, float))
+            or not math.isfinite(n)
+            or isinstance(distinct_issues, bool)
+            or not isinstance(distinct_issues, (int, float))
+            or not math.isfinite(distinct_issues)
+            or isinstance(wilson_lb, bool)
+            or not isinstance(wilson_lb, (int, float))
+            or not math.isfinite(wilson_lb)
+            or not 0 <= wilson_lb <= 1
+            or n < MIN_N
+            or distinct_issues < MIN_DISTINCT_ISSUES
+            or wilson_lb < MIN_WILSON_LB
         ):
-            return model.get("model")
-    return None
+            continue
+        success_rate = model.get("success_rate", 0)
+        if (
+            isinstance(success_rate, bool)
+            or not isinstance(success_rate, (int, float))
+            or not math.isfinite(success_rate)
+        ):
+            success_rate = 0
+        eligible.append((name, n, distinct_issues, wilson_lb, success_rate))
+    eligible.sort(
+        key=lambda item: (
+            cost_tier(item[0]) != "free",
+            -item[3],
+            -item[4],
+            -item[1],
+            item[0],
+        )
+    )
+    return eligible[0][0] if eligible else None
 
 
 def _cache_is_fresh(cache: dict, now: datetime | None = None) -> bool:
@@ -348,8 +382,8 @@ def recommendation_for(cache: dict, agent: str = "coordinator", kind: str = "oth
         cluster = clusters.get(key)
         if not isinstance(cluster, dict):
             continue
-        model = recommend(cluster) or cluster.get("recommended")
-        if not isinstance(model, str) or not model.strip():
+        model = recommend(cluster)
+        if model is None:
             continue
         return {
             "model": model,

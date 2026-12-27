@@ -14,6 +14,11 @@ from pathlib import Path
 if sys.argv[1:] == ["alias", "list"]:
     print(os.environ.get("TEST_ALIASES", ""), end="")
     sys.exit(int(os.environ.get("TEST_ALIAS_STATUS", "0")))
+if (len(sys.argv) >= 4 and sys.argv[1] == "api"
+        and sys.argv[2].lower() == os.environ.get("TEST_ISSUE_ENDPOINT", "").lower()
+        and sys.argv[3] == "--jq"):
+    print(os.environ.get("TEST_ISSUE_BODY", ""), end="")
+    sys.exit(int(os.environ.get("TEST_ISSUE_STATUS", "0")))
 with Path(os.environ["TEST_LOG"]).open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 print(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}))
@@ -77,14 +82,19 @@ class CliWrapperTest(unittest.TestCase):
     def call(self, argv, allowed=True, **env):
         log = Path(self.env["TEST_LOG"])
         log.unlink(missing_ok=True)
+        payload = env.pop("STDIN", "payload\n")
+        if "--input" in argv and "-" in argv and "pulls" in " ".join(argv):
+            payload = env.pop("STDIN", '{"body": "payload"}')
         result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                cwd="/tmp", env=dict(self.env, **env), input="payload\n",
+                                cwd="/tmp", env=dict(self.env, **env), input=payload,
                                 capture_output=True, text=True)
         if allowed:
             self.assertEqual(result.returncode, int(env.get("TEST_STATUS", "0")), result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": "payload\n"})
+            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": payload})
             self.assertEqual(result.stderr, "backend stderr\n")
-            self.assertEqual(log.read_text().splitlines(), [json.dumps(argv)])
+            calls = [line for line in log.read_text().splitlines()
+                     if '"--jq", ".body"' not in line]
+            self.assertEqual(calls, [json.dumps(argv)])
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("gh cli wrapper:", result.stderr)
@@ -106,6 +116,32 @@ class CliWrapperTest(unittest.TestCase):
                 self.call(["pr", command, *flags], False)
         self.call(["pr", "-RBacLuc/r", "create", "--body=-Rbad/r"])
         self.call(["pr", "create", "-RBacLuc/r"], False, GH_HOST="evil.com")
+
+    def test_standing_issue_body_guard(self):
+        self.env.update(TEST_ISSUE_ENDPOINT="repos/BacLuc/r/issues/600",
+                        TEST_ISSUE_BODY="Never close this issue")
+        body_file = self.directory / "body.txt"
+        body_file.write_text("Fixes #600")
+        json_file = self.directory / "body.json"
+        json_file.write_text('{"body": "Fixes #600"}')
+        for argv in (
+            ["pr", "create", "-R", "BacLuc/r", "-F", str(body_file)],
+            ["pr", "new", "-R", "BacLuc/r", "--body-file", "-"],
+            ["pr", "edit", "12", "-R", "BacLuc/r", "--body", "@-"],
+            ["api", "repos/BacLuc/r/pulls", "-XPOST", "-f", "body=Fixes #600"],
+            ["api", "repos/BacLuc/r/pulls/12", "-XPATCH", "--input", str(json_file)],
+        ):
+            with self.subTest(argv=argv):
+                self.call(argv, False, STDIN="Fixes #600")
+        self.call(["api", "repos/BacLuc/r/pulls/12", "-XPATCH", "--input=-"], False,
+                  STDIN='{"body": "Fixes #600"}')
+        self.env["TEST_ISSUE_ENDPOINT"] = "repos/BacLuc/r/issues/601"
+        self.env["TEST_ISSUE_BODY"] = "ordinary issue"
+        self.call(["pr", "create", "-R", "BacLuc/r", "--body", "Fixes #601"])
+        self.call(["pr", "create", "-R", "BacLuc/r",
+                   "--body", "Please see https://github.com/BacLuc/r/issues/600"])
+        self.env["TEST_ISSUE_STATUS"] = "1"
+        self.call(["pr", "create", "-R", "BacLuc/r", "--body", "Fixes #600"])
 
     def test_api(self):
         for endpoint in ("repos/ecamp/ecamp3/pulls", "/repos/ecamp/ecamp3/pulls", "https://api.github.com/repos/ecamp/ecamp3/pulls"):

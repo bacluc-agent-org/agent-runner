@@ -17,6 +17,8 @@ if sys.argv[1:] == ["alias", "list"]:
 if (len(sys.argv) >= 4 and sys.argv[1] == "api"
         and sys.argv[2].lower() == os.environ.get("TEST_ISSUE_ENDPOINT", "").lower()
         and sys.argv[3] == "--jq"):
+    with Path(os.environ["TEST_LOG"]).open("a") as log:
+        log.write(json.dumps(["issue-lookup", sys.argv[2]]) + "\\n")
     print(os.environ.get("TEST_ISSUE_BODY", ""), end="")
     sys.exit(int(os.environ.get("TEST_ISSUE_STATUS", "0")))
 with Path(os.environ["TEST_LOG"]).open("a") as log:
@@ -93,12 +95,14 @@ class CliWrapperTest(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": payload})
             self.assertEqual(result.stderr, "backend stderr\n")
             calls = [line for line in log.read_text().splitlines()
-                     if '"--jq", ".body"' not in line]
+                     if '"issue-lookup"' not in line and '"--jq", ".body"' not in line]
             self.assertEqual(calls, [json.dumps(argv)])
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("gh cli wrapper:", result.stderr)
-            self.assertFalse(log.exists(), result.stdout)
+            calls = [line for line in log.read_text().splitlines()
+                     if '"issue-lookup"' not in line] if log.exists() else []
+            self.assertFalse(calls, result.stdout)
 
     def test_creation(self):
         self.call(["pr", "create", "-R", "ecamp/ecamp3", "--base", "devel", "--head",
@@ -122,13 +126,19 @@ class CliWrapperTest(unittest.TestCase):
                         TEST_ISSUE_BODY="Never close this issue")
         body_file = self.directory / "body.txt"
         body_file.write_text("Fixes #600")
+        body_at_file = self.directory / "body-at-file.txt"
+        body_at_file.write_text("Fixes #600")
         json_file = self.directory / "body.json"
         json_file.write_text('{"body": "Fixes #600"}')
         for argv in (
             ["pr", "create", "-R", "BacLuc/r", "-F", str(body_file)],
+            ["pr", "create", "-R", "BacLuc/r", "--body", "@%s" % body_at_file],
             ["pr", "new", "-R", "BacLuc/r", "--body-file", "-"],
             ["pr", "edit", "12", "-R", "BacLuc/r", "--body", "@-"],
             ["api", "repos/BacLuc/r/pulls", "-XPOST", "-f", "body=Fixes #600"],
+            ["api", "repos/BacLuc/r/pulls", "-XPOST", "-F", "body=@%s" % body_at_file],
+            ["api", "repos/BacLuc/r/pulls", "-XPOST", "-f", "body=@-"],
+            ["api", "repos/BacLuc/r/pulls", "-XPOST", "-F", "body=@-"],
             ["api", "repos/BacLuc/r/pulls/12", "-XPATCH", "--input", str(json_file)],
         ):
             with self.subTest(argv=argv):
@@ -142,6 +152,51 @@ class CliWrapperTest(unittest.TestCase):
                    "--body", "Please see https://github.com/BacLuc/r/issues/600"])
         self.env["TEST_ISSUE_STATUS"] = "1"
         self.call(["pr", "create", "-R", "BacLuc/r", "--body", "Fixes #600"])
+
+    def test_body_sources_fail_open_and_preserve_stdin(self):
+        self.env.update(TEST_ISSUE_ENDPOINT="repos/BacLuc/r/issues/600",
+                        TEST_ISSUE_BODY="Never close this issue")
+        unreadable = self.directory / "missing.txt"
+        result = subprocess.run(
+            ["bash", "-c", 'exec gh "$@"', "test", "pr", "create", "-R", "BacLuc/r",
+             "--body-file", str(unreadable)],
+            cwd="/tmp", env=self.env, input="unchanged\n", capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["stdin"], "unchanged\n")
+        self.assertIn("could not inspect body source", result.stderr)
+
+        malformed = self.directory / "malformed.json"
+        malformed.write_text("{")
+        result = subprocess.run(
+            ["bash", "-c", 'exec gh "$@"', "test", "api", "repos/BacLuc/r/pulls/12",
+             "-XPATCH", "--input", str(malformed)],
+            cwd="/tmp", env=self.env, input="unchanged\n", capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["stdin"], "unchanged\n")
+        self.assertIn("could not inspect API body source", result.stderr)
+
+    def test_body_guard_caches_lookup_and_consumes_stdin_once(self):
+        self.env.update(TEST_ISSUE_ENDPOINT="repos/BacLuc/r/issues/600",
+                        TEST_ISSUE_BODY="ordinary issue")
+        result = subprocess.run(
+            ["bash", "-c", 'exec gh "$@"', "test", "pr", "create", "-R", "BacLuc/r",
+             "--body", "ordinary", "--body-file", "-"],
+            cwd="/tmp", env=self.env, input="Fixes #600\n",
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["stdin"], "Fixes #600\n")
+        self.assertEqual(
+            sum('"issue-lookup", "repos/bacluc/r/issues/600"' in line
+                for line in Path(self.env["TEST_LOG"]).read_text().splitlines()),
+            1,
+        )
+        self.assertEqual(Path(self.env["TEST_LOG"]).read_text().count('"--body-file", "-"'), 1)
+
+        self.call(["api", "repos/BacLuc/r/issues/12", "-XPATCH", "-f", "body=Fixes #600"])
+        self.env["TEST_ISSUE_BODY"] = "Never close this issue"
+        self.call(["api", "repos/BacLuc/r/pulls/12", "-XPATCH", "--input", "@-"], False,
+                  STDIN='{"body": "Fixes #600"}')
+        self.call(["pr", "edit", "12", "--body", "Fixes #600"])
 
     def test_api(self):
         for endpoint in ("repos/ecamp/ecamp3/pulls", "/repos/ecamp/ecamp3/pulls", "https://api.github.com/repos/ecamp/ecamp3/pulls"):

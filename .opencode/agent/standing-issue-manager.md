@@ -56,7 +56,17 @@ items="$(gh project item-list "$project" --owner "$project_owner" --limit 200 --
     printf '%s\n' 'dispatched issue URLs: none'
     exit 1
   }
-  final_order="$(printf '%s' "$final_items" | jq -r '.items[] | .content.number // empty' | paste -sd ' ' -)"
+  final_order="$(printf '%s' "$final_items" | jq -er '
+    if (.items | type) != "array" or any(.items[]; (.content | type) != "object") then
+      error("unreadable project item metadata")
+    else
+      [.items[] | .content.number // empty] | map(tostring) | join(" ")
+    end
+  ')" || {
+    printf '%s\n' 'final order: unavailable'
+    printf '%s\n' 'dispatched issue URLs: none'
+    exit 1
+  }
   printf 'final order: %s\n' "$final_order"
   printf '%s\n' 'dispatched issue URLs: none'
   exit 1

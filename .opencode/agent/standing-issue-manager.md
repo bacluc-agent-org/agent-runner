@@ -51,7 +51,13 @@ Read the active project items with this guarded command:
 ```bash
 items="$(gh project item-list "$project" --owner "$project_owner" --limit 200 --format json)" || {
   printf '%s\n' 'project items acquisition failed'
-  printf '%s\n' 'final order: unavailable'
+  final_items="$(gh project item-list "$project" --owner "$project_owner" --limit 200 --format json)" || {
+    printf '%s\n' 'final order: unavailable'
+    printf '%s\n' 'dispatched issue URLs: none'
+    exit 1
+  }
+  final_order="$(printf '%s' "$final_items" | jq -r '.items[] | .content.number // empty' | paste -sd ' ' -)"
+  printf 'final order: %s\n' "$final_order"
   printf '%s\n' 'dispatched issue URLs: none'
   exit 1
 }

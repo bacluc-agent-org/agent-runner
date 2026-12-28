@@ -11,8 +11,11 @@ item order/priority and mutating item positions when the order changes. Fail clo
 unsupported GraphQL or project operations. Every GitHub command that accepts a repository must
 use its absolute `-R owner/repo` form, including issue, PR, workflow, and run commands. Print
 concise inspection and dispatch results. For every dispatch, record the absolute issue URL, agent,
-run ID, and absolute run URL. Retain polling, then immediately before any final report or exit perform
-a fresh final check for every dispatched run with
+run ID, and absolute run URL. If `gh workflow run` does not return a run ID, correlate it only with
+`gh run list -R bacluc-agent-org/agent-runner` using the dispatch's workflow, ref, event, inputs, and
+time window; accept exactly one matching run, and otherwise fail closed with an absolute evidence URL.
+Retain polling, then immediately before any final report or exit perform a fresh final check for every
+dispatched run with
 `gh run view <run-id> -R bacluc-agent-org/agent-runner --json status,conclusion,url`. A run is
 reportable only when `status` is `completed`, `conclusion` is a non-empty GitHub string, and `url`
 is absolute; use that terminal conclusion string as the concrete `<code>` and replace any provisional

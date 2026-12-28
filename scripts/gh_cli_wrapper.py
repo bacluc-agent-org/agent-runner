@@ -149,6 +149,20 @@ def repo_from_pr_args(args):
     return (repos or url_repos or [None])[0]
 
 
+def current_repo(backend):
+    result = subprocess.run(
+        [backend, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    repo = result.stdout.strip()
+    if result.returncode or not repo:
+        print("gh cli wrapper: could not resolve the current repository; forwarding", file=sys.stderr)
+        return None
+    return repo
+
+
 def guard_pr_body_args(backend, args, repo):
     sources = []
     index = 0
@@ -193,6 +207,8 @@ def validate_pr(args):
         return
     if args[0] == "edit":
         repo = repo_from_pr_args(prefix + args[1:])
+        if repo is None and any(re.fullmatch(r"[0-9]+", value) for value in args[1:]):
+            repo = current_repo(backend_path())
         if repo:
             owned_repo(repo)
             guard_pr_body_args(backend_path(), prefix + args[1:], repo)

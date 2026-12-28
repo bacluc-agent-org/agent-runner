@@ -21,6 +21,9 @@ if (len(sys.argv) >= 4 and sys.argv[1] == "api"
         log.write(json.dumps(["issue-lookup", sys.argv[2]]) + "\\n")
     print(os.environ.get("TEST_ISSUE_BODY", ""), end="")
     sys.exit(int(os.environ.get("TEST_ISSUE_STATUS", "0")))
+if sys.argv[1:] == ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]:
+    print(os.environ.get("TEST_CURRENT_REPO", ""), end="")
+    sys.exit(int(os.environ.get("TEST_CURRENT_REPO_STATUS", "0")))
 with Path(os.environ["TEST_LOG"]).open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 print(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}))
@@ -220,7 +223,8 @@ class CliWrapperTest(unittest.TestCase):
         self.env["TEST_ISSUE_BODY"] = "Never close this issue"
         self.call(["api", "repos/BacLuc/r/pulls/12", "-XPATCH", "--input", "@-"], False,
                   STDIN='{"body": "Fixes #600"}')
-        self.call(["pr", "edit", "12", "--body", "Fixes #600"])
+        self.env["TEST_CURRENT_REPO"] = "BacLuc/r"
+        self.call(["pr", "edit", "12", "--body", "Fixes #600"], False)
 
     def test_api(self):
         for endpoint in ("repos/ecamp/ecamp3/pulls", "/repos/ecamp/ecamp3/pulls", "https://api.github.com/repos/ecamp/ecamp3/pulls"):

@@ -137,7 +137,9 @@ The installer saves the real CLI's absolute path before changing PATH.
 - PR body writes are checked for closing-keyword references to standing issues.
   `gh pr create`, `gh pr new`, and `gh pr edit` inspect `-b`/`--body` and
   `-F`/`--body-file`, including literal text, `@path`, `@-`, plain paths, and
-  stdin. Mutating PR REST calls inspect `body` fields from `-f`/`--raw-field`
+  stdin. An unqualified numeric `gh pr edit` resolves the current repository
+  through the real backend before applying the same guard. Mutating PR REST
+  calls inspect `body` fields from `-f`/`--raw-field`
   and `-F`/`--field`, plus JSON from `--input path`, `--input -`, and their
   `@` forms. A matching standing issue is denied; ordinary issues and plain
   absolute issue URLs are allowed. Issue lookup failures, unreadable sources,

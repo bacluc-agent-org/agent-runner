@@ -222,11 +222,9 @@ jobs:
           DISCOVERY_TIMEOUT: ${{ inputs.discovery_timeout_minutes || 5 }}
         run: |
           set -Eeuo pipefail
-          configure_openai_model() {
-            [[ "$1" == openai/* ]] || return 0
-            local slug="${1#openai/}"
+          configure_opencode_config() {
             export OPENCODE_CONFIG_CONTENT
-            OPENCODE_CONFIG_CONTENT="$(jq -cn --arg slug "$slug" --arg baseURL "$OPENAI_PROXY_URL" --arg apiKey "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$baseURL,apiKey:$apiKey},models:{($slug):{name:$slug}}}}}')"
+            OPENCODE_CONFIG_CONTENT="$(python3 scripts/configure_opencode_config.py --model "$1")"
           }
 
           requested="${MODEL_TEXT:-}"
@@ -325,7 +323,7 @@ jobs:
             printf '::stop-commands::%s\n' "$stop_token"
             printf 'Model discovery prompt:\n%s\n' "$discovery_prompt"
             set +e
-            configure_openai_model "$fallback_model"
+            configure_opencode_config "$fallback_model"
             discovery_standalone_args=(--standalone)
             timeout "${DISCOVERY_TIMEOUT}m" opencode run "${discovery_standalone_args[@]}" --agent model-discovery --model "$fallback_model" --title "model-discovery" "$discovery_prompt" | tee "$discovery_output"
             discovery_statuses=("${PIPESTATUS[@]}")
@@ -417,7 +415,7 @@ jobs:
           fi
           requested_model="$model"
           if [[ "$model" == openai/* ]] && [[ -n "${OPENAI_PROXY_URL:-}" && -n "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
-            configure_openai_model "$model"
+            configure_opencode_config "$model"
             printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
             printf 'Model availability: requested %q is openai/* and OpenAI OAuth proxy is ready; skipping fallback\n' "$model"
             echo "model=${model}" >> "$GITHUB_OUTPUT"
@@ -476,11 +474,9 @@ jobs:
           printf '\n\n\n\n\n\n'
           printf '::%s::\n' "$stop_token"
 
-          configure_openai_model "$model"
+          configure_opencode_config "$model"
           echo "model=${model}" >> "$GITHUB_OUTPUT"
-          if [[ "$model" == openai/* ]]; then
-            printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
-          fi
+          printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
 
       - name: Extract target issue number
         id: target-issue

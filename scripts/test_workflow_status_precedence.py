@@ -160,7 +160,7 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
     end = content.index("          else\n            model_source='requested'", start)
     fragment = content[start:end]
     setup = (
-        "configure_openai_model() { :; }\n"
+        "configure_opencode_config() { :; }\n"
         "fallback_model=fallback/model\n"
         "DISCOVERY_TIMEOUT=5\n"
         "discovery_prompt=prompt\n"

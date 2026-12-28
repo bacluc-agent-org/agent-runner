@@ -10,22 +10,27 @@ priority may use only a repository-approved guarded GraphQL path, and only for r
 item order/priority and mutating item positions when the order changes. Fail closed for
 unsupported GraphQL or project operations. Every GitHub command that accepts a repository must
 use its absolute `-R owner/repo` form, including issue, PR, workflow, and run commands. Print
-concise inspection and dispatch results. For every dispatch, record the absolute issue URL, agent,
-run ID, and absolute run URL. If `gh workflow run` does not return a run ID, correlate it only with
-`gh run list -R bacluc-agent-org/agent-runner` using the dispatch's workflow, ref, event, inputs, and
-time window; accept exactly one matching run, and otherwise fail closed with an absolute evidence URL.
-Retain polling, then immediately before any final report or exit perform a fresh final check for every
-dispatched run with
-`gh run view <run-id> -R bacluc-agent-org/agent-runner --json status,conclusion,url`. A run is
-reportable only when `status` is `completed`, `conclusion` is a non-empty GitHub string, and `url`
-is absolute; use that terminal conclusion string as the concrete `<code>` and replace any provisional
-entry. Do not report until every dispatched run is terminal. For each dispatch, emit only this exact
+concise inspection and dispatch results. Keep an in-memory dispatch record for every dispatch,
+including refiner dispatches, with exactly the absolute issue URL, agent, run ID, and absolute run
+URL; do not accept a record until all four values are present and valid. If `gh workflow run` does
+not return a run ID, correlate it only with `gh run list -R bacluc-agent-org/agent-runner --json
+workflowName,headBranch,event,createdAt,updatedAt,status,conclusion,databaseId,url`, using the
+dispatch's workflow, ref, event, and time window. Do not request unsupported JSON fields or assume
+that dispatch inputs are in that output: obtain each required unavailable input through a supported
+`gh api` endpoint before accepting the correlation. Accept exactly one matching run and its ID and
+absolute URL, and otherwise fail closed with an absolute evidence URL.
+Retain polling in a wait/re-check loop: after a fresh check, a nonterminal run requires another wait
+and another fresh check. Only an exhausted timeout or API failure enters fail-closed handling.
+Immediately before reporting, validate every in-memory dispatch record again with
+`gh run view <run-id> -R bacluc-agent-org/agent-runner --json status,conclusion,url`. A record passes
+only when `status` is `completed`, `conclusion` is a non-empty concrete GitHub terminal code, and
+`url` is absolute; preserve that conclusion verbatim, including `success`, `failure`, `cancelled`,
+or `timed_out`. Do not report until every record passes this final validation. Output is atomic:
+emit no canonical line until all records pass; if one fails, emit only the blocker and its absolute
+evidence URL, and make no dependent status transition. For each dispatch, emit only this exact
 canonical line: `dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`.
-Never emit `exit pending`, `exit unknown`, placeholders, provisional rows, variants, or unresolved
-URLs. If any dispatch has ambiguous or missing correlation, an API ambiguity, rate limit, timeout,
-missing terminal status or conclusion, or an unresolvable URL, fail closed: enumerate the blocker
-once with its absolute evidence URL, do not invent or report a result, and do not make any dependent
-status transition.
+Never emit `exit pending`, `exit unknown`, placeholders, provisional rows, nonterminal or unknown
+conclusions, or unresolved URLs.
 Preserve the exact canonical skip line
 `skip #<n>: <absolute issue or PR URL>: <exact blocking condition> (evidence: <absolute URL>)`;
 do not emit duplicate variants of either canonical line.

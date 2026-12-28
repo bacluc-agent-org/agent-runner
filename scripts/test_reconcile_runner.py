@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 import reconcile_runner
@@ -229,6 +231,64 @@ def test_workflow_reconciles_before_fallback_push_and_reports_classification():
     assert "reconcile_runner.py" in workflow
     assert "COORDINATOR_STATUS" in workflow
     assert "RECONCILED_STATUS" in workflow
+
+
+def test_reconciliation_pr_stream_handles_pretty_printed_gh_json():
+    workflow = WORKFLOW.read_text()
+    start = workflow.index('gh pr list -R "$GITHUB_REPOSITORY" --state open')
+    end = workflow.index("\n              done || true", start) + len("\n              done || true")
+    fragment = workflow[start:end]
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        fake_gh = bin_dir / "gh"
+        fake_gh.write_text(
+            "#!/usr/bin/env bash\n"
+            "cat <<'JSON'\n"
+            "[\n"
+            '  {"url":"https://github.com/owner/repo/pull/7",'
+            '"headRefName":"feature/issue-16",'
+            '"body":"Tracked in https://github.com/todo/issues/16"},\n'
+            '  {"url":"https://github.com/owner/repo/pull/8",'
+            '"headRefName":"feature/other",'
+            '"body":"unrelated"}\n'
+            "]\n"
+            "JSON\n"
+        )
+        fake_gh.chmod(0o755)
+        records_file = root / "records"
+        setup = (
+            f"issue_url=https://github.com/todo/issues/16\n"
+            f"run_url=https://github.com/owner/repo/actions/runs/99\n"
+            f"records_file={records_file}\n"
+            "repo_slug=owner/repo\n"
+            "ISSUE_NUMBER=16\n"
+            "GITHUB_RUN_ID=99\n"
+        )
+        result = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", setup + fragment],
+            cwd=WORKFLOW.parents[2],
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+        )
+        records_text = records_file.read_text()
+
+    assert result.returncode == 0, result.stderr
+    records = [json.loads(line) for line in records_text.splitlines()]
+    assert records == [
+        {
+            "url": "https://github.com/owner/repo/pull/7",
+            "branch": "feature/issue-16",
+            "attribution": "issue",
+            "kind": "pr",
+            "repository": "owner/repo",
+            "issue_number": "16",
+            "run_id": "99",
+        }
+    ]
 
 
 def test_fallback_push_is_limited_to_validated_target_repository():

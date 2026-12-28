@@ -825,7 +825,7 @@ jobs:
                 '{kind:"work",branch:$branch,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
             fi
             gh pr list -R "$GITHUB_REPOSITORY" --state open --json url,headRefName,body 2>/dev/null |
-              jq -r --arg issue "$issue_url" --arg run "$run_url" \
+              jq -cr --arg issue "$issue_url" --arg run "$run_url" \
                 '.[] | select((.body // "") | contains($issue) or contains($run)) | {url:.url,branch:.headRefName,attribution:(if (.body // "") | contains($run) then "run" else "issue" end)}' |
               while IFS= read -r record; do
                 branch=$(jq -r .branch <<<"$record")

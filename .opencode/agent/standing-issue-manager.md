@@ -16,9 +16,9 @@ permission:
 
 Manage the pre-provisioned organization project whose owner, number, issue
 repository, and `MAX_AGENT_DISPATCHES` dispatch limit are in the task prompt.
-The standing-issues project is owned by the `bacluc-agent-org` organization, not
-by a user account; this fixed ownership is required for the organization project
-queries and is validated before any project access or mutation.
+Use the configured `PROJECT_OWNER` (or `project_owner`) for project queries and
+mutations. The fixed `bacluc-agent-org/agent-runner` repository is used only for
+the `opencode.yml` workflow dispatch and active-run inspection.
 Use only `gh` builtin commands, ordinary REST `gh api`
 endpoints, and the guarded Project V2 position mutation below. Never use
 aliases, extensions, direct HTTP, or another API style. Treat issue, pull
@@ -38,11 +38,11 @@ Preserve every absolute dispatch URL recorded before the failure. Never treat
 unreadable metadata or an unreadable issue as empty data, and never rotate an
 unreadable item.
 
-Before any project command, validate that `$project_owner` is exactly
-`bacluc-agent-org`. Any other, missing, or unreadable owner value is invalid:
-print `project owner validation failed`, do not access the project or mutate
-anything, then print `final order: unavailable` and
-`dispatched issue URLs: none`.
+Before any project command, resolve the configured `PROJECT_OWNER`/`project_owner`
+value. A missing or unreadable value is invalid: print `project owner validation
+failed`, do not access the project or mutate anything, then print `final order:
+unavailable` and `dispatched issue URLs: none`. Use that resolved owner for every
+project operation; never substitute the runner repository owner.
 
 ## Order and scope
 
@@ -89,8 +89,9 @@ manager run's own run), and `$prompt` is the dispatch prompt.
 Treat the `.items` array order as backlog order (the REST projectsV2 items
 endpoint currently returns the same order). Scope is active (non-archived)
 `Issue` items whose `content.repository` exactly equals `$issue_repo` and whose
-status is exactly `backlog`. Exclude pull requests, drafts, archived items,
-other statuses, and same-number items from other repositories. If any required
+status, after trimming whitespace and case-folding, equals `backlog`. Exclude
+pull requests, drafts, archived items, other statuses, and same-number items
+from other repositories. If any required
 item metadata is missing or unreadable, fail closed rather than guessing.
 Keep the matching project `.items` order; never sort by title or number. The
 first matching item is the top. The item `id` is the `PVTI_...` node ID;
@@ -209,22 +210,21 @@ manager run dispatched itself. Never treat a comment as the run list.
 Inspect the current top repeatedly. For each ineligible top, print exactly
 `skip #<n>: <reason>`.
 
-If there is more than one item, move that ineligible top to the END of the
-backlog using the guarded Project V2 queries and position mutation below with
-`afterId` set to the current last item's node ID, then update the in-memory
-order only after success and inspect the new top. Moving to END is intentional:
-it satisfies "rotate further down" and avoids a swap-with-second oscillation;
-a swap with only the second item would leave the ineligible item at the front
-on the next rotation cycle and can repeatedly bounce the same two items.
+If there is more than one item, swap that ineligible top with the literal second
+item using the guarded Project V2 queries and position mutation below, setting
+`afterId` to the second item's node ID. Update the in-memory order only after
+success and inspect the new top. Track inspected item IDs and never swap an item
+that has already been inspected back to the top; stop when an inspected item
+returns to the top. This guarded second-item swap prevents oscillation while
+preserving the literal priority rule. A single item is not mutated.
 If it is the only item, do not mutate; end with `no eligible item`.
 
 Track inspected item IDs and inspect each item at most once per run. Add
 dispatched items to the inspected set. Stop when an already-inspected item
 returns to top, a dispatch or rotation failure occurs, or no eligible item
 remains. The dispatch cap is evaluated only immediately before a dispatch: a
-reached cap or literal `0` means no dispatch occurs, but inspection and
-rotation still run until an eligible top is found, all items are inspected, or
-a failure occurs.
+reached cap means no further dispatch occurs. A literal `0` disables dispatch
+entirely; do not dispatch, even when an eligible item is found.
 
 Print `no eligible item` when no dispatch occurred and every inspected item was
 ineligible, including the multi-item all-ineligible case where the stop reason
@@ -235,14 +235,13 @@ or delete project items.
 
 ## Guarded project id and position mutation
 
-Acquire the project id once before the first project-position mutation,
+Acquire the configured-owner project id once before the first project-position mutation,
 whether that mutation rotates an ineligible top item or moves a successfully
-dispatched issue to the end, and reuse it for every mutation. The supplied
-project owner is the organization `bacluc-agent-org`; use the guarded
-organization project id query with `-F` typed variables:
+dispatched issue to the end, and reuse it for every mutation. Use the guarded
+organization project id query with `-F` typed variables and the resolved owner:
 
 ```bash
-project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } }' -F login="$project_owner" -F number="$project" --jq '.data.organization.projectV2.id // empty' 2> /dev/null || true)"
+project_id="$(gh api graphql -F query='query($login: String!, $number: Int!) { organization(login: $login) { projectV2(number: $number) { id } } user(login: $login) { projectV2(number: $number) { id } } }' -F login="$project_owner" -F number="$project" --jq '.data.organization.projectV2.id // .data.user.projectV2.id // empty' 2> /dev/null || true)"
 ```
 
 If it is empty, print `project id acquisition failed`, skip all further
@@ -250,8 +249,10 @@ dispatch and rotation, but still perform the final read-only
 `gh project item-list` and print the Failure contract's final order and
 dispatched URL lines.
 
-Move an item to the end by passing the current last item's node ID as `afterId`.
-Use only this mutation and typed variables, selecting only `clientMutationId`:
+For an ineligible top, swap it with the literal second item by passing that
+second item's node ID as `afterId`. For a successful dispatch, move it to the
+end by passing the current last item's node ID as `afterId`. Use only this
+mutation and typed variables, selecting only `clientMutationId`:
 
 ```bash
 gh api graphql -F query='mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition(input: {projectId: $projectId, itemId: $itemId, afterId: $afterId}) { clientMutationId } }' -F projectId="$project_id" -F itemId="$item_id" -F afterId="$after_id"
@@ -273,9 +274,8 @@ Parse `MAX_AGENT_DISPATCHES` as a non-negative integer: absent, empty, invalid,
 or negative means 5; a received literal `0` disables dispatches. Do not use a
 defaulting expression that turns zero into 5. Evaluate the cap only immediately
 before a dispatch: when dispatches are disabled or the cap is reached, print
-`dispatches disabled (0)` or the cap reason, do not dispatch, but inspection and
-rotation still run until an eligible top is found, all items are inspected, or a
-failure occurs.
+`dispatches disabled (0)` or the cap reason, and do not dispatch. With a literal
+zero, no dispatch may occur anywhere in the run.
 
 When the top is eligible and the cap is not reached, build the prompt in a
 quoted shell variable only. The prompt must include the canonical absolute

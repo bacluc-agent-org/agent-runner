@@ -488,9 +488,7 @@ def test_open_pr_matcher_lists_branches_and_body_references_only_for_the_issue()
         f"- {PR_FIXTURES[index]['url']} (branch {PR_FIXTURES[index]['headRefName']})"
         for index in (0, 6)
     }
-    assert set(_multiline_output(outputs, "pr_reuse").splitlines()) == {
-        f"{GITHUB_REPOSITORY}\t{PR_FIXTURES[index]['headRefName']}" for index in (0, 6)
-    }
+    assert _multiline_output(outputs, "pr_reuse") == ""
     assert "selected_number=" not in outputs
 
 

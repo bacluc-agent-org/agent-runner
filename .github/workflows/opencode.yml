@@ -255,10 +255,11 @@ jobs:
           claim_label="agent-running-${GITHUB_RUN_ID}"
           existing_labels=$(gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json labels --jq '.labels[].name')
            if grep -Eq '^(agent-running|agent-running-[0-9]+)$' <<<"$existing_labels"; then
-            printf 'Issue #%s already has an agent-running claim; refusing to start a second run.\n' "$ISSUE_NUMBER" >&2
-            exit 1
-          fi
-          gh label create "$claim_label" -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Claimed by a running agent dispatch' --force >/dev/null
+             printf 'Issue #%s already has an agent-running claim; refusing to start a second run.\n' "$ISSUE_NUMBER" >&2
+             exit 1
+           fi
+           printf 'claim_attempted=true\n' >> "$GITHUB_OUTPUT"
+           gh label create "$claim_label" -R "$ISSUE_REPOSITORY" --color 0E8A16 --description 'Claimed by a running agent dispatch' --force >/dev/null
           gh issue edit "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --add-label "$claim_label"
           if ! gh issue view "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --json labels --jq '.labels[].name' | grep -Fxq "$claim_label"; then
             printf 'Claim label %s was not verified after adding it.\n' "$claim_label" >&2
@@ -727,8 +728,8 @@ jobs:
           OPENCODE_FATAL_STAGE: coordinator
           AGENT: ${{ inputs.agent || 'coordinator' }}
           OPEN_PRS: ${{ steps.open_prs.outputs.pr_lines }}
-           PR_LOOKUP_FAILED: ${{ steps.open_prs.outputs.lookup_failed }}
-           PR_LOOKUP_WARNING: ${{ steps.open_prs.outputs.lookup_warning }}
+          PR_LOOKUP_FAILED: ${{ steps.open_prs.outputs.lookup_failed }}
+          PR_LOOKUP_WARNING: ${{ steps.open_prs.outputs.lookup_warning }}
           SELECTED_REPOSITORY: ${{ steps.open_prs.outputs.selected_repository }}
           SELECTED_NUMBER: ${{ steps.open_prs.outputs.selected_number }}
           SELECTED_URL: ${{ steps.open_prs.outputs.selected_url }}
@@ -740,16 +741,16 @@ jobs:
 
           coordinator_session_title='coordinator-run'
           pr_block=""
-           if [[ -n "${OPEN_PRS:-}" ]]; then
-             pr_block=$(printf '%s\n%s\n%s\n' \
-               'Open pull requests for this issue:' \
-               "$OPEN_PRS" \
-               'Never open a duplicate pull request for the same item. only reuse a pull request whose URL is in the bacluc-agent/<repo-name> fork, and never push to an upstream pull request.')
-             [[ -z "${PR_LOOKUP_WARNING:-}" ]] || pr_block+="WARNING: ${PR_LOOKUP_WARNING}"$'\n'
-           elif [[ "${PR_LOOKUP_FAILED:-false}" == true || -n "${PR_LOOKUP_WARNING:-}" ]]; then
-             pr_block=$(printf '%s\n%s\n' \
-               "WARNING: ${PR_LOOKUP_WARNING:-the open pull request lookup failed; check for an existing pull request before opening one.}" \
-               'Check for an existing pull request before opening one.')
+          if [[ -n "${OPEN_PRS:-}" ]]; then
+            pr_block=$(printf '%s\n%s\n%s\n' \
+              'Open pull requests for this issue:' \
+              "$OPEN_PRS" \
+              'Never open a duplicate pull request for the same item. only reuse a pull request whose URL is in the bacluc-agent/<repo-name> fork, and never push to an upstream pull request.')
+            [[ -z "${PR_LOOKUP_WARNING:-}" ]] || pr_block+="WARNING: ${PR_LOOKUP_WARNING}"$'\n'
+          elif [[ "${PR_LOOKUP_FAILED:-false}" == true || -n "${PR_LOOKUP_WARNING:-}" ]]; then
+            pr_block=$(printf '%s\n%s\n' \
+              "WARNING: ${PR_LOOKUP_WARNING:-the open pull request lookup failed; check for an existing pull request before opening one.}" \
+              'Check for an existing pull request before opening one.')
           fi
           selected_block=""
           if [[ -n "${SELECTED_REPOSITORY:-}" ]]; then
@@ -1323,7 +1324,7 @@ jobs:
           fi
 
       - name: Release the issue claim
-        if: always() && steps.target-issue.outputs.issue_number != '' && steps.claim-issue.outputs.claimed == 'true'
+        if: always() && steps.target-issue.outputs.issue_number != '' && steps.claim-issue.outputs.claim_attempted == 'true'
         continue-on-error: true
         shell: bash
         env:

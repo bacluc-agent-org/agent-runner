@@ -31,7 +31,10 @@ the second item so useful work can continue without losing the deferred item.
 Dispatch the eligible top backlog work, at most `MAX_AGENT_DISPATCHES` items, defaulting to 5
 when the variable is empty or invalid. Project status, active-run checks, plain `agent-running`
 or run-scoped `agent-running-<run-id>` claims, and stale pending progress rows determine
-eligibility; do not require `ready-for-implementation` or suppress an implementation attempt
+eligibility; a plain claim blocks every run, while a run-scoped claim blocks dispatch until its
+matching run is no longer active. A pending progress row blocks dispatch while its action run is
+queued or in progress, and stale claims and pending rows are cleaned up only after the run is
+verified terminal. Do not require `ready-for-implementation` or suppress an implementation attempt
 solely because that label is absent. Before checking dispatch eligibility, remove every stale
 `agent-running` or `agent-running-*` label from the standing issues: list currently active or queued `opencode.yml`
 workflow runs for the issue repository with `gh run list -R <owner/repo> --workflow opencode.yml
@@ -61,7 +64,7 @@ rules to other eligible issues. Report whether the item was already last or move
 and verified.
 
 Only after successful ordering verification, dispatch with `gh workflow run
-opencode.yml -R bacluc-agent-org/agent-runner` with `-f issue_number=<number>` and pass the issue number explicitly. The runner claims the issue after its canonical progress comment exists and injects validated open pull requests; do not look up pull requests or put a PR URL or branch into the dispatch prompt. If that dispatch fails, leave the item at the end, report that it was
+opencode.yml -R bacluc-agent-org/agent-runner` with `-f issue_number=<number>` and pass the issue number explicitly. The runner owns open-PR discovery and selection: after the canonical progress comment exists it claims the issue, validates and injects informational matches plus at most one reusable target, and falls back safely when lookup or selection is ambiguous. Do not look up pull requests or put a PR URL or branch into the dispatch prompt. If that dispatch fails, leave the item at the end, report that it was
 moved before the failed dispatch, and stop dispatching any further issues in this
 run. Do not roll the item back.
 

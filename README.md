@@ -46,14 +46,20 @@ anything.
 
    Standing dispatches claim the issue with `agent-running` for the run too, so the
    project manager does not start a second run for the same issue, and the runner
-    injects the issue's open pull requests into the prompt so an existing branch is
-    reused instead of a duplicate pull request.
+   injects the issue's open pull requests into the prompt so an existing branch is
+   reused instead of a duplicate pull request.
 
-    The runner updates the canonical progress comment before claiming the issue and
-    finishes that same comment without creating status comments. It reuses only an
-    unambiguous validated branch in an allowed repository or its `bacluc-agent` fork;
-    ambiguous matches fall back to a generated run branch, and lookup failures are
-    reported for the normal fallback.
+   The plain claim blocks all dispatches; a run-scoped claim blocks dispatch while
+   that run is queued or in progress. Pending progress rows have the same blocking
+   behavior, and stale claims and pending rows are cleaned up only after the
+   associated run is verified terminal.
+
+   The runner updates the canonical progress comment before claiming the issue and
+   finishes that same comment without creating status comments. It validates open
+   PR matches itself, reuses only one unambiguous branch in an allowed repository
+   or its `bacluc-agent` fork, and safely falls back to a generated run branch
+   when matches are ambiguous or lookup fails. An existing open PR can therefore
+   be updated or reused instead of opening a duplicate.
 
 5. **A pull request is opened, when code changed.** The coordinator agent opens
    the pull request itself. Its description links the GitHub Actions runs that

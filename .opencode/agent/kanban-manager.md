@@ -87,7 +87,9 @@ highest-priority eligible `refined` item and deduplicate
 before each dispatch against its `agent-running-*` label, an open PR, and an active `opencode.yml`
 run; print `skip #<n>: <reason>` for every skipped candidate. Dispatch the `opencode.yml`
 workflow with the issue number explicitly (`-f issue_number=<number>`), a precise implementation
-prompt, the absolute issue URL, `agent=coordinator`, and the absolute repository target. Move the
+prompt, the absolute issue URL, `agent=coordinator`, and the absolute repository target. The runner
+owns reusable open-PR discovery, validation, selection, and safe branch fallback; the manager must
+not inject a PR URL or branch into the dispatch prompt. Move the
 item to `in progress` only after dispatch exits 0. Treat an unsuccessful dispatch as no dispatch;
 do not consume the cap or mark it in progress. Use `MAX_AGENT_DISPATCHES`, defaulting to 5 when
 empty or invalid, and never exceed it.

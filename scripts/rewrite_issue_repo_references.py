@@ -28,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 
+from gh_cli_wrapper import is_progress_report
+
 OLD = "bacluc-agent/agent-runner"
 NEW = "bacluc-agent-org/agent-runner"
 PATTERN = re.compile(re.escape(OLD) + r"(?![/\-#\w])")
@@ -119,6 +121,9 @@ def main(argv: list[str] | None = None) -> int:
 
     changed = 0
     for issue in issues:
+        if is_progress_report(issue.get("body") or ""):
+            print(f"#{issue['number']} skipped: progress report body")
+            continue
         title, title_count = rewrite_text(issue.get("title") or "")
         body, body_count = rewrite_text(issue.get("body") or "")
         if not title_count + body_count:

@@ -134,6 +134,17 @@ The installer saves the real CLI's absolute path before changing PATH.
   `--input`. Ambiguous options, noncanonical paths and routing overrides fail
   closed. Ordinary REST reads, issue comments, PATCH, forks and dispatches remain
   available; accepted calls preserve arguments, stdin, output and exit status.
+- PR body writes are checked for closing-keyword references to standing issues.
+  `gh pr create`, `gh pr new`, and `gh pr edit` inspect `-b`/`--body` and
+  `-F`/`--body-file`, including literal text, `@path`, `@-`, plain paths, and
+  stdin. An unqualified numeric `gh pr edit` resolves the current repository
+  through the real backend before applying the same guard. Mutating PR REST
+  calls inspect `body` fields from `-f`/`--raw-field`
+  and `-F`/`--field`, plus JSON from `--input path`, `--input -`, and their
+  `@` forms. A matching standing issue is denied; ordinary issues and plain
+  absolute issue URLs are allowed. Issue lookup failures, unreadable sources,
+  and malformed input warn and forward unchanged (fail open); stdin is read
+  once and forwarded unchanged. Non-PR issue PATCH requests remain available.
 - `gh api graphql` is allowed only for project-v2 queries using the supported
   fields and operations (`ProjectV2`, `projectV2Items`,
   `updateProjectV2ItemFieldValue`, `updateProjectV2ItemPosition`, ...); any

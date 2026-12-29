@@ -308,11 +308,25 @@ jobs:
           printf '%s\n' 'Model selection reasoning: use the requested model unchanged when provided; otherwise discover an available coordinator model.'
           model="$requested"
           if [[ -z "$model" ]]; then
+            # The discovery picker must never see deny-listed models (scripts/model-deny-list.txt, bacluc-agent/agent-todo#433, agent-todo#731).
+            discovery_models_file="$RUNNER_TEMP/discovery-models.txt"
+            grep_status=0
+            grep -Ev "$deny_re" "$available_models_file" > "$discovery_models_file" || grep_status=$?
+            if ((grep_status > 1)); then
+              printf 'Failed to apply model deny-list to the discovery prompt; refusing model discovery.\n' >&2
+              exit 1
+            fi
+            if [[ ! -s "$discovery_models_file" ]]; then
+              printf 'Skipping model discovery: no non-deny-listed model is available; using fallback model %q\n' "$fallback_model"
+              model="$fallback_model"
+            fi
+          fi
+          if [[ -z "$model" ]]; then
             discovery_output="$RUNNER_TEMP/model-discovery.out"
             discovery_prompt="$(printf '%s\n' \
               'The following models are already verified available (free models first, then paid Go models):' \
               '<available-models>' \
-              "$AVAILABLE_MODELS" \
+              "$(cat "$discovery_models_file")" \
               '</available-models>' \
               'Pick one of these models suitable for the user task. Free models are only for simple, mechanical tasks; for complex or reasoning-heavy tasks choose a larger, more powerful model when available. Do not run opencode models, do not probe models, and do not check providers: availability is already verified.' \
               '<user-task>' \

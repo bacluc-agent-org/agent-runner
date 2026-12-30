@@ -137,6 +137,7 @@ const endpoint = (args: string[]): string | undefined => {
           "--hostname",
           "-H",
           "--header",
+          "--add-header",
         ].includes(args[index - 1] ?? "")) &&
       (item.startsWith("repos/") ||
         item.startsWith("/repos/") ||
@@ -173,6 +174,17 @@ const isStdin = (args: string[]): boolean =>
       arg === "--body-file=-" ||
       arg.endsWith("=@-"),
   );
+const hasHeaderOption = (args: string[]): boolean =>
+  args.some((arg) => {
+    const option = arg.toLowerCase();
+    return (
+      arg === "-H" ||
+      arg.startsWith("-H") ||
+      ["--header", "--add-header"].some(
+        (flag) => option === flag || option.startsWith(`${flag}=`),
+      )
+    );
+  });
 const readBody = (args: string[]): { body?: string; unknown: boolean } => {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -297,6 +309,7 @@ const cacheable = (args: string[]): boolean => {
     return (
       !!path &&
       path.toLowerCase() !== "graphql" &&
+      !hasHeaderOption(args) &&
       (!method || ["GET", "HEAD"].includes(method.toUpperCase())) &&
       !args.some(
         (arg) =>
@@ -366,6 +379,7 @@ const applyMutation = (
             .replace(/^\//, "")
             .split("?")[0]
             .replace(/\/$/, "")
+            .toLowerCase()
         : "";
     const issueResource =
       `repos/${change.owner}/${change.repo}/issues/${change.number}`.toLowerCase();
@@ -382,11 +396,13 @@ const applyMutation = (
         argv[1] === "view" &&
         argv.includes(change.number ?? ""));
     const relatedList = text.includes("issue list") || text.includes("search ");
+    const commentList =
+      apiEndpoint === `${prefix}issues/comments` ||
+      (apiEndpoint.startsWith(`${prefix}issues/`) &&
+        apiEndpoint.endsWith("/comments"));
     if (
       change.kind === "comment_create" &&
-      (apiEndpoint === `${issueResource}/comments` ||
-        apiEndpoint ===
-          `repos/${change.owner}/${change.repo}/issues/comments`.toLowerCase() ||
+      (commentList ||
         (argv[0] === "issue" &&
           argv[1] === "comment" &&
           argv.includes(change.number ?? "")))
@@ -399,13 +415,13 @@ const applyMutation = (
         else delete result[cacheKey];
       } else if (relatedList) delete result[cacheKey];
     }
-    if (
-      change.kind === "comment_update" &&
-      apiEndpoint === `${prefix}issues/comments/${change.comment_id}`
-    ) {
-      if (change.body !== undefined)
-        result[cacheKey] = record(Buffer.from(`${change.body}\n`), 0)!;
-      else delete result[cacheKey];
+    if (change.kind === "comment_update") {
+      if (apiEndpoint === `${prefix}issues/comments/${change.comment_id}`) {
+        if (change.body !== undefined)
+          result[cacheKey] = record(Buffer.from(`${change.body}\n`), 0)!;
+        else delete result[cacheKey];
+      }
+      if (commentList) delete result[cacheKey];
     }
   }
   return result;
@@ -470,7 +486,12 @@ export const handle = async (
   args: string[],
   backend: string,
 ): Promise<Result | undefined> => {
-  if (isStdin(args) || (!cacheable(args) && !mutation(args))) return undefined;
+  if (
+    isStdin(args) ||
+    hasHeaderOption(args) ||
+    (!cacheable(args) && !mutation(args))
+  )
+    return undefined;
   const repo = normaliseRepo(process.env.ISSUE_REPOSITORY);
   const stored = await readSnapshot();
   const change = mutation(args);

@@ -222,6 +222,54 @@ class CliWrapperTest(unittest.TestCase):
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [argv])
         self.assertTrue((self.directory / "gh-cli-cache" / "snapshot.json").exists())
 
+    def test_authorization_headers_bypass_cache_and_forward_to_backend(self):
+        log = Path(self.env["TEST_LOG"])
+        log.unlink(missing_ok=True)
+        initial = ["api", "repos/o/r/issues/1", "--jq", ".body"]
+        first = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *initial],
+                               cwd="/tmp", env=self.env, input="payload\n",
+                               capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        snapshot = self.directory / "gh-cli-cache" / "snapshot.json"
+        before = json.loads(snapshot.read_text())
+        requests = [
+            ["-H", "Authorization: Bearer test-token-one"],
+            ["--header", "aUtHoRiZaTiOn: Bearer test-token-two"],
+            ["-HAuthorization: Bearer test-token-four"],
+            ["--header=Authorization: Bearer test-token-five"],
+        ]
+        calls = []
+        for header in requests:
+            argv = ["api", "repos/o/r/issues/1", *header]
+            calls.append(argv)
+            result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                                    cwd="/tmp", env=self.env, input="payload\n",
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["argv"], argv)
+
+        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [initial, *calls])
+        self.assertEqual(json.loads(snapshot.read_text()), before)
+
+    def test_add_header_authentication_is_forwarded_without_cache_write(self):
+        log = Path(self.env["TEST_LOG"])
+        log.unlink(missing_ok=True)
+        initial = ["api", "repos/o/r/issues/1", "--jq", ".body"]
+        first = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *initial],
+                               cwd="/tmp", env=self.env, input="payload\n",
+                               capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        snapshot = self.directory / "gh-cli-cache" / "snapshot.json"
+        before = json.loads(snapshot.read_text())
+        argv = ["api", "repos/o/r/issues/1", "--add-header", "authorization: Bearer test-token-add"]
+        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                                cwd="/tmp", env=self.env, input="payload\n",
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["argv"], argv)
+        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [initial, argv])
+        self.assertEqual(json.loads(snapshot.read_text()), before)
+
     def test_installer_recursion_and_missing_backend(self):
         result = subprocess.run(["bash", str(ROOT / "scripts/install-gh-cli-wrapper.sh")],
                                 env=self.env, capture_output=True, text=True)

@@ -260,6 +260,58 @@ class GhCliCacheTest(unittest.TestCase):
         self.assertEqual(self.run_handle(patch, behavior).returncode, 0)
         self.assertEqual(self.run_handle(read, behavior).stdout, "new\n")
 
+    def test_comment_edit_seeds_comment_and_invalidates_lists_through_finalize(self):
+        comment = ["api", "repos/o/r/issues/comments/42", "--jq", ".body"]
+        issue_comments = ["api", "repos/o/r/issues/7/comments?per_page=100"]
+        repo_comments = ["api", "repos/o/r/issues/comments?per_page=100"]
+        unrelated = ["api", "repos/o/other/issues/7/comments?per_page=100"]
+        edit = ["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=edited"]
+        behavior = {
+            json.dumps(comment): [
+                {"stdout": "old comment\n", "exit": 0},
+                {"stdout": "fresh comment\n", "exit": 0},
+            ],
+            json.dumps(issue_comments): [
+                {"stdout": "issue comments before\n", "exit": 0},
+                {"stdout": "issue comments after edit\n", "exit": 0},
+                {"stdout": "issue comments after finalize\n", "exit": 0},
+            ],
+            json.dumps(repo_comments): [
+                {"stdout": "repo comments before\n", "exit": 0},
+                {"stdout": "repo comments after edit\n", "exit": 0},
+                {"stdout": "repo comments after finalize\n", "exit": 0},
+            ],
+            json.dumps(unrelated): {"stdout": "unrelated comments\n", "exit": 0},
+            json.dumps(edit): {"stdout": "edited\n", "exit": 0},
+        }
+        for argv in (comment, issue_comments, repo_comments, unrelated):
+            self.assertEqual(self.run_handle(argv, behavior).returncode, 0)
+
+        self.assertEqual(self.run_handle(edit, behavior).returncode, 0)
+        self.assertEqual(self.run_handle(comment, behavior).stdout, "edited\n")
+        self.assertEqual(self.run_handle(issue_comments, behavior).stdout, "issue comments after edit\n")
+        self.assertEqual(self.run_handle(repo_comments, behavior).stdout, "repo comments after edit\n")
+        self.assertEqual(read_log(self.log).count(comment), 1)
+        self.assertEqual(read_log(self.log).count(issue_comments), 2)
+        self.assertEqual(read_log(self.log).count(repo_comments), 2)
+        self.assertEqual(self.run_handle(unrelated, behavior).stdout, "unrelated comments\n")
+
+        self.run_finalize()
+
+        snapshot = self.load_local_cache()
+        self.assertNotIn(cache_key(comment), snapshot)
+        self.assertNotIn(cache_key(issue_comments), snapshot)
+        self.assertNotIn(cache_key(repo_comments), snapshot)
+        self.assertIn(cache_key(unrelated), snapshot)
+        self.assertEqual(self.run_handle(comment, behavior).stdout, "fresh comment\n")
+        self.assertEqual(self.run_handle(issue_comments, behavior).stdout, "issue comments after finalize\n")
+        self.assertEqual(self.run_handle(repo_comments, behavior).stdout, "repo comments after finalize\n")
+        self.assertEqual(self.run_handle(unrelated, behavior).stdout, "unrelated comments\n")
+        self.assertEqual(read_log(self.log).count(comment), 2)
+        self.assertEqual(read_log(self.log).count(issue_comments), 3)
+        self.assertEqual(read_log(self.log).count(repo_comments), 3)
+        self.assertFalse((self.runner_temp / "gh-cli-cache" / "mutations.jsonl").exists())
+
     def test_issue_update_does_not_seed_subresources(self):
         body = ["api", "repos/o/r/issues/1", "--jq", ".body"]
         events = ["api", "repos/o/r/issues/1/events", "--jq", ".[0].event"]

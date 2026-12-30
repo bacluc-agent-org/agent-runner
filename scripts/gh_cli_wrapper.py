@@ -106,7 +106,7 @@ def validate_api(args):
     for name, flags in {
         "method": ("-X", "--method"), "host": ("--hostname",),
         "body": ("-f", "--raw-field", "-F", "--field", "--input"),
-        "header": ("-H", "--header"),
+        "header": ("-H", "--header", "--add-header"),
     }.items():
         values.update(dict.fromkeys(flags, name))
     positional, parsed = options(args, values, {
@@ -118,7 +118,7 @@ def validate_api(args):
     if parsed.get("host", ["github.com"])[0].lower() != "github.com":
         deny("only github.com is supported")
     for header in parsed.get("header", []):
-        if header.partition(":")[0].lower() not in {
+        if header.partition(":")[0].strip().lower() not in {
             "accept", "authorization", "content-type", "x-github-api-version", "user-agent",
         }:
             deny("unsupported API header; routing overrides are not allowed")

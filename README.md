@@ -161,16 +161,17 @@ local snapshot independently of issue-tracking configuration.
 refreshed on the next read; when a refresh fails, a stale entry is served
 instead of failing the command.
 
-After a validated mutation that writes an issue/PR body or comment succeeds, the
-cache seeds the affected resource body and drops related list/comment-list
-entries so later reads see the new content. Mutations, `auth` commands, GraphQL,
-stdin-backed body/input (`-`), and commands denied by the wrapper are never
-cached and are never served from cache.
+Issue/PR body updates can seed a known resource body and invalidate related lists.
+Comment edits can seed the known comment entry and invalidate related comment lists.
+Comment creation only invalidates related comment lists because there is no
+comment ID available to seed. Mutations, `auth` commands, GraphQL, stdin-backed
+body/input (`-`), and commands denied by the wrapper are never cached and are
+never served from cache.
 
-Successful mutations seed affected entries for same-run read-after-write and
-append a mutation record to `$RUNNER_TEMP/gh-cli-cache/mutations.jsonl`. Before
-the Actions cache is saved, finalization purges each affected resource and its
-related lists or comments from `snapshot.json`, then clears the journal.
+Successful mutations append a record to
+`$RUNNER_TEMP/gh-cli-cache/mutations.jsonl`. Before the Actions cache is saved,
+finalization purges each affected resource and its related lists or comments
+from `snapshot.json`, then clears the journal.
 Mutation-capable workflows save the finalized snapshot with `if: always()`.
 Malformed snapshots are ignored and local cache I/O is best effort, leaving the
 real `gh` result unchanged when caching cannot be used.

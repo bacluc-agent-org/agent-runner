@@ -11,6 +11,7 @@ const issue = (id, overrides = {}) => ({
   status: "in progress",
   ...overrides,
 });
+const issueRepository = "bacluc-agent/agent-todo";
 
 test("continues through human-only review blockers and processes later WIP", () => {
   const actions = planKanbanQueue(
@@ -20,6 +21,7 @@ test("continues through human-only review blockers and processes later WIP", () 
       issue(3),
     ],
     2,
+    issueRepository,
   );
 
   assert.deepEqual(
@@ -42,6 +44,7 @@ test("dispatches implementable review fixes despite an open PR", () => {
       }),
     ],
     1,
+    issueRepository,
   );
 
   assert.equal(action.kind, "dispatch-coordinator");
@@ -55,6 +58,7 @@ test("skips ordinary open-PR work and active agent duplicates", () => {
       issue(7, { agentRunning: true }),
     ],
     3,
+    issueRepository,
   );
 
   assert.deepEqual(
@@ -65,7 +69,11 @@ test("skips ordinary open-PR work and active agent duplicates", () => {
 
 test("consumes the dispatch cap while retaining the absolute issue URL", () => {
   const url = "https://github.com/bac-luc/agent-todo/issues/8";
-  const actions = planKanbanQueue([issue(8, { issueUrl: url }), issue(9)], 1);
+  const actions = planKanbanQueue(
+    [issue(8, { issueUrl: url }), issue(9)],
+    1,
+    "bac-luc/agent-todo",
+  );
 
   assert.equal(actions[0].kind, "dispatch-coordinator");
   assert.equal(actions[0].issueUrl, url);
@@ -84,6 +92,7 @@ test("fails closed for malformed, relative, and mismatched issue identities", ()
       }),
     ],
     3,
+    issueRepository,
   );
 
   assert.deepEqual(
@@ -97,7 +106,11 @@ test("fails closed for malformed, relative, and mismatched issue identities", ()
 });
 
 test("fails closed for unknown statuses", () => {
-  const actions = planKanbanQueue([issue(14, { status: "unknown" })], 1);
+  const actions = planKanbanQueue(
+    [issue(14, { status: "unknown" })],
+    1,
+    issueRepository,
+  );
 
   assert.deepEqual(
     actions.map(({ kind, reason }) => [kind, reason]),
@@ -109,6 +122,7 @@ test("shares the cap between refiner and coordinator dispatches", () => {
   const actions = planKanbanQueue(
     [issue(15, { dispatchKind: "refiner" }), issue(16)],
     1,
+    issueRepository,
   );
 
   assert.deepEqual(
@@ -117,5 +131,22 @@ test("shares the cap between refiner and coordinator dispatches", () => {
       ["dispatch-refiner", 15],
       ["skip", 16],
     ],
+  );
+});
+
+test("rejects issue URLs outside the configured issue repository", () => {
+  const [action] = planKanbanQueue(
+    [
+      issue(17, {
+        issueUrl: "https://github.com/other-owner/other-repo/issues/17",
+      }),
+    ],
+    1,
+    issueRepository,
+  );
+
+  assert.deepEqual(
+    { kind: action.kind, reason: action.reason },
+    { kind: "skip", reason: "invalid issue identity" },
   );
 });

@@ -42,16 +42,20 @@ const statusOrder: KanbanCandidateStatus[] = [
 ];
 
 const canonicalIssueUrl =
-  /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/(\d+)$/;
+  /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/(\d+)$/;
 
-const isValidIdentity = (candidate: KanbanCandidate): boolean => {
+const isValidIdentity = (
+  candidate: KanbanCandidate,
+  issueRepository: string,
+): boolean => {
   const match = canonicalIssueUrl.exec(candidate.issueUrl);
   const id = String(candidate.id);
   return (
     match !== null &&
+    `${match[1]}/${match[2]}`.toLowerCase() === issueRepository.toLowerCase() &&
     Number(id) > 0 &&
     String(Number(id)) === id &&
-    match[1] === id
+    match[3] === id
   );
 };
 
@@ -65,6 +69,7 @@ const skip = (candidate: KanbanCandidate, reason: string): KanbanAction => ({
 export function planKanbanQueue(
   candidates: readonly KanbanCandidate[],
   dispatchCap: number,
+  issueRepository: string,
 ): KanbanAction[] {
   const actions: KanbanAction[] = [];
   let dispatches = 0;
@@ -84,7 +89,7 @@ export function planKanbanQueue(
       actions.push(skip(candidate, "unknown status"));
       continue;
     }
-    if (!isValidIdentity(candidate)) {
+    if (!isValidIdentity(candidate, issueRepository)) {
       actions.push(skip(candidate, "invalid issue identity"));
       continue;
     }
@@ -176,9 +181,14 @@ export default tool({
       .describe("JSON Kanban candidates"),
     dispatchCap: tool.schema
       .number()
-      .describe("Maximum coordinator dispatches"),
+      .describe("Maximum coordinator and refiner dispatches"),
+    issueRepository: tool.schema
+      .string()
+      .describe("Configured repository containing the tracked issues"),
   },
   async execute(args) {
-    return JSON.stringify(planKanbanQueue(args.candidates, args.dispatchCap));
+    return JSON.stringify(
+      planKanbanQueue(args.candidates, args.dispatchCap, args.issueRepository),
+    );
   },
 });

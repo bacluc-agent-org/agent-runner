@@ -72,9 +72,8 @@ jobs:
           done
 
           mapfile -t unique_prs < <(
-            for pr in "${!bacluc_seen[@]}"; do
-              [[ -n "${agent_seen[$pr]:-}" ]] && printf '%s\n' "$pr"
-            done | sort -n
+            printf '%s\n' "${!bacluc_seen[@]}" "${!agent_seen[@]}" |
+              awk 'NF' | sort -n -u
           )
 
           empty_outputs() {

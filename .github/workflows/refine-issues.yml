@@ -285,3 +285,14 @@ jobs:
           COORDINATOR_SESSION_TITLE: issue-refiner
         run: |
           python3 scripts/dump_subagent_transcripts.py || true
+
+      - name: Finalize GitHub CLI read cache
+        if: always()
+        run: GH_CACHE_FINALIZE=1 node --experimental-strip-types "$RUNNER_TEMP/gh-cli-wrapper/gh_cli_cache.ts"
+
+      - name: Save GitHub CLI read cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/gh-cli-cache
+          key: gh-cli-cache-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}

@@ -151,13 +151,15 @@ Read-only `gh` calls can be served from a shared cache to reduce GitHub API
 traffic. The wrapper caches only `api` GET/HEAD reads (no body/`--input` and no
 GraphQL), `issue|pr|run|repo view|list`, and `search <subcommand>` results. Cache
 entries are JSON records (`stdout`, `returncode`, `cached_at`, `ttl_seconds`) in
-`$RUNNER_TEMP/gh-cli-cache/snapshot.json` and in the shared issue titled `gh-cli cache` in
-`ISSUE_REPOSITORY` (JSON body, kept under the 65536-byte GitHub issue-body
-limit). The cache issue is resolved from `GH_CACHE_ISSUE` first, otherwise by an
-exact-title lookup in `ISSUE_REPOSITORY`; if no cache issue can be resolved the
-cache is bypassed (no local-only cache). `GH_CACHE_TTL_SECONDS` sets the TTL
-(default 86400 seconds). Expired entries are refreshed on the next read; when a
-refresh fails, a stale entry is served instead of failing the command.
+`$RUNNER_TEMP/gh-cli-cache/snapshot.json`. The setup action restores this
+directory from the GitHub Actions cache using the `gh-cli-cache-${runner.os}-`
+restore prefix. Each run saves its finalized snapshot under the immutable key
+`gh-cli-cache-${runner.os}-${github.run_id}-${github.run_attempt}`; the cache is
+not stored in an issue and has no GitHub issue-body size limit. Reads use the
+local snapshot independently of issue-tracking configuration.
+`GH_CACHE_TTL_SECONDS` sets the TTL (default 86400 seconds). Expired entries are
+refreshed on the next read; when a refresh fails, a stale entry is served
+instead of failing the command.
 
 After a validated mutation that writes an issue/PR body or comment succeeds, the
 cache seeds the affected resource body and drops related list/comment-list
@@ -165,19 +167,18 @@ entries so later reads see the new content. Mutations, `auth` commands, GraphQL,
 stdin-backed body/input (`-`), and commands denied by the wrapper are never
 cached and are never served from cache.
 
-The setup action restores this directory with a run-specific immutable key and
-a shared restore prefix. Mutation-capable workflows save a finalized snapshot
-with `if: always()`. Successful mutations append a baseline fingerprint and
-mutation record to `mutations.jsonl`; finalization can use that journal to
-detect concurrent updates and purge the exact resource plus related lists
-instead of overwriting newer data. Cache persistence is best effort: an
-unavailable cache issue, action-cache failure, or malformed snapshot bypasses
-the cache and leaves the real `gh` result unchanged.
+Successful mutations seed affected entries for same-run read-after-write and
+append a mutation record to `$RUNNER_TEMP/gh-cli-cache/mutations.jsonl`. Before
+the Actions cache is saved, finalization purges each affected resource and its
+related lists or comments from `snapshot.json`, then clears the journal.
+Mutation-capable workflows save the finalized snapshot with `if: always()`.
+Malformed snapshots are ignored and local cache I/O is best effort, leaving the
+real `gh` result unchanged when caching cannot be used.
 
 Regression tests use a fake backend and never create forbidden PRs. Run
-`python3 -m unittest discover -s scripts -p test_gh_cli_wrapper.py` locally. The
-dispatchable CI workflow also runs the actual setup composite with a fake backend
-and verifies forwarding and historical denial in a later step outside the checkout.
+`./scripts/completion-check` for all repository checks. The dispatchable CI
+workflow also runs the actual setup composite with a fake backend and verifies
+forwarding and historical denial in a later step outside the checkout.
 
 ## Repository variables
 
@@ -185,7 +186,7 @@ Set these in Settings → Secrets and variables → Actions → Variables:
 
 | Variable                         | Description                                                                                                                                | Default                             |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
-| `ISSUE_REPOSITORY`               | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `github.repository`                 |
+| `ISSUE_REPOSITORY`               | Repository for issue tracking (format: `owner/repo`)                                                                                       | `github.repository`                 |
 | `MODEL_AVAILABILITY_CACHE_ISSUE` | Issue number used as the model-availability cache                                                                                          | auto-detected                       |
 | `FORK_INVITE_USER`               | GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; empty disables) | unset (skill no-op)                 |
 | `PROJECT_OWNER`                  | GitHub account (organization or user) that owns the organization projects managed by the Kanban and standing-issue managers                | `github.repository_owner`           |

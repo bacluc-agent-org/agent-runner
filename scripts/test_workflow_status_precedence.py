@@ -176,11 +176,47 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
             setup + fragment + "printf 'model=%s\\n' \"$model\"\n",
             command_status,
             tee_status,
-            "CARRIERS: coordinator: discovered/model" if command_status == tee_status == 0 else "",
+            "discovered/model" if command_status == tee_status == 0 else "",
         )
         assert result.returncode == 0, result.stderr
         assert f"model={expected_model}" in result.stdout
         assert f"opencode={command_status} tee={tee_status}" in result.stdout
+
+
+def test_model_discovery_accepts_exact_nested_available_model_id_only():
+    content = OPENCODE_WORKFLOW.read_text()
+    search_start = content.index("discovery_output=")
+    start = content.index("            set +e", search_start)
+    end = content.index("          else\n            model_source='requested'", start)
+    fragment = content[start:end]
+    setup = (
+        "configure_openai_model() { :; }\n"
+        "fallback_model=fallback/model\n"
+        "DISCOVERY_TIMEOUT=5\n"
+        "discovery_prompt=prompt\n"
+        "discovery_output=/tmp/discovery.out\n"
+        "stop_token=stop\n"
+        "available_models_file=/tmp/available-models.txt\n"
+        "printf '%s\\n' fallback/model discovered/model openrouter/meta-llama/llama-3.3-70b-instruct > \"$available_models_file\"\n"
+    )
+    cases = (
+        ("openrouter/meta-llama/llama-3.3-70b-instruct", "openrouter/meta-llama/llama-3.3-70b-instruct", "^$"),
+        ("CARRIERS: coordinator: discovered/model", "fallback/model", "^$"),
+        ("discovered/model\nother/model", "fallback/model", "^$"),
+        ("discovered/model with explanation", "fallback/model", "^$"),
+        (" discovered/model", "fallback/model", "^$"),
+        ("unavailable/model", "fallback/model", "^$"),
+        ("discovered/model", "fallback/model", "^discovered/model$"),
+    )
+    for output, expected_model, deny_re in cases:
+        result, _ = _run_fragment(
+            setup + f"deny_re='{deny_re}'\n" + fragment + "printf 'model=%s\\n' \"$model\"\n",
+            0,
+            0,
+            output,
+        )
+        assert result.returncode == 0, result.stderr
+        assert f"model={expected_model}" in result.stdout
 
 
 def test_coordinator_status_handling_executes_all_command_and_tee_combinations():

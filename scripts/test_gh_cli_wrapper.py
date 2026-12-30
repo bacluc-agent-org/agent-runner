@@ -32,8 +32,9 @@ def prepare_backend(directory):
 
 def verify_installed():
     with tempfile.TemporaryDirectory() as directory:
-        env = dict(os.environ, TEST_LOG=str(Path(directory) / "log"), TEST_STATUS="23",
-                   ISSUE_REPOSITORY="", GH_CACHE_ISSUE="")
+        env = dict(os.environ, TEST_LOG=str(Path(directory) / "log"), TEST_STATUS="23")
+        env.pop("ISSUE_REPOSITORY", None)
+        env.pop("GH_CACHE_ISSUE", None)
         log = Path(env["TEST_LOG"])
         for repo in ("BaClUc-AgEnT/ecamp3", "bacluc-agent-org/r"):
             argv = ["pr", "create", "-R", repo, "--body-file", "-"]
@@ -69,8 +70,9 @@ class CliWrapperTest(unittest.TestCase):
         self.env = dict(os.environ, RUNNER_TEMP=str(self.directory),
                         GITHUB_PATH=str(self.directory / "path"),
                         PATH=f"{self.backend.parent}:{os.environ['PATH']}",
-                        TEST_LOG=str(self.directory / "log"), GH_HOST="github.com",
-                        ISSUE_REPOSITORY="", GH_CACHE_ISSUE="")
+                        TEST_LOG=str(self.directory / "log"), GH_HOST="github.com")
+        self.env.pop("ISSUE_REPOSITORY", None)
+        self.env.pop("GH_CACHE_ISSUE", None)
         result = subprocess.run(["bash", str(ROOT / "scripts/install-gh-cli-wrapper.sh")],
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -79,9 +81,12 @@ class CliWrapperTest(unittest.TestCase):
     def call(self, argv, allowed=True, **env):
         log = Path(self.env["TEST_LOG"])
         log.unlink(missing_ok=True)
-        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                cwd="/tmp", env=dict(self.env, **env), input="payload\n",
-                                capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as cache_dir:
+            call_env = dict(self.env, **env)
+            call_env["RUNNER_TEMP"] = cache_dir
+            result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                                    cwd="/tmp", env=call_env, input="payload\n",
+                                    capture_output=True, text=True)
         if allowed:
             self.assertEqual(result.returncode, int(env.get("TEST_STATUS", "0")), result.stderr)
             self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": "payload\n"})
@@ -203,20 +208,18 @@ class CliWrapperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_installed_wrapper_uses_typescript_cache_runtime(self):
-        issue_body = self.directory / "cache-issue.json"
-        issue_body.write_text("{}")
         argv = ["api", "repos/bacluc-agent/agent-todo/issues/579", "--jq", ".body"]
-        env = dict(self.env, ISSUE_REPOSITORY="bacluc-agent/agent-todo", GH_CACHE_ISSUE="589",
-                   TEST_CACHE_ISSUE="589", TEST_ISSUE_BODY=str(issue_body))
+        log = Path(self.env["TEST_LOG"])
+        log.unlink(missing_ok=True)
         first = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                               cwd="/tmp", env=env, capture_output=True, text=True)
-        self.assertEqual(first.returncode, 0, first.stderr)
+                               cwd="/tmp", env=self.env, capture_output=True, text=True)
         second = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                cwd="/tmp", env=env, capture_output=True, text=True)
+                                cwd="/tmp", env=self.env, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(second.stdout, first.stdout)
         self.assertEqual(json.loads(second.stdout)["argv"], argv)
-        calls = [json.loads(line) for line in Path(env["TEST_LOG"]).read_text().splitlines()]
-        self.assertEqual(calls.count(argv), 1)
+        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [argv])
         self.assertTrue((self.directory / "gh-cli-cache" / "snapshot.json").exists())
 
     def test_installer_recursion_and_missing_backend(self):

@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -24,23 +23,6 @@ export const mutationsPath = (runnerTemp?: string): string | undefined => {
   const directory = cacheDirectory(runnerTemp);
   return directory && join(directory, "mutations.jsonl");
 };
-
-const stable = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(stable);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, stable(item)]),
-    );
-  }
-  return value;
-};
-
-export const fingerprint = (snapshot: Record<string, CacheRecord>): string =>
-  createHash("sha256")
-    .update(JSON.stringify(stable(snapshot)))
-    .digest("hex");
 
 export const readSnapshot = async (
   runnerTemp?: string,
@@ -111,7 +93,6 @@ const ttl = (): number => {
 const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 const normaliseRepo = (repo: string | undefined): string =>
   (repo ?? "").trim().toLowerCase();
-const cachePath = (): string | undefined => snapshotPath();
 const journalPath = (): string | undefined => mutationsPath();
 
 const run = (
@@ -121,7 +102,7 @@ const run = (
 ): Promise<Result> =>
   new Promise((resolve, reject) => {
     const child = spawn(backend, args, {
-      stdio: [input ? "pipe" : "ignore", "pipe", "pipe"],
+      stdio: [input ? "pipe" : "inherit", "pipe", "pipe"],
     });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
@@ -139,120 +120,6 @@ const run = (
       child.stdin!.end(input);
     }
   });
-
-const cacheIssue = async (
-  backend: string,
-  repo: string,
-): Promise<string | undefined> => {
-  const explicit = process.env.GH_CACHE_ISSUE?.trim();
-  if (explicit) return explicit;
-  if (!repo) return undefined;
-  const memo = join(process.env.RUNNER_TEMP ?? "/tmp", "gh-cache-issue.json");
-  try {
-    const saved = JSON.parse(await readFile(memo, "utf8")) as {
-      repo?: string;
-      issue?: string;
-    };
-    if (normaliseRepo(saved.repo) === repo && saved.issue) return saved.issue;
-  } catch {
-    /* no memo */
-  }
-  const result = await run(backend, [
-    "issue",
-    "list",
-    "-R",
-    repo,
-    "--search",
-    "gh-cli cache in:title",
-    "--json",
-    "number,title",
-  ]);
-  if (result.status) return undefined;
-  try {
-    const items: unknown = JSON.parse(result.stdout.toString("utf8"));
-    if (!Array.isArray(items)) return undefined;
-    const found = items.find(
-      (item) =>
-        item &&
-        typeof item === "object" &&
-        (item as { title?: unknown }).title === "gh-cli cache",
-    );
-    const number =
-      found && typeof found === "object"
-        ? (found as { number?: unknown }).number
-        : undefined;
-    if (
-      typeof number === "number" ||
-      (typeof number === "string" && /^\d+$/.test(number))
-    ) {
-      await writeFile(
-        memo,
-        JSON.stringify({ repo, issue: String(number) }),
-        "utf8",
-      ).catch(() => undefined);
-      return String(number);
-    }
-    return undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-const readCache = async (): Promise<Record<string, CacheRecord>> =>
-  readSnapshot();
-const writeIssue = async (
-  backend: string,
-  repo: string,
-  issue: string,
-  cache: Record<string, CacheRecord>,
-): Promise<void> => {
-  const path = join(
-    process.env.RUNNER_TEMP ?? "/tmp",
-    `gh-cache-${process.pid}.json`,
-  );
-  try {
-    await writeFile(path, JSON.stringify(cache), "utf8");
-    await run(backend, [
-      "issue",
-      "edit",
-      issue,
-      "-R",
-      repo,
-      "--body-file",
-      path,
-    ]);
-  } finally {
-    await unlink(path).catch(() => undefined);
-  }
-};
-
-const readIssue = async (
-  backend: string,
-  repo: string,
-  issue: string,
-): Promise<Record<string, CacheRecord>> => {
-  const result = await run(backend, [
-    "issue",
-    "view",
-    issue,
-    "-R",
-    repo,
-    "--json",
-    "body",
-    "--jq",
-    ".body",
-  ]);
-  if (result.status) return {};
-  try {
-    const value: unknown = JSON.parse(result.stdout.toString("utf8"));
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    return Object.fromEntries(
-      Object.entries(value).filter(([, entry]) => validRecord(entry)),
-    ) as Record<string, CacheRecord>;
-  } catch {
-    return {};
-  }
-};
 
 const endpoint = (args: string[]): string | undefined => {
   const value = args.find(
@@ -323,6 +190,16 @@ const readBody = (args: string[]): { body?: string; unknown: boolean } => {
   return { unknown: false };
 };
 
+const requestMethod = (args: string[]): string | undefined => {
+  const index = args.findIndex((arg) => arg === "-X" || arg === "--method");
+  const value =
+    index >= 0
+      ? args[index + 1]
+      : (args.find((arg) => arg.startsWith("-X"))?.slice(2) ??
+        args.find((arg) => arg.startsWith("--method="))?.slice(9));
+  return value?.toUpperCase();
+};
+
 const mutation = (args: string[]): Mutation | undefined => {
   if (args[0] !== "api") {
     if (
@@ -351,14 +228,9 @@ const mutation = (args: string[]): Mutation | undefined => {
     return undefined;
   }
   const path = endpoint(args.slice(1))?.split("?")[0]?.split("/") ?? [];
-  const method = (
-    args.includes("-X")
-      ? args[args.indexOf("-X") + 1]
-      : (args.find((arg) => arg.startsWith("-X"))?.slice(2) ??
-        (args.some((arg) => arg.startsWith("-f") || arg === "-F")
-          ? "POST"
-          : "GET"))
-  ).toUpperCase();
+  const method =
+    requestMethod(args) ??
+    (args.some((arg) => arg.startsWith("-f") || arg === "-F") ? "POST" : "GET");
   if (
     path[0]?.toLowerCase() !== "repos" ||
     path.length < 5 ||
@@ -421,17 +293,17 @@ const mutation = (args: string[]): Mutation | undefined => {
 const cacheable = (args: string[]): boolean => {
   if (args[0] === "api") {
     const path = endpoint(args.slice(1));
-    const method = args.find((arg) => arg === "-X" || arg === "--method")
-      ? args[args.findIndex((arg) => arg === "-X" || arg === "--method") + 1]
-      : args.find((arg) => arg.startsWith("-X"))?.slice(2);
+    const method = requestMethod(args);
     return (
       !!path &&
       path.toLowerCase() !== "graphql" &&
       (!method || ["GET", "HEAD"].includes(method.toUpperCase())) &&
-      !args.some((arg) =>
-        ["-f", "-F", "--raw-field", "--field", "--input"].some(
-          (flag) => arg === flag || arg.startsWith(`${flag}=`),
-        ),
+      !args.some(
+        (arg) =>
+          ["-f", "-F"].some((flag) => arg === flag || arg.startsWith(flag)) ||
+          ["--raw-field", "--field", "--input"].some(
+            (flag) => arg === flag || arg.startsWith(`${flag}=`),
+          ),
       )
     );
   }
@@ -458,24 +330,7 @@ const record = (stdout: Buffer, status: number): CacheRecord | undefined => {
     return undefined;
   }
 };
-const prune = (
-  snapshot: Record<string, CacheRecord>,
-): Record<string, CacheRecord> => {
-  const result = { ...snapshot };
-  while (Buffer.byteLength(JSON.stringify(result), "utf8") > 65536) {
-    const oldest = Object.entries(result).sort(
-      ([, left], [, right]) =>
-        Date.parse(left.cached_at) - Date.parse(right.cached_at),
-    )[0]?.[0];
-    if (!oldest) break;
-    delete result[oldest];
-  }
-  return result;
-};
-const emitJournal = async (
-  change: Mutation,
-  snapshot: Record<string, CacheRecord>,
-): Promise<void> => {
+const emitJournal = async (change: Mutation): Promise<void> => {
   const path = journalPath();
   if (!path) return;
   await mkdir(join(path, ".."), { recursive: true });
@@ -483,7 +338,6 @@ const emitJournal = async (
     path,
     JSON.stringify({
       mutation: change,
-      baseline: fingerprint(snapshot),
       recorded_at: now(),
     }) + "\n",
     { encoding: "utf8", flag: "a" },
@@ -563,22 +417,37 @@ const purgeMutation = (
 ) =>
   applyMutation(snapshot, { ...change, body: undefined, body_unknown: true });
 
-const readJournal = async (): Promise<
-  Array<{ mutation: Mutation; baseline: string }>
-> => {
+const validMutation = (value: unknown): value is Mutation => {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const change = value as Partial<Mutation>;
+  return (
+    ["issue_update", "comment_create", "comment_update"].includes(
+      change.kind ?? "",
+    ) &&
+    typeof change.owner === "string" &&
+    change.owner.length > 0 &&
+    typeof change.repo === "string" &&
+    change.repo.length > 0 &&
+    ((change.kind === "comment_update" &&
+      typeof change.comment_id === "string" &&
+      change.comment_id.length > 0) ||
+      (change.kind !== "comment_update" &&
+        typeof change.number === "string" &&
+        change.number.length > 0)) &&
+    (change.body === undefined || typeof change.body === "string")
+  );
+};
+
+const readJournal = async (): Promise<Mutation[]> => {
   const path = journalPath();
   if (!path) return [];
   try {
     const lines = (await readFile(path, "utf8")).split("\n").filter(Boolean);
     return lines.flatMap((line) => {
       try {
-        const value = JSON.parse(line) as {
-          mutation?: Mutation;
-          baseline?: unknown;
-        };
-        return value.mutation && typeof value.baseline === "string"
-          ? [{ mutation: value.mutation, baseline: value.baseline }]
-          : [];
+        const value = JSON.parse(line) as { mutation?: unknown };
+        return validMutation(value.mutation) ? [value.mutation] : [];
       } catch {
         return [];
       }
@@ -588,28 +457,13 @@ const readJournal = async (): Promise<
   }
 };
 
-export const finalize = async (backend: string): Promise<void> => {
+export const finalize = async (): Promise<void> => {
   const journal = await readJournal();
-  if (!journal.length) return;
-  const local = await readSnapshot();
-  const repo = normaliseRepo(process.env.ISSUE_REPOSITORY);
-  const issue = await cacheIssue(backend, repo);
-  if (!issue) return;
-  let remote = await readIssue(backend, repo, issue);
-  for (const { mutation, baseline } of journal) {
-    if (
-      fingerprint(remote) === baseline ||
-      fingerprint(remote) === fingerprint(local)
-    ) {
-      remote = { ...remote, ...local };
-    } else {
-      remote = purgeMutation(remote, mutation);
-    }
-  }
-  const merged = prune(remote);
-  await writeSnapshot(merged);
-  await writeIssue(backend, repo, issue, merged);
-  await unlink(journalPath()!).catch(() => undefined);
+  let snapshot = await readSnapshot();
+  for (const change of journal) snapshot = purgeMutation(snapshot, change);
+  await writeSnapshot(snapshot);
+  const path = journalPath();
+  if (path) await unlink(path).catch(() => undefined);
 };
 
 export const handle = async (
@@ -618,28 +472,14 @@ export const handle = async (
 ): Promise<Result | undefined> => {
   if (isStdin(args) || (!cacheable(args) && !mutation(args))) return undefined;
   const repo = normaliseRepo(process.env.ISSUE_REPOSITORY);
-  if (!process.env.GH_CACHE_ISSUE?.trim() && !repo) return undefined;
-  const issue = await cacheIssue(backend, repo);
-  if (!issue) return undefined;
-  const existing = await readCache();
-  let hasLocal = false;
-  try {
-    hasLocal =
-      !!snapshotPath() && (await readFile(snapshotPath()!, "utf8")) !== "";
-  } catch {
-    hasLocal = false;
-  }
-  const stored = hasLocal ? existing : await readIssue(backend, repo, issue);
-  if (!hasLocal && Object.keys(stored).length)
-    await writeSnapshot(stored).catch(() => undefined);
+  const stored = await readSnapshot();
   const change = mutation(args);
   if (change) {
     const result = await run(backend, args);
     if (!result.status) {
-      await emitJournal(change, stored).catch(() => undefined);
+      await emitJournal(change).catch(() => undefined);
       const updated = applyMutation(stored, change);
-      const pruned = prune(updated);
-      await writeSnapshot(pruned).catch(() => undefined);
+      await writeSnapshot(updated).catch(() => undefined);
     }
     return result;
   }
@@ -655,9 +495,8 @@ export const handle = async (
   if (!result.status) {
     const value = record(result.stdout, result.status);
     if (value) {
-      const updated = prune({ ...stored, [cacheKey]: value });
+      const updated = { ...stored, [cacheKey]: value };
       await writeSnapshot(updated).catch(() => undefined);
-      await writeIssue(backend, repo, issue, updated).catch(() => undefined);
     }
     return result;
   }
@@ -678,7 +517,7 @@ if (process.argv[1]?.endsWith("gh_cli_cache.ts")) {
   const args = JSON.parse(process.env.GH_CACHE_ARGS ?? "[]") as string[];
   try {
     if (process.env.GH_CACHE_FINALIZE === "1") {
-      await finalize(process.env.GH_CACHE_BACKEND ?? "gh");
+      await finalize();
       process.exit(0);
     }
     const result = await handle(args, process.env.GH_CACHE_BACKEND ?? "gh");

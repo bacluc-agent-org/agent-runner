@@ -9,6 +9,8 @@ export type KanbanCandidateStatus =
   | "agent review"
   | "human review";
 
+export type KanbanDispatchKind = "coordinator" | "refiner";
+
 export type KanbanCandidate = {
   id: number | string;
   issueUrl: string;
@@ -17,10 +19,11 @@ export type KanbanCandidate = {
   activeRun?: boolean;
   agentRunning?: boolean;
   reviewDisposition?: ReviewDisposition;
+  dispatchKind?: KanbanDispatchKind;
 };
 
 export type KanbanActionKind =
-  "dispatch-coordinator" | "move-human-review" | "skip";
+  "dispatch-coordinator" | "dispatch-refiner" | "move-human-review" | "skip";
 
 export type KanbanAction = {
   kind: KanbanActionKind;
@@ -37,6 +40,20 @@ const statusOrder: KanbanCandidateStatus[] = [
   "backlog",
   "human review",
 ];
+
+const canonicalIssueUrl =
+  /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/(\d+)$/;
+
+const isValidIdentity = (candidate: KanbanCandidate): boolean => {
+  const match = canonicalIssueUrl.exec(candidate.issueUrl);
+  const id = String(candidate.id);
+  return (
+    match !== null &&
+    Number(id) > 0 &&
+    String(Number(id)) === id &&
+    match[1] === id
+  );
+};
 
 const skip = (candidate: KanbanCandidate, reason: string): KanbanAction => ({
   kind: "skip",
@@ -57,9 +74,20 @@ export function planKanbanQueue(
       index,
       order: statusOrder.indexOf(candidate.status),
     }))
-    .sort((a, b) => a.order - b.order || a.index - b.index);
+    .sort((a, b) => {
+      if (a.order === -1 || b.order === -1) return a.index - b.index;
+      return a.order - b.order || a.index - b.index;
+    });
 
-  for (const { candidate } of ordered) {
+  for (const { candidate, order } of ordered) {
+    if (order === -1) {
+      actions.push(skip(candidate, "unknown status"));
+      continue;
+    }
+    if (!isValidIdentity(candidate)) {
+      actions.push(skip(candidate, "invalid issue identity"));
+      continue;
+    }
     if (candidate.status === "human review") {
       actions.push(skip(candidate, "human review is terminal for this run"));
       continue;
@@ -91,15 +119,25 @@ export function planKanbanQueue(
       actions.push(skip(candidate, "ordinary open-PR deduplication"));
       continue;
     }
+    const dispatchKind = reviewFix
+      ? "coordinator"
+      : (candidate.dispatchKind ?? "coordinator");
     if (dispatches >= Math.max(0, dispatchCap)) {
       actions.push(skip(candidate, "dispatch cap reached"));
       continue;
     }
     actions.push({
-      kind: "dispatch-coordinator",
+      kind:
+        dispatchKind === "refiner"
+          ? "dispatch-refiner"
+          : "dispatch-coordinator",
       id: candidate.id,
       issueUrl: candidate.issueUrl,
-      reason: reviewFix ? "implementable review fix" : "queue candidate",
+      reason: reviewFix
+        ? "implementable review fix"
+        : dispatchKind === "refiner"
+          ? "refiner queue candidate"
+          : "queue candidate",
     });
     dispatches += 1;
   }
@@ -111,15 +149,36 @@ export default tool({
     "Plan safe Kanban coordinator dispatches and status transitions.",
   args: {
     candidates: tool.schema
-      .array(tool.schema.any())
+      .array(
+        tool.schema.object({
+          id: tool.schema.union([
+            tool.schema.number().int().positive(),
+            tool.schema.string().regex(/^\d+$/),
+          ]),
+          issueUrl: tool.schema.string(),
+          status: tool.schema.enum([
+            "backlog",
+            "prioritized",
+            "refined",
+            "in progress",
+            "agent review",
+            "human review",
+          ]),
+          hasOpenPullRequest: tool.schema.boolean().optional(),
+          activeRun: tool.schema.boolean().optional(),
+          agentRunning: tool.schema.boolean().optional(),
+          reviewDisposition: tool.schema
+            .enum(["implementable", "human-only"])
+            .optional(),
+          dispatchKind: tool.schema.enum(["coordinator", "refiner"]).optional(),
+        }),
+      )
       .describe("JSON Kanban candidates"),
     dispatchCap: tool.schema
       .number()
       .describe("Maximum coordinator dispatches"),
   },
   async execute(args) {
-    return JSON.stringify(
-      planKanbanQueue(args.candidates as KanbanCandidate[], args.dispatchCap),
-    );
+    return JSON.stringify(planKanbanQueue(args.candidates, args.dispatchCap));
   },
 });

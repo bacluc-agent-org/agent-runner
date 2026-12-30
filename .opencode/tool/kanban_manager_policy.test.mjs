@@ -71,3 +71,51 @@ test("consumes the dispatch cap while retaining the absolute issue URL", () => {
   assert.equal(actions[0].issueUrl, url);
   assert.equal(actions[1].kind, "skip");
 });
+
+test("fails closed for malformed, relative, and mismatched issue identities", () => {
+  const actions = planKanbanQueue(
+    [
+      issue(10, { issueUrl: "/issues/10" }),
+      issue(11, {
+        issueUrl: "https://github.com/bac-luc/agent-todo/issues/12",
+      }),
+      issue(13, {
+        issueUrl: "https://gitlab.com/bac-luc/agent-todo/issues/13",
+      }),
+    ],
+    3,
+  );
+
+  assert.deepEqual(
+    actions.map(({ kind, reason }) => [kind, reason]),
+    [
+      ["skip", "invalid issue identity"],
+      ["skip", "invalid issue identity"],
+      ["skip", "invalid issue identity"],
+    ],
+  );
+});
+
+test("fails closed for unknown statuses", () => {
+  const actions = planKanbanQueue([issue(14, { status: "unknown" })], 1);
+
+  assert.deepEqual(
+    actions.map(({ kind, reason }) => [kind, reason]),
+    [["skip", "unknown status"]],
+  );
+});
+
+test("shares the cap between refiner and coordinator dispatches", () => {
+  const actions = planKanbanQueue(
+    [issue(15, { dispatchKind: "refiner" }), issue(16)],
+    1,
+  );
+
+  assert.deepEqual(
+    actions.map(({ kind, id }) => [kind, id]),
+    [
+      ["dispatch-refiner", 15],
+      ["skip", 16],
+    ],
+  );
+});

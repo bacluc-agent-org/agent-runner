@@ -335,6 +335,10 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     assert 'Pass these rules verbatim into every subagent prompt' in policy
 
 
+def test_terminal_row_without_result_is_not_pending():
+    assert "| ⚠️ no terminal result |" in upc._row(RUN_URL, "model", "done", "", "")
+
+
 def test_human_feedback_is_checked_before_finishing_progress():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     result = workflow.split('- name: Post run-result comment', 1)[1]

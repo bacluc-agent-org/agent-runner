@@ -24,12 +24,12 @@ def _cell(value: str) -> str:
 
 
 def _row(run_url: str, model: str, summary: str, result: str, failure_reason: str) -> str:
-    """One run row. An empty result is the pending row of a dispatch that is still running."""
+    """One run row with a concrete result when called for terminal reporting."""
     cells = [
         _cell(run_url),
         _cell(model),
         _cell(summary or "run started"),
-        _cell(result or "pending"),
+        _cell(result or "⚠️ no terminal result"),
         _cell(failure_reason),
     ]
     return "| " + " | ".join(cells) + " |"
@@ -180,7 +180,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             lines = (comment.get("body") or "").split("\n")
         upsert_row(
-            lines, _row(args.run_url, args.model, args.run_summary, args.result, args.failure_reason)
+            lines,
+            _row(
+                args.run_url,
+                args.model,
+                args.run_summary,
+                args.result or ("pending" if args.mode == "ensure" else ""),
+                args.failure_reason,
+            ),
         )
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())

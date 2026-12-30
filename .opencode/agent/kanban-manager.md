@@ -41,9 +41,10 @@ default `Status` field unchanged. Re-read the resulting project item state after
 Do not add standing issues or issues that should never be closed.
 Before every project item addition or mutation, verify that the item's canonical content repository, content ID, and URL match the intended issue or pull request; fail closed on any mismatch. After every mutation, re-read the item and verify the canonical identity and requested field or position before continuing.
 
-Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
-`refined`, then `backlog`. `human review` is terminal for this run: inspect it but never
-redispatch it. A `backlog` item may be promoted to `refined` only when its issue body is already
+Process the complete reconciled queue in this order: every `agent review` item, every `in progress`
+item, then `prioritized`, `refined`, and `backlog`. Do not stop the scan after a blocked item or
+after one dispatch. `human review` is terminal for this run: inspect it but never redispatch it.
+A `backlog` item may be promoted to `refined` only when its issue body is already
 refined for implementation. When a top `backlog` or `prioritized` issue is not refined yet, dispatch
 an `issue-refiner` run for it instead of treating it as ineligible. Use
 `gh workflow run opencode.yml -R bacluc-agent-org/agent-runner --ref main` with inputs for
@@ -68,6 +69,14 @@ and linked PRs. Move an item to `human review` only when 2 agents came to the co
 `bacluc/provision-machines`) with green checks, no unanswered review thread, and a review run
 that found no issues.
 An open pull request with failing or missing checks, merge conflicts, unanswered review comments, or an unfinished agent run is not ready for human review; leave the issue and its pull-request item in their current work status and record the exact blocker instead. Never move an issue to `human review` solely because an open pull request blocks dispatch.
+
+For every unanswered maintainer review comment, classify the requested change before choosing an
+action. An implementable request is a concrete code, test, configuration, or documentation change
+that the coordinator can safely make. If there are 2 PR for the same repo and the same issue with more or less the same content, consolidate them with a dispatch.
+Human-only blockers move to `human review`, consume no dispatch, and must not prevent later queue candidates
+from being evaluated. Ordinary open-PR candidates remain deduplicated. Count each newly dispatched
+coordinator or refiner run against the cap, including review-fix dispatches, and continue scanning
+until the cap is consumed or all candidates have an explicit disposition.
 
 When project-v2 ordering is available through the approved guarded path, rank actionable items
 deterministically by urgency, expected value, current state, readiness, age in that order. Use

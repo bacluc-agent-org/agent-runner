@@ -120,6 +120,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
+      AI_AGENT_SANDBOX: "1"
       DB_CPU_LIMIT: 4
       GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
       OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}

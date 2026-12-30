@@ -347,10 +347,11 @@ const emitJournal = async (change: Mutation): Promise<void> => {
   const path = journalPath();
   if (!path) return;
   await mkdir(join(path, ".."), { recursive: true });
+  const { kind, owner, repo, number, comment_id, resource } = change;
   await writeFile(
     path,
     JSON.stringify({
-      mutation: change,
+      mutation: { kind, owner, repo, number, comment_id, resource },
       recorded_at: now(),
     }) + "\n",
     { encoding: "utf8", flag: "a" },
@@ -486,15 +487,15 @@ export const handle = async (
   args: string[],
   backend: string,
 ): Promise<Result | undefined> => {
+  const change = mutation(args);
   if (
     isStdin(args) ||
-    hasHeaderOption(args) ||
-    (!cacheable(args) && !mutation(args))
+    (hasHeaderOption(args) && !change) ||
+    (!cacheable(args) && !change)
   )
     return undefined;
   const repo = normaliseRepo(process.env.ISSUE_REPOSITORY);
   const stored = await readSnapshot();
-  const change = mutation(args);
   if (change) {
     const result = await run(backend, args);
     if (!result.status) {

@@ -312,6 +312,45 @@ class GhCliCacheTest(unittest.TestCase):
         self.assertEqual(read_log(self.log).count(repo_comments), 3)
         self.assertFalse((self.runner_temp / "gh-cli-cache" / "mutations.jsonl").exists())
 
+    def test_header_mutation_seeds_then_finalizes_without_persisting_request_args(self):
+        resource = ["api", "repos/o/r/issues/1", "--jq", ".body"]
+        mutation = [
+            "api", "-X", "PATCH", "repos/o/r/issues/1", "-H", "X-Request-ID: test-request",
+            "-f", "body=updated",
+        ]
+        behavior = {
+            json.dumps(resource): [
+                {"stdout": "old\n", "exit": 0},
+                {"stdout": "fresh\n", "exit": 0},
+            ],
+            json.dumps(mutation): {"stdout": "updated\n", "exit": 0},
+        }
+        self.assertEqual(self.run_handle(resource, behavior).stdout, "old\n")
+
+        updated = self.run_handle(mutation, behavior)
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        self.assertEqual(self.run_handle(resource, behavior).stdout, "updated\n")
+        self.assertEqual(read_log(self.log).count(resource), 1)
+
+        snapshot = self.load_local_cache()
+        self.assertEqual(list(snapshot), [cache_key(resource)])
+        self.assertEqual(snapshot[cache_key(resource)]["stdout"], "updated\n")
+        journal_path = self.runner_temp / "gh-cli-cache" / "mutations.jsonl"
+        journal = [json.loads(line) for line in journal_path.read_text().splitlines()]
+        self.assertEqual(len(journal), 1)
+        self.assertEqual(
+            journal[0]["mutation"],
+            {"kind": "issue_update", "owner": "o", "repo": "r", "number": "1"},
+        )
+        self.assertNotIn("argv", journal[0])
+
+        self.run_finalize()
+
+        self.assertNotIn(cache_key(resource), self.load_local_cache())
+        self.assertFalse(journal_path.exists())
+        self.assertEqual(self.run_handle(resource, behavior).stdout, "fresh\n")
+        self.assertEqual(read_log(self.log).count(resource), 2)
+
     def test_issue_update_does_not_seed_subresources(self):
         body = ["api", "repos/o/r/issues/1", "--jq", ".body"]
         events = ["api", "repos/o/r/issues/1/events", "--jq", ".[0].event"]

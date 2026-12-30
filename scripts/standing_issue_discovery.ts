@@ -74,8 +74,7 @@ if (exact) {
 }
 
 if (!create) {
-  process.stdout.write(`${JSON.stringify({ action: "missing" })}\n`);
-  process.exit(0);
+  fail("Issue with the exact title was not found");
 }
 
 const created = spawnSync(

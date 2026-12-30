@@ -104,9 +104,26 @@ class StandingIssueDiscoveryTest(unittest.TestCase):
 
     def test_missing_exact_match_without_explicit_create_does_not_create(self):
         result, calls = run_helper("Missing", [])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["action"], "missing")
-        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn('"action"', result.stdout + result.stderr)
+        self.assertEqual(
+            calls,
+            [
+                [
+                    "issue",
+                    "list",
+                    "-R",
+                    "example/issues",
+                    "--state",
+                    "open",
+                    "--search",
+                    "Missing in:title",
+                    "--json",
+                    "number,title,labels,url",
+                ]
+            ],
+        )
 
     def test_malformed_or_truncated_discovery_fails_closed(self):
         malformed, malformed_calls = run_helper("Title", [{"number": 1}])

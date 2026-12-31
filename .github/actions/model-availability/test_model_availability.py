@@ -1033,20 +1033,20 @@ class TestMergeResults:
 
     def test_go_usage_limit_wins_over_same_provider_success(self):
         cache = {
-            "opencode-go-openai/model-a": {"ok": True, "checked": "old"},
-            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
-            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+            "custom-provider/model-a": {"ok": True, "checked": "old"},
+            "custom-provider/model-b": {"ok": True, "checked": "old"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
         }
         results = {
-            "opencode-go-openai/model-a": False,
-            "@provider-wide:opencode-go-openai": False,
-            "opencode-go-openai/model-b": True,
+            "custom-provider/model-a": False,
+            "@provider-wide:custom-provider": False,
+            "custom-provider/model-b": True,
         }
 
         assert model_availability.merge_results(cache, results, "now") == {
-            "opencode-go-openai/model-a": {"ok": False, "checked": "now"},
-            "opencode-go-openai/model-b": {"ok": False, "checked": "now"},
-            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+            "custom-provider/model-a": {"ok": False, "checked": "now"},
+            "custom-provider/model-b": {"ok": False, "checked": "now"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
         }
 
     def test_selected_go_usage_limit_provider_is_exact(self, tmp_path):

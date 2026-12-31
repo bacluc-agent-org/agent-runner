@@ -1045,6 +1045,18 @@ class TestMergeResults:
             is None
         )
 
+    def test_selected_go_usage_limit_reads_fatal_metadata_without_provider(self, tmp_path):
+        (tmp_path / "opencode-fatal.json").write_text(
+            '{"reason":"balance","model":"unknown","message":"GoUsageLimitError"}'
+        )
+
+        assert (
+            model_availability.go_usage_limit_provider(
+                "opencode-go-openai/model-a", str(tmp_path)
+            )
+            == "opencode-go-openai"
+        )
+
     def test_ordinary_failure_remains_model_specific(self, tmp_path, monkeypatch):
         class Failure:
             returncode = 1

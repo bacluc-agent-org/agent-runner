@@ -573,7 +573,14 @@ def has_go_usage_limit(candidate: str, work_dir: str) -> bool:
 
 def go_usage_limit_provider(candidate: str, work_dir: str) -> str | None:
     provider = candidate.split("/", 1)[0]
-    if provider.startswith("opencode-go-") and has_go_usage_limit(candidate, work_dir):
+    fatal_path = os.path.join(work_dir, "opencode-fatal.json")
+    try:
+        has_fatal_usage_limit = "GoUsageLimit" in Path(fatal_path).read_text()
+    except OSError:
+        has_fatal_usage_limit = False
+    if provider.startswith("opencode-go-") and (
+        has_go_usage_limit(candidate, work_dir) or has_fatal_usage_limit
+    ):
         return provider
     return None
 

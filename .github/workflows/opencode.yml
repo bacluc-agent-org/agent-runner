@@ -560,6 +560,11 @@ jobs:
           spec = importlib.util.spec_from_file_location("model_availability", path)
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
+          fatal_path = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "opencode-fatal.json")
+          try:
+              os.unlink(fatal_path)
+          except FileNotFoundError:
+              pass
           if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
               provider = module.go_usage_limit_provider(
                   sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")
@@ -709,6 +714,10 @@ jobs:
             fatal_provider=$(jq -r '.provider // empty' "$RUNNER_TEMP/opencode-fatal.json")
             [[ -n "$fatal_provider" && "$fatal_provider" != "unknown" ]] || fatal_provider="${fatal_model%/*}"
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
+            if [[ "$reason" == balance && "$fatal_message" == *GoUsageLimit* && "$SELECTED_MODEL" == opencode-go-*/* ]]; then
+              fatal_provider="${SELECTED_MODEL%%/*}"
+              fatal_provider_wide=true
+            fi
             if [[ "$reason" == "zero_progress" ]]; then
               printf '::error::coordinator zero-progress from model %s: %s\n' "$fatal_model" "${fatal_message:-unknown}"
               failure_mode=timeout

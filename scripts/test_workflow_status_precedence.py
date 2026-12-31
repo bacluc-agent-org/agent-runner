@@ -94,6 +94,82 @@ def _run_fatal_guard(fragment, marker, selected_model="opencode-go-openai/gpt-5"
         return result, output_text
 
 
+def test_selected_model_validation_hands_go_usage_limit_to_fatal_guard():
+    content = OPENCODE_WORKFLOW.read_text()
+    validation_start = content.index("      - name: Validate selected model")
+    validation_end = content.index("\n\n      - name: Run coordinator", validation_start)
+    validation_step = content[validation_start:validation_end]
+    validation_start = validation_step.index("        run: |") + len("        run: |\n")
+    validation = "\n".join(
+        line[10:] if line.startswith("          ") else line
+        for line in validation_step[validation_start:].splitlines()
+    )
+    fatal_start = content.index("      - name: Fatal guard")
+    fatal_end = content.index("\n\n      - name: Update cache on coordinator failure", fatal_start)
+    fatal_guard = content[fatal_start:fatal_end]
+    fatal_guard = fatal_guard[fatal_guard.index("        run: |") + len("        run: |\n") :]
+    fatal_guard = "\n".join(
+        line[10:] if line.startswith("          ") else line
+        for line in fatal_guard.splitlines()
+    )
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        module_path = root / ".github/actions/model-availability/model_availability.py"
+        module_path.parent.mkdir(parents=True)
+        module_path.write_text(
+            (ROOT / ".github/actions/model-availability/model_availability.py").read_text()
+            + "\nprobe_model = lambda model, work_dir: False\n"
+            + "go_usage_limit_provider = lambda model, work_dir: model.split('/', 1)[0]\n"
+        )
+        github_output = root / "validate-output"
+        environment = dict(
+            os.environ,
+            GITHUB_WORKSPACE=str(root),
+            GITHUB_OUTPUT=str(github_output),
+            RUNNER_TEMP=str(root),
+            MODEL="Some-Go-Provider/model-a",
+        )
+        validation_result = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", validation],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        assert validation_result.returncode != 0
+        assert "Selected model is not available: Some-Go-Provider/model-a" in validation_result.stderr
+        assert github_output.read_text().splitlines() == [
+            "go-usage-limit-provider=Some-Go-Provider"
+        ]
+
+        fatal_output = root / "fatal-output"
+        fatal_result = subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", fatal_guard],
+            cwd=ROOT,
+            env=dict(
+                environment,
+                GITHUB_OUTPUT=str(fatal_output),
+                GO_USAGE_LIMIT_PROVIDER="Some-Go-Provider",
+                SELECTED_MODEL="Some-Go-Provider/model-a",
+            ),
+            capture_output=True,
+            text=True,
+        )
+        assert fatal_result.returncode == 0, fatal_result.stderr
+        assert fatal_output.read_text().splitlines() == [
+            "fatal-model=Some-Go-Provider/model-a",
+            "fatal-reason=balance",
+            "fatal-provider=Some-Go-Provider",
+            "fatal-provider-wide=true",
+            "failure_mode=error",
+        ]
+        assert (
+            "::error::OpenCode Go usage limit reached for provider Some-Go-Provider"
+            in fatal_result.stdout
+        )
+
+
 def test_fatal_guard_matches_mixed_case_go_usage_limit_for_selected_provider():
     content = OPENCODE_WORKFLOW.read_text()
     start = content.index('          if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then')

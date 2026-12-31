@@ -739,7 +739,8 @@ jobs:
         if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != '' && steps.fatal-guard.outputs.fatal-reason != 'zero_progress'
         shell: bash
         env:
-          MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
+          FATAL_MODEL: ${{ steps.fatal-guard.outputs.fatal-model }}
+          SELECTED_MODEL: ${{ steps.select-model.outputs.model }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           FATAL_PROVIDER: ${{ steps.fatal-guard.outputs.fatal-provider }}
           FATAL_PROVIDER_WIDE: ${{ steps.fatal-guard.outputs.fatal-provider-wide }}
@@ -747,6 +748,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
+          MODEL="$FATAL_MODEL"
+          if [[ -z "$MODEL" || "$MODEL" == unknown ]]; then
+            MODEL="$SELECTED_MODEL"
+          fi
           cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
           checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]; then

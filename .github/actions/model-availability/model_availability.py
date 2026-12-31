@@ -566,7 +566,7 @@ def has_go_usage_limit(candidate: str, work_dir: str) -> bool:
         work_dir, "model-probes", "probe-" + candidate.replace("/", "-") + ".log"
     )
     try:
-        return "GoUsageLimit" in Path(log_path).read_text()
+        return "gousagelimit" in Path(log_path).read_text().lower()
     except OSError:
         return False
 
@@ -578,9 +578,8 @@ def go_usage_limit_provider(candidate: str, work_dir: str) -> str | None:
         fatal_message = Path(fatal_path).read_text()
     except OSError:
         fatal_message = ""
-    if provider.startswith("opencode-go-") and (
-        has_go_usage_limit(candidate, work_dir)
-        or re.search(r"GoUsageLimit|OpenCode Go .*usage limit", fatal_message, re.IGNORECASE)
+    if has_go_usage_limit(candidate, work_dir) or re.search(
+        r"GoUsageLimit|OpenCode Go .*usage limit", fatal_message, re.IGNORECASE
     ):
         return provider
     return None
@@ -625,9 +624,7 @@ def probe_candidates(candidates: list[str], work_dir: str) -> dict[str, bool]:
             try:
                 success = future.result()
                 results[candidate] = success
-                if not success and candidate.startswith("opencode-go-") and has_go_usage_limit(
-                    candidate, work_dir
-                ):
+                if not success and has_go_usage_limit(candidate, work_dir):
                     results[f"@provider-wide:{candidate.split('/', 1)[0]}"] = False
             except Exception:
                 results[candidate] = False

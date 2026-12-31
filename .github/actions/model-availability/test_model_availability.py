@@ -1009,6 +1009,28 @@ class TestMergeResults:
             "openai/model-d": {"ok": True, "checked": "old"},
         }
 
+    def test_go_usage_limit_marks_any_provider_prefix_unavailable(self, tmp_path, monkeypatch):
+        class Limited:
+            returncode = 1
+            stdout = "gOuSaGeLiMiT"
+            stderr = ""
+
+        monkeypatch.setattr(
+            model_availability, "run_opencode", lambda *args, **kwargs: Limited()
+        )
+        results = model_availability.probe_candidates(["custom-provider/model-a"], str(tmp_path))
+        cache = {
+            "custom-provider/model-a": {"ok": True, "checked": "old"},
+            "custom-provider/model-b": {"ok": True, "checked": "old"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "custom-provider/model-a": {"ok": False, "checked": "now"},
+            "custom-provider/model-b": {"ok": False, "checked": "now"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
+        }
+
     def test_go_usage_limit_wins_over_same_provider_success(self):
         cache = {
             "opencode-go-openai/model-a": {"ok": True, "checked": "old"},
@@ -1038,11 +1060,14 @@ class TestMergeResults:
             )
             == "opencode-go-openai"
         )
+        (log_dir / "probe-other-provider-model-a.log").write_text(
+            "gOuSaGeLiMiT"
+        )
         assert (
             model_availability.go_usage_limit_provider(
-                "opencode-go-openai-2/model-a", str(tmp_path)
+                "other-provider/model-a", str(tmp_path)
             )
-            is None
+            == "other-provider"
         )
 
     def test_selected_go_usage_limit_reads_fatal_metadata_without_provider(self, tmp_path):

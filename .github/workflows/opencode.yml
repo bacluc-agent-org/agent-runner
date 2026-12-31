@@ -714,7 +714,7 @@ jobs:
             fatal_provider=$(jq -r '.provider // empty' "$RUNNER_TEMP/opencode-fatal.json")
             [[ -n "$fatal_provider" && "$fatal_provider" != "unknown" ]] || fatal_provider="${fatal_model%/*}"
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
-            if [[ "$reason" == balance && "$fatal_message" == *GoUsageLimit* && "$SELECTED_MODEL" == opencode-go-*/* ]]; then
+            if [[ "$reason" == balance && ( "$fatal_message" == *GoUsageLimit* || "$fatal_message" == *Go*usage*limit* ) && "$SELECTED_MODEL" == opencode-go-*/* ]]; then
               fatal_provider="${SELECTED_MODEL%%/*}"
               fatal_provider_wide=true
             fi

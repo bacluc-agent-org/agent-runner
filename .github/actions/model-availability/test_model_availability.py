@@ -1047,7 +1047,7 @@ class TestMergeResults:
 
     def test_selected_go_usage_limit_reads_fatal_metadata_without_provider(self, tmp_path):
         (tmp_path / "opencode-fatal.json").write_text(
-            '{"reason":"balance","model":"unknown","message":"GoUsageLimitError"}'
+            '{"reason":"balance","model":"unknown","message":"OpenCode Go weekly usage limit reached"}'
         )
 
         assert (

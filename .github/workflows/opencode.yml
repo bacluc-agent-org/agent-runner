@@ -561,11 +561,12 @@ jobs:
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
           if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
-              if module.has_go_usage_limit(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
-                  provider = sys.argv[1].split("/", 1)[0]
-                  if provider.startswith("opencode-go-"):
-                      with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                          output.write(f"go-usage-limit-provider={provider}\n")
+              provider = module.go_usage_limit_provider(
+                  sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")
+              )
+              if provider:
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                      output.write(f"go-usage-limit-provider={provider}\n")
               raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
           PY
 

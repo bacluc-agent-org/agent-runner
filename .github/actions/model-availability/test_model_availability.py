@@ -1009,6 +1009,42 @@ class TestMergeResults:
             "openai/model-d": {"ok": True, "checked": "old"},
         }
 
+    def test_go_usage_limit_wins_over_same_provider_success(self):
+        cache = {
+            "opencode-go-openai/model-a": {"ok": True, "checked": "old"},
+            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
+            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+        }
+        results = {
+            "opencode-go-openai/model-a": False,
+            "@provider-wide:opencode-go-openai": False,
+            "opencode-go-openai/model-b": True,
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "opencode-go-openai/model-a": {"ok": False, "checked": "now"},
+            "opencode-go-openai/model-b": {"ok": False, "checked": "now"},
+            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+        }
+
+    def test_selected_go_usage_limit_provider_is_exact(self, tmp_path):
+        log_dir = tmp_path / "model-probes"
+        log_dir.mkdir()
+        (log_dir / "probe-opencode-go-openai-model-a.log").write_text("GoUsageLimit")
+
+        assert (
+            model_availability.go_usage_limit_provider(
+                "opencode-go-openai/model-a", str(tmp_path)
+            )
+            == "opencode-go-openai"
+        )
+        assert (
+            model_availability.go_usage_limit_provider(
+                "opencode-go-openai-2/model-a", str(tmp_path)
+            )
+            is None
+        )
+
     def test_ordinary_failure_remains_model_specific(self, tmp_path, monkeypatch):
         class Failure:
             returncode = 1

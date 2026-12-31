@@ -571,6 +571,13 @@ def has_go_usage_limit(candidate: str, work_dir: str) -> bool:
         return False
 
 
+def go_usage_limit_provider(candidate: str, work_dir: str) -> str | None:
+    provider = candidate.split("/", 1)[0]
+    if provider.startswith("opencode-go-") and has_go_usage_limit(candidate, work_dir):
+        return provider
+    return None
+
+
 def probe_model(
     candidate: str, work_dir: str, timeout: int = PROBE_TIMEOUT_SECONDS
 ) -> bool:
@@ -626,13 +633,13 @@ def merge_results(cache: dict, results: dict[str, bool], checked: str) -> dict:
         for candidate in results
         if candidate.startswith("@provider-wide:")
     }
-    for candidate in merged:
-        if candidate.split("/", 1)[0] in unavailable_providers:
-            merged[candidate] = {"ok": False, "checked": checked}
     for candidate, ok in results.items():
         if candidate.startswith("@provider-wide:"):
             continue
         merged[candidate] = {"ok": ok, "checked": checked}
+    for candidate in merged:
+        if candidate.split("/", 1)[0] in unavailable_providers:
+            merged[candidate] = {"ok": False, "checked": checked}
     return merged
 
 

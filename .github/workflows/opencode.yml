@@ -544,6 +544,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Validate selected model
+        id: validate-selected-model
         if: steps.select-model.outcome == 'success'
         shell: bash
         env:
@@ -560,6 +561,11 @@ jobs:
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
           if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
+              if module.has_go_usage_limit(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
+                  provider = sys.argv[1].split("/", 1)[0]
+                  if provider.startswith("opencode-go-"):
+                      with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                          output.write(f"go-usage-limit-provider={provider}\n")
               raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
           PY
 
@@ -679,7 +685,22 @@ jobs:
         id: fatal-guard
         if: always() && steps.select-model.outcome == 'success'
         shell: bash
+        env:
+          GO_USAGE_LIMIT_PROVIDER: ${{ steps.validate-selected-model.outputs.go-usage-limit-provider }}
+          SELECTED_MODEL: ${{ steps.select-model.outputs.model }}
         run: |
+          if [[ -n "$GO_USAGE_LIMIT_PROVIDER" ]]; then
+            {
+              echo "fatal-model=$SELECTED_MODEL"
+              echo "fatal-reason=balance"
+              echo "fatal-provider=$GO_USAGE_LIMIT_PROVIDER"
+              echo "fatal-provider-wide=true"
+              echo "failure_mode=error"
+            } >> "$GITHUB_OUTPUT"
+            printf '::error::OpenCode Go usage limit reached for provider %s\n' \
+              "$GO_USAGE_LIMIT_PROVIDER"
+            exit 0
+          fi
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")

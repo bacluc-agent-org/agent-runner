@@ -561,6 +561,16 @@ def _write_probe_log(log_path: str, content: str) -> None:
         pass
 
 
+def has_go_usage_limit(candidate: str, work_dir: str) -> bool:
+    log_path = os.path.join(
+        work_dir, "model-probes", "probe-" + candidate.replace("/", "-") + ".log"
+    )
+    try:
+        return "GoUsageLimit" in Path(log_path).read_text()
+    except OSError:
+        return False
+
+
 def probe_model(
     candidate: str, work_dir: str, timeout: int = PROBE_TIMEOUT_SECONDS
 ) -> bool:
@@ -598,7 +608,12 @@ def probe_candidates(candidates: list[str], work_dir: str) -> dict[str, bool]:
         for future in concurrent.futures.as_completed(futures):
             candidate = futures[future]
             try:
-                results[candidate] = future.result()
+                success = future.result()
+                results[candidate] = success
+                if not success and candidate.startswith("opencode-go-") and has_go_usage_limit(
+                    candidate, work_dir
+                ):
+                    results[f"@provider-wide:{candidate.split('/', 1)[0]}"] = False
             except Exception:
                 results[candidate] = False
     return results
@@ -606,7 +621,17 @@ def probe_candidates(candidates: list[str], work_dir: str) -> dict[str, bool]:
 
 def merge_results(cache: dict, results: dict[str, bool], checked: str) -> dict:
     merged = dict(cache)
+    unavailable_providers = {
+        candidate.removeprefix("@provider-wide:")
+        for candidate in results
+        if candidate.startswith("@provider-wide:")
+    }
+    for candidate in merged:
+        if candidate.split("/", 1)[0] in unavailable_providers:
+            merged[candidate] = {"ok": False, "checked": checked}
     for candidate, ok in results.items():
+        if candidate.startswith("@provider-wide:"):
+            continue
         merged[candidate] = {"ok": ok, "checked": checked}
     return merged
 

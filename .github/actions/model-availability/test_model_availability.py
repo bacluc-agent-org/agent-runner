@@ -983,6 +983,54 @@ class TestMergeResults:
             "opencode-go-openai/glm-5.2": {"ok": True, "checked": "2026-09-06T12:00:00Z"},
         }
 
+    def test_go_usage_limit_marks_only_exact_provider_unavailable(self, tmp_path, monkeypatch):
+        class Limited:
+            returncode = 1
+            stdout = "GoUsageLimit"
+            stderr = ""
+
+        monkeypatch.setattr(
+            model_availability, "run_opencode", lambda *args, **kwargs: Limited()
+        )
+        results = model_availability.probe_candidates(
+            ["opencode-go-openai/model-a"], str(tmp_path)
+        )
+        cache = {
+            "opencode-go-openai/model-a": {"ok": True, "checked": "old"},
+            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
+            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+            "openai/model-d": {"ok": True, "checked": "old"},
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "opencode-go-openai/model-a": {"ok": False, "checked": "now"},
+            "opencode-go-openai/model-b": {"ok": False, "checked": "now"},
+            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+            "openai/model-d": {"ok": True, "checked": "old"},
+        }
+
+    def test_ordinary_failure_remains_model_specific(self, tmp_path, monkeypatch):
+        class Failure:
+            returncode = 1
+            stdout = "model unavailable"
+            stderr = ""
+
+        monkeypatch.setattr(
+            model_availability, "run_opencode", lambda *args, **kwargs: Failure()
+        )
+        results = model_availability.probe_candidates(
+            ["opencode-go-openai/model-a"], str(tmp_path)
+        )
+        cache = {
+            "opencode-go-openai/model-a": {"ok": True, "checked": "old"},
+            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "opencode-go-openai/model-a": {"ok": False, "checked": "now"},
+            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
+        }
+
 
 class TestAvailableModels:
     def test_stale_positive_is_not_available(self):

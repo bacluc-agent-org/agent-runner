@@ -561,6 +561,30 @@ def _write_probe_log(log_path: str, content: str) -> None:
         pass
 
 
+def has_go_usage_limit(candidate: str, work_dir: str) -> bool:
+    log_path = os.path.join(
+        work_dir, "model-probes", "probe-" + candidate.replace("/", "-") + ".log"
+    )
+    try:
+        return "gousagelimit" in Path(log_path).read_text().lower()
+    except OSError:
+        return False
+
+
+def go_usage_limit_provider(candidate: str, work_dir: str) -> str | None:
+    provider = candidate.split("/", 1)[0]
+    fatal_path = os.path.join(work_dir, "opencode-fatal.json")
+    try:
+        fatal_message = Path(fatal_path).read_text()
+    except OSError:
+        fatal_message = ""
+    if has_go_usage_limit(candidate, work_dir) or re.search(
+        r"GoUsageLimit|OpenCode Go .*usage limit", fatal_message, re.IGNORECASE
+    ):
+        return provider
+    return None
+
+
 def probe_model(
     candidate: str, work_dir: str, timeout: int = PROBE_TIMEOUT_SECONDS
 ) -> bool:
@@ -598,7 +622,10 @@ def probe_candidates(candidates: list[str], work_dir: str) -> dict[str, bool]:
         for future in concurrent.futures.as_completed(futures):
             candidate = futures[future]
             try:
-                results[candidate] = future.result()
+                success = future.result()
+                results[candidate] = success
+                if not success and has_go_usage_limit(candidate, work_dir):
+                    results[f"@provider-wide:{candidate.split('/', 1)[0]}"] = False
             except Exception:
                 results[candidate] = False
     return results
@@ -606,8 +633,18 @@ def probe_candidates(candidates: list[str], work_dir: str) -> dict[str, bool]:
 
 def merge_results(cache: dict, results: dict[str, bool], checked: str) -> dict:
     merged = dict(cache)
+    unavailable_providers = {
+        candidate.removeprefix("@provider-wide:")
+        for candidate in results
+        if candidate.startswith("@provider-wide:")
+    }
     for candidate, ok in results.items():
+        if candidate.startswith("@provider-wide:"):
+            continue
         merged[candidate] = {"ok": ok, "checked": checked}
+    for candidate in merged:
+        if candidate.split("/", 1)[0] in unavailable_providers:
+            merged[candidate] = {"ok": False, "checked": checked}
     return merged
 
 

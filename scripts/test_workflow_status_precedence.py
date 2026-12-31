@@ -73,7 +73,7 @@ def _run_fragment(fragment, command_status, tee_status, command_output=""):
         return result, output_text
 
 
-def _run_fatal_guard(fragment, marker):
+def _run_fatal_guard(fragment, marker, selected_model="opencode-go-openai/gpt-5"):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "opencode-fatal.json").write_text(json.dumps(marker))
@@ -85,12 +85,52 @@ def _run_fatal_guard(fragment, marker):
                 os.environ,
                 RUNNER_TEMP=str(root),
                 GITHUB_OUTPUT=str(github_output),
+                SELECTED_MODEL=selected_model,
             ),
             capture_output=True,
             text=True,
         )
         output_text = github_output.read_text() if github_output.exists() else ""
         return result, output_text
+
+
+def test_fatal_guard_matches_mixed_case_go_usage_limit_for_selected_provider():
+    content = OPENCODE_WORKFLOW.read_text()
+    start = content.index('          if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then')
+    end = content.index("\n\n      - name: Update cache on coordinator failure", start)
+    fragment = content[start:end]
+
+    result, outputs = _run_fatal_guard(
+        fragment,
+        {
+            "reason": "balance",
+            "model": "external-provider/model-a",
+            "provider": "unknown",
+            "message": "OpenCode Go weekly Usage Limit reached",
+        },
+        selected_model="external-provider/model-a",
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = outputs.splitlines()
+    assert "fatal-provider=external-provider" in lines
+    assert "fatal-provider-wide=true" in lines
+
+    result, outputs = _run_fatal_guard(
+        fragment,
+        {
+            "reason": "balance",
+            "model": "external-provider/model-a",
+            "provider": "unknown",
+            "message": "Insufficient balance",
+        },
+        selected_model="external-provider/model-a",
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = outputs.splitlines()
+    assert "fatal-provider=external-provider" in lines
+    assert "fatal-provider-wide=false" in lines
 
 
 def test_fatal_guard_maps_zero_progress_to_timeout_and_falls_back_to_model_prefix():

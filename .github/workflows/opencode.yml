@@ -544,6 +544,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Validate selected model
+        id: validate-selected-model
         if: steps.select-model.outcome == 'success'
         shell: bash
         env:
@@ -559,7 +560,18 @@ jobs:
           spec = importlib.util.spec_from_file_location("model_availability", path)
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
+          fatal_path = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "opencode-fatal.json")
+          try:
+              os.unlink(fatal_path)
+          except FileNotFoundError:
+              pass
           if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
+              provider = module.go_usage_limit_provider(
+                  sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")
+              )
+              if provider:
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                      output.write(f"go-usage-limit-provider={provider}\n")
               raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
           PY
 
@@ -679,7 +691,22 @@ jobs:
         id: fatal-guard
         if: always() && steps.select-model.outcome == 'success'
         shell: bash
+        env:
+          GO_USAGE_LIMIT_PROVIDER: ${{ steps.validate-selected-model.outputs.go-usage-limit-provider }}
+          SELECTED_MODEL: ${{ steps.select-model.outputs.model }}
         run: |
+          if [[ -n "$GO_USAGE_LIMIT_PROVIDER" ]]; then
+            {
+              echo "fatal-model=$SELECTED_MODEL"
+              echo "fatal-reason=balance"
+              echo "fatal-provider=$GO_USAGE_LIMIT_PROVIDER"
+              echo "fatal-provider-wide=true"
+              echo "failure_mode=error"
+            } >> "$GITHUB_OUTPUT"
+            printf '::error::OpenCode Go usage limit reached for provider %s\n' \
+              "$GO_USAGE_LIMIT_PROVIDER"
+            exit 0
+          fi
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
@@ -687,6 +714,11 @@ jobs:
             fatal_provider=$(jq -r '.provider // empty' "$RUNNER_TEMP/opencode-fatal.json")
             [[ -n "$fatal_provider" && "$fatal_provider" != "unknown" ]] || fatal_provider="${fatal_model%/*}"
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
+            fatal_message_lower=${fatal_message,,}
+            if [[ "$reason" == balance && ( "$fatal_message_lower" == *gousagelimit* || "$fatal_message_lower" == *go*usage*limit* ) && "$SELECTED_MODEL" == */* ]]; then
+              fatal_provider="${SELECTED_MODEL%%/*}"
+              fatal_provider_wide=true
+            fi
             if [[ "$reason" == "zero_progress" ]]; then
               printf '::error::coordinator zero-progress from model %s: %s\n' "$fatal_model" "${fatal_message:-unknown}"
               failure_mode=timeout

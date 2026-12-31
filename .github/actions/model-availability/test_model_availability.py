@@ -983,6 +983,127 @@ class TestMergeResults:
             "opencode-go-openai/glm-5.2": {"ok": True, "checked": "2026-09-06T12:00:00Z"},
         }
 
+    def test_go_usage_limit_marks_only_exact_provider_unavailable(self, tmp_path, monkeypatch):
+        class Limited:
+            returncode = 1
+            stdout = "GoUsageLimit"
+            stderr = ""
+
+        monkeypatch.setattr(
+            model_availability, "run_opencode", lambda *args, **kwargs: Limited()
+        )
+        results = model_availability.probe_candidates(
+            ["opencode-go-openai/model-a"], str(tmp_path)
+        )
+        cache = {
+            "opencode-go-openai/model-a": {"ok": True, "checked": "old"},
+            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
+            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+            "openai/model-d": {"ok": True, "checked": "old"},
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "opencode-go-openai/model-a": {"ok": False, "checked": "now"},
+            "opencode-go-openai/model-b": {"ok": False, "checked": "now"},
+            "opencode-go-openai-2/model-c": {"ok": True, "checked": "old"},
+            "openai/model-d": {"ok": True, "checked": "old"},
+        }
+
+    def test_go_usage_limit_marks_any_provider_prefix_unavailable(self, tmp_path, monkeypatch):
+        class Limited:
+            returncode = 1
+            stdout = "gOuSaGeLiMiT"
+            stderr = ""
+
+        monkeypatch.setattr(
+            model_availability, "run_opencode", lambda *args, **kwargs: Limited()
+        )
+        results = model_availability.probe_candidates(["custom-provider/model-a"], str(tmp_path))
+        cache = {
+            "custom-provider/model-a": {"ok": True, "checked": "old"},
+            "custom-provider/model-b": {"ok": True, "checked": "old"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "custom-provider/model-a": {"ok": False, "checked": "now"},
+            "custom-provider/model-b": {"ok": False, "checked": "now"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
+        }
+
+    def test_go_usage_limit_wins_over_same_provider_success(self):
+        cache = {
+            "custom-provider/model-a": {"ok": True, "checked": "old"},
+            "custom-provider/model-b": {"ok": True, "checked": "old"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
+        }
+        results = {
+            "custom-provider/model-a": False,
+            "@provider-wide:custom-provider": False,
+            "custom-provider/model-b": True,
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "custom-provider/model-a": {"ok": False, "checked": "now"},
+            "custom-provider/model-b": {"ok": False, "checked": "now"},
+            "custom-provider-extra/model-c": {"ok": True, "checked": "old"},
+        }
+
+    def test_selected_go_usage_limit_provider_is_exact(self, tmp_path):
+        log_dir = tmp_path / "model-probes"
+        log_dir.mkdir()
+        (log_dir / "probe-opencode-go-openai-model-a.log").write_text("GoUsageLimit")
+
+        assert (
+            model_availability.go_usage_limit_provider(
+                "opencode-go-openai/model-a", str(tmp_path)
+            )
+            == "opencode-go-openai"
+        )
+        (log_dir / "probe-other-provider-model-a.log").write_text(
+            "gOuSaGeLiMiT"
+        )
+        assert (
+            model_availability.go_usage_limit_provider(
+                "other-provider/model-a", str(tmp_path)
+            )
+            == "other-provider"
+        )
+
+    def test_selected_go_usage_limit_reads_fatal_metadata_without_provider(self, tmp_path):
+        (tmp_path / "opencode-fatal.json").write_text(
+            '{"reason":"balance","model":"unknown","message":"OpenCode Go weekly usage limit reached"}'
+        )
+
+        assert (
+            model_availability.go_usage_limit_provider(
+                "opencode-go-openai/model-a", str(tmp_path)
+            )
+            == "opencode-go-openai"
+        )
+
+    def test_ordinary_failure_remains_model_specific(self, tmp_path, monkeypatch):
+        class Failure:
+            returncode = 1
+            stdout = "model unavailable"
+            stderr = ""
+
+        monkeypatch.setattr(
+            model_availability, "run_opencode", lambda *args, **kwargs: Failure()
+        )
+        results = model_availability.probe_candidates(
+            ["opencode-go-openai/model-a"], str(tmp_path)
+        )
+        cache = {
+            "opencode-go-openai/model-a": {"ok": True, "checked": "old"},
+            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
+        }
+
+        assert model_availability.merge_results(cache, results, "now") == {
+            "opencode-go-openai/model-a": {"ok": False, "checked": "now"},
+            "opencode-go-openai/model-b": {"ok": True, "checked": "old"},
+        }
+
 
 class TestAvailableModels:
     def test_stale_positive_is_not_available(self):

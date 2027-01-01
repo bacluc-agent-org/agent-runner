@@ -420,9 +420,12 @@ jobs:
               printf '::warning::model discovery log capture failed (tee exit %s); falling back to the verified model %q\n' "$discovery_tee_status" "$fallback_model"
               model="$fallback_model"
             else
-              model="$({ grep -oE 'coordinator: [^,[:space:]]+' "$discovery_output" || true; } | tail -n 1 | cut -d' ' -f2-)"
-              if [[ -z "$model" && -s "$discovery_output" ]]; then
-                model="$(grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.:-]+' "$discovery_output" | tail -n 1 || true)"
+              model=""
+              if [[ "$(wc -l < "$discovery_output")" -eq 1 ]]; then
+                model="$(sed -n '1p' "$discovery_output")"
+                if [[ ! "$model" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+$ ]]; then
+                  model=""
+                fi
               fi
               if [[ -z "$model" ]] || ! grep -Fxq "$model" "$available_models_file" || grep -Eq "$deny_re" <<<"$model"; then
                 printf 'Model discovery returned no usable available model; falling back to the verified model %q.\n' "$fallback_model"
@@ -869,6 +872,11 @@ jobs:
             fatal_provider=$(jq -r '.provider // empty' "$RUNNER_TEMP/opencode-fatal.json")
             [[ -n "$fatal_provider" && "$fatal_provider" != "unknown" ]] || fatal_provider="${fatal_model%/*}"
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
+            fatal_message_lower=${fatal_message,,}
+            if [[ "$reason" == balance && ( "$fatal_message_lower" == *gousagelimit* || "$fatal_message_lower" == *go*usage*limit* ) && "${SELECTED_MODEL:-}" == */* ]]; then
+              fatal_provider="${SELECTED_MODEL%%/*}"
+              fatal_provider_wide=true
+            fi
             if [[ "$reason" == "zero_progress" ]]; then
               printf '::error::coordinator zero-progress from model %s: %s\n' "$fatal_model" "${fatal_message:-unknown}"
               failure_mode=timeout

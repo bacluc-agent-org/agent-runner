@@ -1836,9 +1836,6 @@ class TestMainDiscoveryTimeout:
 
 class TestRefineIssuesExitCode:
     WORKFLOW = Path(__file__).parents[3] / ".github/workflows/refine-issues.yml"
-    pytestmark = pytest.mark.skipif(
-        not WORKFLOW.exists(), reason="refine workflow is not present"
-    )
 
     def test_openai_selection_uses_deny_filtered_models(self):
         content = self.WORKFLOW.read_text()
@@ -1877,9 +1874,6 @@ class TestRefineIssuesExitCode:
 
 class TestRefineIssuesNoCandidates:
     WORKFLOW = Path(__file__).parents[3] / ".github/workflows/refine-issues.yml"
-    pytestmark = pytest.mark.skipif(
-        not WORKFLOW.exists(), reason="refine workflow is not present"
-    )
 
     @classmethod
     def _no_candidates_block(cls):
@@ -1924,6 +1918,7 @@ class TestRefineIssuesNoCandidates:
 class TestWorkflowOpenRouterSelection:
     WORKFLOWS = [
         ".github/workflows/opencode.yml",
+        ".github/workflows/refine-issues.yml",
     ]
 
     def test_workflows_select_openrouter_and_exclude_weak_free_models(self):

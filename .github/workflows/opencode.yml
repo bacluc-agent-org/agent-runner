@@ -624,7 +624,16 @@ jobs:
           done
           mapfile -t matches < <(sort -t $'\t' -k1,1 -k2,2n -u "$matches_file")
           { echo "pr_lines<<EOF"; for match in "${matches[@]}"; do IFS=$'\t' read -r _ _ match_url match_head <<<"$match"; printf '%s\n' "- $match_url (branch $match_head)"; done; echo "EOF"; } >> "$GITHUB_OUTPUT"
-          is_approved_target() { local repo="$1" target_name="${GITHUB_REPOSITORY#*/}"; [[ "$repo" == "$GITHUB_REPOSITORY" || "$repo" == "bacluc-agent/$target_name" ]]; }
+          is_approved_target() {
+            local repo="$1" target_owner="${GITHUB_REPOSITORY%%/*}" target_name="${GITHUB_REPOSITORY#*/}"
+            if [[ "${repo,,}" == "${GITHUB_REPOSITORY,,}" ]]; then
+              case "${target_owner,,}" in
+                bacluc|bacluc-agent|bacluc-agent-org) return 0 ;;
+                *) return 1 ;;
+              esac
+            fi
+            [[ "${repo,,}" == "bacluc-agent/${target_name,,}" ]]
+          }
           if [[ "$lookup_failed" == false ]]; then
             reusable_matches=()
             for match in "${matches[@]}"; do IFS=$'\t' read -r match_repo _ _ _ <<<"$match"; is_approved_target "$match_repo" && reusable_matches+=("$match"); done
@@ -649,11 +658,17 @@ jobs:
           SELECTED_HEAD: ${{ steps.open_prs.outputs.selected_head }}
         run: |
           set -Eeuo pipefail
+          target_owner="${GITHUB_REPOSITORY%%/*}"
           target_name="${GITHUB_REPOSITORY#*/}"
-          [[ "$SELECTED_REPOSITORY" == "$GITHUB_REPOSITORY" || "$SELECTED_REPOSITORY" == "bacluc-agent/$target_name" ]] || {
+          if [[ "${SELECTED_REPOSITORY,,}" == "${GITHUB_REPOSITORY,,}" ]]; then
+            case "${target_owner,,}" in
+              bacluc|bacluc-agent|bacluc-agent-org) ;;
+              *) printf 'Refusing to check out outsider upstream %s; use bacluc-agent/%s.\n' "$SELECTED_REPOSITORY" "$target_name" >&2; exit 1 ;;
+            esac
+          elif [[ "${SELECTED_REPOSITORY,,}" != "bacluc-agent/${target_name,,}" ]]; then
             printf 'Refusing to check out unapproved repository %s (target is %s).\n' "$SELECTED_REPOSITORY" "$GITHUB_REPOSITORY" >&2
             exit 1
-          }
+          fi
           [[ "$SELECTED_HEAD" != *$'\n'* && "$SELECTED_HEAD" != *$'\r'* ]] || exit 1
           git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${SELECTED_REPOSITORY}.git"
           git fetch --no-tags origin "$SELECTED_HEAD"
@@ -1008,11 +1023,22 @@ jobs:
            [[ -d "$repo_dir/.git" ]] || { printf 'Target repository checkout is missing: %s\n' "$repo_dir" >&2; exit 1; }
            remote_url=$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)
            repo_slug=$(printf '%s' "$remote_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
-           expected_repo="${SELECTED_REPOSITORY:-$GITHUB_REPOSITORY}"
-           [[ "$repo_slug" == "$expected_repo" ]] || {
-             printf 'Refusing to reconcile unvalidated repository %s (expected %s)\n' "$repo_slug" "$expected_repo" >&2
-             exit 1
-           }
+            expected_repo="${SELECTED_REPOSITORY:-$GITHUB_REPOSITORY}"
+            target_owner="${GITHUB_REPOSITORY%%/*}"
+            target_name="${GITHUB_REPOSITORY#*/}"
+            if [[ "${repo_slug,,}" == "${GITHUB_REPOSITORY,,}" ]]; then
+              case "${target_owner,,}" in
+                bacluc|bacluc-agent|bacluc-agent-org) ;;
+                *) printf 'Refusing to reconcile outsider upstream %s; use bacluc-agent/%s\n' "$repo_slug" "$target_name" >&2; exit 1 ;;
+              esac
+            elif [[ "${repo_slug,,}" != "bacluc-agent/${target_name,,}" ]]; then
+              printf 'Refusing to reconcile unapproved repository %s (target is %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
+              exit 1
+            fi
+            [[ "${repo_slug,,}" == "${expected_repo,,}" ]] || {
+              printf 'Refusing to reconcile unvalidated repository %s (expected %s)\n' "$repo_slug" "$expected_repo" >&2
+              exit 1
+            }
              issue_url="https://github.com/$ISSUE_REPOSITORY/issues/$ISSUE_NUMBER"
              run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
              current_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
@@ -1020,7 +1046,7 @@ jobs:
               jq -cn --arg branch "$current_branch" --arg repository "$GITHUB_REPOSITORY" --arg issue "$ISSUE_NUMBER" --arg run "$GITHUB_RUN_ID" \
                 '{kind:"work",branch:$branch,repository:$repository,issue_number:$issue,run_id:$run,attribution:"run"}' >> "$records_file"
             fi
-            gh pr list -R "$GITHUB_REPOSITORY" --state open --json url,headRefName,body 2>/dev/null |
+             gh pr list -R "$repo_slug" --state open --json url,headRefName,body 2>/dev/null |
               jq -r --arg issue "$issue_url" --arg run "$run_url" \
                 '.[] | select((.body // "") | contains($issue) or contains($run)) | {url:.url,branch:.headRefName,attribution:(if (.body // "") | contains($run) then "run" else "issue" end)}' |
               while IFS= read -r record; do
@@ -1081,8 +1107,15 @@ jobs:
           open_pr_reuse="${OPEN_PRS_REUSE:-}"
           current_branch=""
           is_reusable_branch() {
-            local repo="$1" branch="$2" target_name="${GITHUB_REPOSITORY#*/}"
-            [[ "$repo" == "$GITHUB_REPOSITORY" || "$repo" == "bacluc-agent/$target_name" ]] || return 1
+            local repo="$1" branch="$2" target_owner="${GITHUB_REPOSITORY%%/*}" target_name="${GITHUB_REPOSITORY#*/}"
+            if [[ "${repo,,}" == "${GITHUB_REPOSITORY,,}" ]]; then
+              case "${target_owner,,}" in
+                bacluc|bacluc-agent|bacluc-agent-org) ;;
+                *) return 1 ;;
+              esac
+            elif [[ "${repo,,}" != "bacluc-agent/${target_name,,}" ]]; then
+              return 1
+            fi
             grep -Fxq -- "${repo}"$'\t'"${branch}" <<< "$open_pr_reuse"
           }
 
@@ -1092,11 +1125,17 @@ jobs:
           push_url=$(git -C "$repo_dir" config --get remote.origin.pushurl 2>/dev/null || true)
           push_url="${push_url:-$remote_url}"
           repo_slug=$(printf '%s' "$push_url" | sed -E 's#^.*github\.com[:/]+##; s#\.git$##')
-          target_name="${GITHUB_REPOSITORY#*/}"
-          [[ "$repo_slug" == "$GITHUB_REPOSITORY" || "$repo_slug" == "bacluc-agent/$target_name" ]] || {
-            printf 'Refusing to push unapproved repository %s (target is %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
-            exit 1
-          }
+           target_owner="${GITHUB_REPOSITORY%%/*}"
+           target_name="${GITHUB_REPOSITORY#*/}"
+           if [[ "${repo_slug,,}" == "${GITHUB_REPOSITORY,,}" ]]; then
+             case "${target_owner,,}" in
+               bacluc|bacluc-agent|bacluc-agent-org) ;;
+               *) printf 'Refusing to push outsider upstream %s; use bacluc-agent/%s\n' "$repo_slug" "$target_name" >&2; exit 1 ;;
+             esac
+           elif [[ "${repo_slug,,}" != "bacluc-agent/${target_name,,}" ]]; then
+             printf 'Refusing to push unapproved repository %s (target is %s)\n' "$repo_slug" "$GITHUB_REPOSITORY" >&2
+             exit 1
+           fi
           if [[ -n "${SELECTED_REPOSITORY:-}" && "$repo_slug" != "$SELECTED_REPOSITORY" ]]; then
             printf 'Refusing to push a repository different from the selected checkout: %s (expected %s)\n' "$repo_slug" "$SELECTED_REPOSITORY" >&2
             exit 1

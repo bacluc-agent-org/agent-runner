@@ -101,7 +101,7 @@ exit 0
 """
 
 
-def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
+def _run(fragment, gh_stdout="", gh_status=0, extra_env=None, fake_git=False):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         bin_dir = root / "bin"
@@ -109,6 +109,10 @@ def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
         shim = bin_dir / "gh"
         shim.write_text(GH_SHIM)
         shim.chmod(0o755)
+        if fake_git:
+            git_shim = bin_dir / "git"
+            git_shim.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$GIT_CALLS\"\n")
+            git_shim.chmod(0o755)
         github_output = root / "github-output"
         scripts_dir = root / "agent-runner" / "scripts"
         scripts_dir.mkdir(parents=True)
@@ -129,6 +133,7 @@ def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
             GITHUB_RUN_ID="12345",
             PROMPT="",
             GH_LABELS_FILE=str(root / "labels"),
+            GIT_CALLS=str(root / "git-calls"),
         )
         environment.update(extra_env or {})
         result = subprocess.run(
@@ -140,7 +145,11 @@ def _run(fragment, gh_stdout="", gh_status=0, extra_env=None):
         )
         calls_file = Path(environment["GH_CALLS"])
         outputs = github_output.read_text() if github_output.exists() else ""
-        return result, outputs, calls_file.read_text() if calls_file.exists() else ""
+        calls = calls_file.read_text() if calls_file.exists() else ""
+        git_calls = root / "git-calls"
+        if git_calls.exists():
+            calls += git_calls.read_text()
+        return result, outputs, calls
 
 
 def _multiline_output(outputs, name):
@@ -172,7 +181,14 @@ PR_FIXTURES = [
 ]
 
 
-def _run_push_step(branch=None, detached=False, repositories=None, fail_first_push=False, open_pr_reuse=""):
+def _run_push_step(
+    branch=None,
+    detached=False,
+    repositories=None,
+    fail_first_push=False,
+    open_pr_reuse="",
+    github_repository=None,
+):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         repositories = repositories or [("workspace", branch, f"https://github.com/{GITHUB_REPOSITORY}.git")]
@@ -238,7 +254,7 @@ exec {shutil.which('git')} \"$@\"
             "GITHUB_WORKSPACE": str(root),
             "GITHUB_RUN_ID": "12345",
             "OPEN_PRS_REUSE": open_pr_reuse,
-            "GITHUB_REPOSITORY": target_slug or GITHUB_REPOSITORY,
+            "GITHUB_REPOSITORY": github_repository or target_slug or GITHUB_REPOSITORY,
         }
         environment.update(extra_env)
         result, outputs, _ = _run(_step_body("Ensure work is pushed"), extra_env=environment)
@@ -311,6 +327,29 @@ def test_push_step_reuses_only_allowlisted_repo_branch_pairs():
         else:
             assert "agent-run/99-12345" in pushed
             assert "branch_name=agent-run/99-12345" in outputs
+
+
+def test_push_step_rejects_outsider_upstream_for_outsider_target():
+    result, _, _, _ = _run_push_step(
+        branch="feature/issue-99",
+        repositories=[("workspace", "feature/issue-99", "https://github.com/example/target-repo.git")],
+        open_pr_reuse="example/target-repo\tfeature/issue-99",
+        github_repository="example/target-repo",
+    )
+    assert result.returncode != 0
+    assert "Refusing to push outsider upstream" in result.stderr
+
+
+def test_push_step_accepts_derived_bacluc_agent_fork_for_outsider_target():
+    result, outputs, pushed, _ = _run_push_step(
+        branch="feature/issue-99",
+        repositories=[("workspace", "feature/issue-99", "https://github.com/bacluc-agent/target-repo.git")],
+        open_pr_reuse="bacluc-agent/target-repo\tfeature/issue-99",
+        github_repository="example/target-repo",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "feature/issue-99" in pushed
+    assert "branch_name=feature/issue-99" in outputs
 
 
 def test_push_step_uses_generated_branch_for_main_and_detached_work():
@@ -572,6 +611,51 @@ def test_outsider_match_is_injected_but_never_reused():
     assert outsider["url"] in _multiline_output(outputs, "pr_lines")
     assert _multiline_output(outputs, "pr_reuse") == ""
     assert "selected_repository=" not in outputs
+
+
+def test_outsider_upstream_is_rejected_when_it_is_the_target_repository():
+    outsider = _pr(42, "issue-99-outsider", "fix outsider")
+    outsider["url"] = "https://github.com/example/target-repo/pull/42"
+    result, outputs, _ = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={
+            "GITHUB_REPOSITORY": "example/target-repo",
+            "GH_ISSUE_BODY": "Track example/target-repo#99",
+            "GH_PR_JSON_BY_REPO": json.dumps({"example/target-repo": [outsider]}),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert outsider["url"] in _multiline_output(outputs, "pr_lines")
+    assert _multiline_output(outputs, "pr_reuse") == ""
+    assert "selected_repository=" not in outputs
+
+
+def test_checkout_rejects_outsider_upstream():
+    result, _, _ = _run(
+        _step_body("Check out selected open PR"),
+        extra_env={
+            "GITHUB_REPOSITORY": "example/target-repo",
+            "SELECTED_REPOSITORY": "example/target-repo",
+            "SELECTED_HEAD": "issue-99-outsider",
+        },
+    )
+    assert result.returncode != 0
+    assert "Refusing to check out outsider upstream" in result.stderr
+
+
+def test_checkout_accepts_derived_bacluc_agent_fork_for_outsider_target():
+    result, _, calls = _run(
+        _step_body("Check out selected open PR"),
+        extra_env={
+            "GITHUB_REPOSITORY": "example/target-repo",
+            "SELECTED_REPOSITORY": "bacluc-agent/target-repo",
+            "SELECTED_HEAD": "issue-99-fork",
+        },
+        fake_git=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "fetch --no-tags origin issue-99-fork" in calls
+    assert "checkout -B issue-99-fork FETCH_HEAD" in calls
 
 
 def test_allowed_match_wins_over_outsider_match():

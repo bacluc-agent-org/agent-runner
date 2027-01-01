@@ -235,7 +235,8 @@ def test_fallback_push_is_limited_to_validated_target_repository():
     push = workflow = WORKFLOW.read_text()
     push = workflow[workflow.index("- name: Ensure work is pushed") : workflow.index("- name: Emit loop-termination metrics")]
     assert 'repo_dir="$GITHUB_WORKSPACE"' in push
-    assert 'repo_slug" == "$GITHUB_REPOSITORY"' in push
+    assert 'repo_slug,,}" == "${GITHUB_REPOSITORY,,}"' in push
+    assert "Refusing to push outsider upstream" in push
     assert 'git -C "$repo_dir" config --get remote.origin.url' in push
     assert 'find "$GITHUB_WORKSPACE"' not in push
     assert 'git push -u origin' in push
@@ -248,6 +249,7 @@ def test_reconciliation_uses_target_repository_and_only_target_checkout():
     assert 'python3 - "$GITHUB_REPOSITORY" "$ISSUE_NUMBER"' in reconciliation
     assert 'repo_dir="$GITHUB_WORKSPACE"' in reconciliation
     assert 'expected_repo="${SELECTED_REPOSITORY:-$GITHUB_REPOSITORY}"' in reconciliation
+    assert "Refusing to reconcile outsider upstream" in reconciliation
     assert 'find "$GITHUB_WORKSPACE"' not in reconciliation
 
 

@@ -1834,91 +1834,9 @@ class TestMainDiscoveryTimeout:
         assert available_block == "opencode/a-free"
 
 
-class TestRefineIssuesExitCode:
-    WORKFLOW = Path(__file__).parents[3] / ".github/workflows/refine-issues.yml"
-
-    def test_openai_selection_uses_deny_filtered_models(self):
-        content = self.WORKFLOW.read_text()
-        assignment = "mapfile -t openai_models < <(grep -E '^openai/' \"$available_models_file\" | grep -Ev -f scripts/model-deny-list.txt"
-        assert assignment in content
-        loop_start = content.index("for candidate in \\")
-        loop_end = content.index("done", loop_start)
-        assert '"${openai_models[@]}"' in content[loop_start:loop_end]
-
-    @classmethod
-    def _completion_tail(cls):
-        lines = cls.WORKFLOW.read_text().splitlines()
-        index = next(
-            i
-            for i, line in enumerate(lines)
-            if line.strip().startswith("printf '\\nRefinement complete:")
-        )
-        return "\n".join(lines[index : index + 2])
-
-    @staticmethod
-    def _run(tail, refined, failed):
-        return subprocess.run(
-            ["bash", "-c", f"refined={refined}\nfailed={failed}\n{tail}"],
-            capture_output=True,
-            text=True,
-        )
-
-    def test_all_refinements_failed_fails_the_step(self):
-        result = self._run(self._completion_tail(), 0, 3)
-        assert result.returncode == 1
-        assert "0 refined, 3 failed" in result.stdout
-
-    def test_partial_success_still_succeeds(self):
-        assert self._run(self._completion_tail(), 1, 2).returncode == 0
-
-
-class TestRefineIssuesNoCandidates:
-    WORKFLOW = Path(__file__).parents[3] / ".github/workflows/refine-issues.yml"
-
-    @classmethod
-    def _no_candidates_block(cls):
-        lines = cls.WORKFLOW.read_text().splitlines()
-        start = next(
-            i
-            for i, line in enumerate(lines)
-            if line.strip() == 'if [[ ! -s "$candidates" ]]; then'
-        )
-        end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "fi")
-        return "\n".join(lines[start : end + 1])
-
-    def test_no_candidates_exits_zero_before_the_guard(self, tmp_path):
-        search_json = tmp_path / "candidates.json"
-        search_json.write_text("[]")
-        candidates = tmp_path / "candidate-numbers.txt"
-        block = self._no_candidates_block()
-        script = (
-            f"search_json={str(search_json)!r}\n"
-            f"candidates={str(candidates)!r}\n"
-            "jq -r '.[].number | tostring' \"$search_json\" > \"$candidates\"\n"
-            f"{block}\n"
-            # canary: the block's own `exit 0` must stop the script before the guard
-            "printf 'GUARD-REACHED\\n'\n"
-        )
-        result = subprocess.run(
-            ["bash", "-Eeuo", "pipefail", "-c", script],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0
-        assert "No unrefined open issues; nothing to do." in result.stdout
-        assert "GUARD-REACHED" not in result.stdout
-
-    def test_no_candidates_exit_precedes_the_guard(self):
-        content = self.WORKFLOW.read_text()
-        assert content.index("No unrefined open issues; nothing to do.") < content.index(
-            "(( refined > 0 )) || exit 1"
-        )
-
-
 class TestWorkflowOpenRouterSelection:
     WORKFLOWS = [
         ".github/workflows/opencode.yml",
-        ".github/workflows/refine-issues.yml",
     ]
 
     def test_workflows_select_openrouter_and_exclude_weak_free_models(self):

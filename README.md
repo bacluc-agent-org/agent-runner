@@ -6,6 +6,10 @@ it and replies to follow-up comments on the issue. A branch and pull request
 follow when the work changes code; a no-code-change task delivers its result
 on the issue instead.
 
+## Refine workflow smoke test
+
+The refine workflow was verified end-to-end.
+
 ## How it works: two repositories
 
 The system is split across two public repositories:

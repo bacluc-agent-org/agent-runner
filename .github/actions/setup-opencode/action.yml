@@ -205,8 +205,12 @@ runs:
       if: always()
       shell: bash
       run: |
+        stop_token="$(openssl rand -hex 32)"
+        : "${stop_token:?stop-commands fence token generation failed}"
+        printf '::stop-commands::%s\n' "$stop_token"
         if [[ -s "$RUNNER_TEMP/openai-oauth-proxy.log" ]]; then
           cat "$RUNNER_TEMP/openai-oauth-proxy.log"
         else
           printf 'No OpenAI OAuth proxy log was produced\n'
         fi
+        printf '::%s::\n' "$stop_token"

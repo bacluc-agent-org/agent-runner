@@ -1,5 +1,6 @@
 import { tool } from "@opencode-ai/plugin";
 import { writeFileSync, appendFileSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 
 export interface LoopMetrics {
   steps: number;
@@ -54,6 +55,20 @@ export function emitMetrics(
   return { summary: table, artifact: artifactFile };
 }
 
+function resolveOutputPath(path: string, base: string, name: string): string {
+  const resolvedBase = resolve(base);
+  const resolvedPath = resolve(resolvedBase, path);
+  const relativePath = relative(resolvedBase, resolvedPath);
+  if (
+    isAbsolute(relativePath) ||
+    relativePath === ".." ||
+    relativePath.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`)
+  ) {
+    throw new Error(`${name} must be inside the worktree: ${path}`);
+  }
+  return resolvedPath;
+}
+
 export default tool({
   description:
     "Emit loop-termination metrics (step count, token cost, convergence rate, failure mode) to GITHUB_STEP_SUMMARY and loop-metrics.json artifact.",
@@ -92,7 +107,16 @@ export default tool({
       mode,
       args.tokenEstimate,
     );
-    const result = emitMetrics(metrics, args.summaryPath, args.artifactPath);
+    const base = context.worktree ?? context.directory;
+    const summaryPath =
+      args.summaryPath === undefined
+        ? undefined
+        : resolveOutputPath(args.summaryPath, base, "summaryPath");
+    const artifactPath =
+      args.artifactPath === undefined
+        ? undefined
+        : resolveOutputPath(args.artifactPath, base, "artifactPath");
+    const result = emitMetrics(metrics, summaryPath, artifactPath);
     return `Metrics emitted: ${JSON.stringify(metrics)}\nSummary: ${result.summary}\nArtifact: ${result.artifact}`;
   },
 });

@@ -193,7 +193,7 @@ Set these in Settings → Secrets and variables → Actions → Variables:
 | `PROJECT_OWNER`                  | GitHub account (organization or user) that owns the organization projects managed by the Kanban and standing-issue managers                | `github.repository_owner`           |
 | `KANBAN_PROJECT_NUMBER`          | Organization project number for the implementation Kanban manager                                                                          | unset (Kanban manager skips work)   |
 | `STANDING_PROJECT_NUMBER`        | Organization project number for the standing-issues manager                                                                                | unset (standing manager skips work) |
-| `MAX_AGENT_DISPATCHES`           | Maximum new coordinator dispatches per project-manager run                                                                                 | `5`                                 |
+| `MAX_AGENT_DISPATCHES`           | Maximum total coordinator and refiner dispatches counted per project-manager run                                                           | `5`                                 |
 
 ### Project manager configuration
 
@@ -201,8 +201,9 @@ The `kanban-manager` and `standing-issue-manager` workflows run hourly and can
 also be started manually. Set `KANBAN_PROJECT_NUMBER` and
 `STANDING_PROJECT_NUMBER` to the pre-provisioned organization project numbers,
 and set `PROJECT_OWNER` to the account that owns them (defaults to
-`github.repository_owner`). Set `MAX_AGENT_DISPATCHES` to cap each run (the
-default is 5). The workflows use `BACLUC_AGENT_GITHUB_TOKEN`,
+`github.repository_owner`). Set `MAX_AGENT_DISPATCHES` to cap total
+coordinator and refiner dispatches counted in each run (the
+default is 5), counting already-running runs when a manager tops up to the cap. The workflows use `BACLUC_AGENT_GITHUB_TOKEN`,
 which must be allowed to read and edit organization projects as well as issues,
 pull requests, and workflow dispatches.
 

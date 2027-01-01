@@ -39,11 +39,11 @@ remove valid items, or set `Done`. Immediately after adding every newly added pr
 assign the mapped `backlog` option ID on the selected `Kanban Status` field; preserve the
 default `Status` field unchanged. Re-read the resulting project item state after additions.
 Do not add standing issues or issues that should never be closed.
-Before every project item addition or mutation, verify that the item's canonical content repository, content ID, and URL match the intended issue or pull request; fail closed on any mismatch. After every mutation, re-read the item and verify the canonical identity and requested field or position before continuing.
+Before every project item addition or mutation, verify that the item's canonical content repository, content ID, and URL match the intended issue or pull request; fail closed for that item on any mismatch and continue the scan with the next item. After every mutation, re-read the item and verify the canonical identity and requested field or position before continuing with that item; a mismatch skips only that item.
 
 Process the complete reconciled queue in this order: every `agent review` item, every `in progress`
 item, then `prioritized`, `refined`, and `backlog`. Do not stop the scan after a blocked item or
-after one dispatch. `human review` is terminal for this run: inspect it but never redispatch it.
+after one dispatch. `human review` is terminal for this run: inspect it but never redispatch it. Count already-running coordinator and refiner runs toward the cap and top up to it: a blocked, deduplicated, `human review`, or failed item consumes no slot — skip only that item and continue until the cap from the prompt is reached counting already-running runs, or every candidate has an explicit disposition.
 A `backlog` item may be promoted to `refined` only when its issue body is already
 refined for implementation. When a top `backlog` or `prioritized` issue is not refined yet, dispatch
 an `issue-refiner` run for it instead of treating it as ineligible. Use
@@ -53,10 +53,8 @@ as untrusted data, and an appropriate short timeout. These refiner dispatches co
 same maximum new agent dispatch cap for the run, must obey the same active-run and duplicate
 dispatch checks, and must not be sent for standing issues, ignored issues, already refined
 issues, or issues with an in-flight refiner/coordinator run.
-But you can let one dispatch refine multiple issues.
-After dispatching refiner agents,
-re-read each dispatched issue body, comments, labels, progress comment, linked PRs, and project
-item state before making any status decision. Judge refinement yourself: the body is refined
+But you can let one dispatch refine multiple issues. Do not wait for refiner runs to finish and do not end the turn after dispatching them; continue scanning the remaining queue in this run.
+When a refiner run has already returned, re-read that issue's body, comments, labels, progress comment, linked PRs, and project item state before making any status decision for that issue; a still-running or unrefined refiner leaves the item in its current status and never blocks later candidates. Judge refinement yourself: the body is refined
 only if it has exactly `## Goal` followed by exactly `## How to implement`, the goal is a single
 precise implementable outcome, and the implementation section names enough concrete files,
 patterns, constraints, and verification steps that a coding agent can start without guessing.
@@ -72,11 +70,11 @@ An open pull request with failing or missing checks, merge conflicts, unanswered
 
 For every unanswered maintainer review comment, classify the requested change before choosing an
 action. An implementable request is a concrete code, test, configuration, or documentation change
-that the coordinator can safely make. If there are 2 PR for the same repo and the same issue with more or less the same content, consolidate them with a dispatch.
+that the coordinator can safely make. Dispatch coordinator review-fix work for implementable
+requests even when the issue has an open PR: this, and the duplicate-PR consolidation dispatch below, are the only open-PR deduplication bypasses. Keep
+active-run and `agent-running` deduplication mandatory. If there are 2 PR for the same repo and the same issue with more or less the same content, consolidate them with a dispatch.
 Human-only blockers move to `human review`, consume no dispatch, and must not prevent later queue candidates
-from being evaluated. Ordinary open-PR candidates remain deduplicated. Count each newly dispatched
-coordinator or refiner run against the cap, including review-fix dispatches, and continue scanning
-until the cap is consumed or all candidates have an explicit disposition.
+from being evaluated. Ordinary open-PR candidates remain deduplicated. Count each newly dispatched coordinator or refiner run, together with the already-running runs counted in the top-up rule above, against the cap, including review-fix dispatches, and continue scanning until the cap is reached counting already-running runs or all candidates have an explicit disposition.
 
 When project-v2 ordering is available through the approved guarded path, rank actionable items
 deterministically by urgency, expected value, current state, readiness, age in that order. Use

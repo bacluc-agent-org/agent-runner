@@ -32,7 +32,7 @@ def test_run_result_replies_only_to_newer_human_feedback():
             env={'feedback': feedback}, capture_output=True, text=True, check=True,
         )
         if feedback == '2026-09-26T20:00:01Z':
-            assert result.stdout.endswith('> Please retry\n')
+            assert result.stdout.endswith('> Please retry\n\nThanks for the feedback — picking it up.\n')
         else:
             assert result.stdout == '', feedback
 

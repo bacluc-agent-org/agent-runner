@@ -48,41 +48,51 @@ def upsert_row(lines: list[str], row: str) -> None:
     while end < len(lines) and lines[end].startswith("|"):
         end += 1
     run_url = _cell(row.removeprefix("| ").split(" | ")[0])
-    for index in range(start, end):
-        if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url:
-            lines[index] = row
-            return
+    matches = [
+        index
+        for index in range(start, end)
+        if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url
+    ]
+    if matches:
+        lines[matches[0]] = row
+        for index in reversed(matches[1:]):
+            del lines[index]
+        return
     lines.insert(end, row)
 
 
 def set_open_pr(lines: list[str], pr_urls: list[str]) -> None:
     """Replace the whole '### Open PR' section with one bare pull request URL per line."""
-    if not pr_urls:
-        return
     start = lines.index("### Open PR")
     end = next(
         (i for i in range(start + 1, len(lines)) if lines[i].startswith("### ")),
         len(lines),
     )
-    lines[start + 1 : end] = ["", *pr_urls, ""]
+    values = pr_urls or ["none - this run pushed no pull request"]
+    lines[start + 1 : end] = ["", *values, ""]
 
 
 def authenticated_login() -> str:
     return run_gh("api", "user", "--jq", ".login").strip()
 
 
-def find_comment(issue: str, repo: str) -> dict | None:
+def list_comments(issue: str, repo: str) -> list[dict]:
+    comments = json.loads(
+        run_gh("api", "--paginate", f"repos/{repo}/issues/{issue}/comments?per_page=100")
+    )
+    if comments and isinstance(comments[0], list):
+        comments = [comment for page in comments for comment in page]
+    return comments
+
+
+def find_comment(issue: str, repo: str, comments: list[dict] | None = None) -> dict | None:
     """The newest marker comment of the authenticated user, or None.
 
     gh merges the paginated pages into one array; older versions print one array per
     page, so flatten that shape too. A foreign marker comment is never ours to edit.
     """
     login = authenticated_login()
-    comments = json.loads(
-        run_gh("api", "--paginate", f"repos/{repo}/issues/{issue}/comments?per_page=100")
-    )
-    if comments and isinstance(comments[0], list):
-        comments = [comment for page in comments for comment in page]
+    comments = list_comments(issue, repo) if comments is None else comments
     return max(
         (
             comment
@@ -90,13 +100,35 @@ def find_comment(issue: str, repo: str) -> dict | None:
             if (comment.get("user") or {}).get("login") == login
             and MARKER in (comment.get("body") or "")
         ),
-        key=lambda comment: comment["created_at"],
+        key=lambda comment: (comment.get("created_at", ""), int(comment.get("id", 0))),
         default=None,
     )
 
 
-def send_comment(repo: str, issue: str, body: str, comment_id: str | None) -> dict:
-    """Create (POST) or replace (PATCH) the comment body from a temp file.
+def seed_comment(repo: str, issue: str, body: str) -> dict:
+    """Create the initial canonical comment from the repository template."""
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".md", encoding="utf-8", newline="", delete=False
+    ) as handle:
+        handle.write(body)
+        path = handle.name
+    try:
+        return json.loads(
+            run_gh(
+                "api",
+                "-X",
+                "POST",
+                f"repos/{repo}/issues/{issue}/comments",
+                "-F",
+                f"body=@{path}",
+            )
+        )
+    finally:
+        os.unlink(path)
+
+
+def send_comment(repo: str, issue: str, body: str, comment_id: str) -> dict:
+    """Replace the canonical comment body from a temp file.
 
     -F, not -f: -f is --raw-field and would send the literal '@<file>' string, which
     replaces the comment body with that text.
@@ -113,20 +145,14 @@ def send_comment(repo: str, issue: str, body: str, comment_id: str | None) -> di
                 f"warning: comment body is {size} bytes, over the {BODY_LIMIT} byte limit",
                 file=sys.stderr,
             )
-        if comment_id:
-            return json.loads(
-                run_gh(
-                    "api",
-                    "-X",
-                    "PATCH",
-                    f"repos/{repo}/issues/comments/{comment_id}",
-                    "-F",
-                    f"body=@{path}",
-                )
-            )
         return json.loads(
             run_gh(
-                "api", "-X", "POST", f"repos/{repo}/issues/{issue}/comments", "-F", f"body=@{path}"
+                "api",
+                "-X",
+                "PATCH",
+                f"repos/{repo}/issues/comments/{comment_id}",
+                "-F",
+                f"body=@{path}",
             )
         )
     finally:
@@ -166,27 +192,39 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        comment = find_comment(args.issue, args.repo)
-        if args.mode == "ensure" and comment is not None:
-            write_outputs(args.github_output, comment)
-            return 0
+        comments = list_comments(args.issue, args.repo)
+        comment = find_comment(args.issue, args.repo, comments)
         if comment is None:
-            lines = template
-            if args.mode == "finish":
+            if args.mode != "ensure":
                 print(
-                    "warning: no progress comment found; creating it from the template",
+                    f"warning: no owned {MARKER} comment found; finish mode will not create one",
                     file=sys.stderr,
                 )
-        else:
-            lines = (comment.get("body") or "").split("\n")
+                return 1
+            if any(MARKER in (candidate.get("body") or "") for candidate in comments):
+                print(
+                    f"warning: an unowned {MARKER} comment exists; refusing to create a duplicate",
+                    file=sys.stderr,
+                )
+                return 1
+            if comments:
+                print(
+                    f"warning: issue already has comments but no owned {MARKER}; refusing to seed",
+                    file=sys.stderr,
+                )
+                return 1
+            comment = seed_comment(args.repo, args.issue, "\n".join(template))
+        lines = (comment.get("body") or "").split("\n")
         upsert_row(
             lines, _row(args.run_url, args.model, args.run_summary, args.result, args.failure_reason)
         )
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())
-        comment = send_comment(
-            args.repo, args.issue, "\n".join(lines), str(comment["id"]) if comment else None
-        )
+        body = "\n".join(lines)
+        if comment is not None and body == (comment.get("body") or ""):
+            write_outputs(args.github_output, comment)
+            return 0
+        comment = send_comment(args.repo, args.issue, body, str(comment["id"]))
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

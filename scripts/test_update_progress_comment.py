@@ -67,12 +67,15 @@ class FakeGh:
         self.login = login
         self.calls = []
         self.written = []
+        self.pagination_shape = "array"
 
     def __call__(self, *args):
         self.calls.append(args)
         if args[:2] == ("api", "user"):
             return self.login + "\n"
         if args[0] == "api" and args[1] == "--paginate" and args[2].startswith("repos/"):
+            if self.pagination_shape == "pages":
+                return json.dumps([self.comments[:1], self.comments[1:]]) + "\n"
             return json.dumps(self.comments) + "\n"
         if args[:3] == ("api", "-X", "POST") and args[3].endswith("/comments"):
             body = self._body(args)
@@ -196,6 +199,28 @@ class TestFinish:
         ]
         assert "comment_id=333" in output.read_text()
 
+    def test_ensure_seeds_missing_canonical_comment_and_updates_it(self, fake_gh):
+        gh = fake_gh()
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        assert [call[:4] for call in gh.mutating_calls] == [
+            ("api", "-X", "POST", f"repos/{REPO}/issues/287/comments"),
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/1"),
+        ]
+        assert len(gh.comments) == 1
+        assert gh.comments[0]["body"].startswith(f"{upc.MARKER}\n")
+        assert RUN_URL in gh.comments[0]["body"]
+        assert len(gh.written) == 2
+
+    def test_finish_never_seeds_missing_canonical_comment(self, fake_gh, capsys):
+        gh = fake_gh()
+
+        assert upc.main(_argv("--mode", "finish")) == 1
+
+        assert gh.mutating_calls == []
+        assert "finish mode will not create one" in capsys.readouterr().err
+
     def test_sets_open_pr_section_for_every_pr(self, fake_gh):
         gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
 
@@ -218,38 +243,22 @@ class TestFinish:
         assert section.strip().split("\n") == [FORK_PR_URL, PR_URL]
         assert "the workflow replaces this line" not in body
 
-    def test_keeps_placeholder_when_no_pr_url(self, fake_gh):
+    def test_reports_no_pr_when_no_pr_url(self, fake_gh):
         gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
 
         assert upc.main(_argv("--result", "✅ completed", "--pr-url", "", "--mode", "finish")) == 0
 
         body = gh.written[0]
-        assert (
-            "the workflow replaces this line"
-            in body.split("### Open PR\n")[1].split("\n### ")[0]
-        )
+        assert body.split("### Open PR\n")[1].split("\n### ")[0].strip() == "none - this run pushed no pull request"
 
-    def test_creates_comment_when_missing(self, fake_gh):
+    def test_finish_does_not_create_comment_when_missing(self, fake_gh, capsys):
         gh = fake_gh(
             [_comment(999, "unrelated", login="someone-else", created_at="2026-09-27T00:00:00Z")]
         )
 
-        assert (
-            upc.main(_argv("--result", "⚠️ failed (coordinator exit failure)", "--mode", "finish"))
-            == 0
-        )
-
-        body = gh.written[0]
-        assert body.split("\n")[0] == "<!-- agent-progress -->"
-        assert [_cells(row) for row in _rows(body)] == [
-            [
-                RUN_URL,
-                "opencode/big-pickle",
-                "run started",
-                "⚠️ failed (coordinator exit failure)",
-                "",
-            ]
-        ]
+        assert upc.main(_argv("--result", "⚠️ failed (coordinator exit failure)", "--mode", "finish")) == 1
+        assert gh.mutating_calls == []
+        assert "finish mode will not create one" in capsys.readouterr().err
 
 
 class TestEnsure:
@@ -268,11 +277,14 @@ class TestEnsure:
 
         assert [call[:4] for call in gh.mutating_calls] == [
             ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333")
-        ]
+        ] * 2
         assert len(_rows(mine["body"])) == 1
 
     def test_never_duplicates_an_existing_marker_comment(self, fake_gh, tmp_path):
-        mine = _comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))
+        mine = _comment(
+            333,
+            _body_with_rows(f"| {OLD_URL} | opencode/big-pickle | no branch | ✅ completed |  |"),
+        )
         foreign = _comment(
             111,
             "<!-- agent-progress -->\n\nnot mine",
@@ -287,22 +299,95 @@ class TestEnsure:
 
         assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 0
 
-        assert gh.written == []
+        assert [call[:4] for call in gh.mutating_calls] == [
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333")
+        ]
         assert len(gh.list_calls) == 1
+        body = gh.written[0]
+        assert _without_rows(body) == _without_rows(mine["body"])
+        assert [_cells(row) for row in _rows(body)] == [
+            [OLD_URL, "opencode/big-pickle", "no branch", "✅ completed", ""],
+            [RUN_URL, "opencode/big-pickle", "run started", "pending", ""],
+        ]
+        assert len(gh.comments) == 3
         assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
 
-    def test_creates_from_template_when_no_marker_comment(self, fake_gh, tmp_path):
-        gh = fake_gh([_comment(999, "unrelated", login="someone-else")])
+    def test_pending_row_of_the_same_run_is_replaced_not_duplicated(self, fake_gh):
+        mine = _comment(
+            333,
+            _body_with_rows(f"| {RUN_URL} | opencode/older-model | run started | pending |  |"),
+        )
+        gh = fake_gh([mine])
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        assert [call[2] for call in gh.mutating_calls] == ["PATCH"]
+        rows = [_cells(row) for row in _rows(gh.written[0])]
+        assert [row[0] for row in rows] == [RUN_URL]
+        assert rows[0] == [RUN_URL, "opencode/big-pickle", "run started", "pending", ""]
+
+    def test_empty_model_ensure_row_is_replaced_by_the_finish_step(self, fake_gh):
+        gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
+        args = ["--issue", "287", "--repo", REPO, "--run-url", RUN_URL]
+
+        assert upc.main([*args, "--model", "", "--mode", "ensure"]) == 0
+        assert [_cells(row) for row in _rows(gh.written[0])] == [
+            [RUN_URL, "", "run started", "pending", ""]
+        ]
+
+        assert (
+            upc.main([*args, "--model", "opencode/big-pickle", "--result", "✅ completed", "--mode", "finish"])
+            == 0
+        )
+        assert [_cells(row) for row in _rows(gh.written[-1])] == [
+            [RUN_URL, "opencode/big-pickle", "run started", "✅ completed", ""]
+        ]
+
+    def test_writes_nothing_when_the_run_row_is_already_recorded(self, fake_gh, tmp_path):
+        mine = _comment(
+            333,
+            _body_with_rows(upc._row(RUN_URL, "opencode/big-pickle", "", "", "")),
+        )
+        gh = fake_gh([mine])
         output = tmp_path / "github-output.txt"
 
         assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 0
 
-        assert len(gh.mutating_calls) == 1
-        assert gh.mutating_calls[0][:3] == ("api", "-X", "POST")
-        assert [_cells(row) for row in _rows(gh.written[0])] == [
-            [RUN_URL, "opencode/big-pickle", "run started", "pending", ""]
-        ]
-        assert "comment_id=1000" in output.read_text()
+        assert gh.mutating_calls == []
+        assert gh.written == []
+        assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
+
+    def test_does_not_post_when_no_owned_marker_comment(self, fake_gh, tmp_path):
+        gh = fake_gh([_comment(999, "unrelated", login="someone-else")])
+        output = tmp_path / "github-output.txt"
+
+        assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 1
+
+        assert gh.mutating_calls == []
+        assert not output.exists()
+
+    def test_pagination_uses_newest_owned_marker_and_excludes_foreign_marker(self, fake_gh):
+        older = _comment(333, upc.TEMPLATE.read_text(encoding="utf-8"), created_at="2026-09-26T20:00:00Z")
+        newer = _comment(444, upc.TEMPLATE.read_text(encoding="utf-8"), created_at="2026-09-27T20:00:00Z")
+        foreign = _comment(555, upc.TEMPLATE.read_text(encoding="utf-8"), login="someone-else", created_at="2026-09-28T20:00:00Z")
+        gh = fake_gh([older, newer, foreign])
+        gh.pagination_shape = "pages"
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        assert gh.mutating_calls[0][3] == f"repos/{REPO}/issues/comments/444"
+        assert all("555" not in call for call in gh.mutating_calls)
+
+    def test_updates_use_file_form_field(self, fake_gh):
+        mine = _comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))
+        gh = fake_gh([mine])
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        patch = gh.mutating_calls[0]
+        assert "-F" in patch
+        assert any(argument.startswith("body=@") for argument in patch)
+        assert "-f" not in patch
 
 
 class TestErrors:

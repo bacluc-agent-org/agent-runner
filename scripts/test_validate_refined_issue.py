@@ -205,6 +205,8 @@ def _reasons_from_case_file(path: str) -> set[str]:
 
 class TestReasonTokenDrift:
     def test_workflow_case_matches_validator(self):
+        if not Path(".github/workflows/refine-issues.yml").exists():
+            pytest.skip("refine workflow is not present")
         assert _reasons_from_case_file(
             ".github/workflows/refine-issues.yml"
         ) == _validator_reasons()

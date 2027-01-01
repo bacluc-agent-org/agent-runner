@@ -15,6 +15,7 @@ def test_status_classification_prefers_exit_code_over_durable_evidence():
     assert reconcile_runner.classify(124, True) == "timeout"
     assert reconcile_runner.classify(143, True) == "external-shutdown"
     assert reconcile_runner.classify(2, True) == "genuine-failure"
+    assert reconcile_runner.classify(1, True, True) == "dispatch-failure"
 
 
 def test_initial_progress_comment_is_not_durable_evidence():
@@ -46,6 +47,7 @@ def test_reconcile_reuses_existing_branch_and_does_not_retry():
     )
     assert result == {
         "status": "completed-with-warning",
+        "exit_status": 1,
         "branch": "feature",
         "retry": False,
         "preserve": True,
@@ -172,6 +174,7 @@ def test_reconcile_uses_fallback_only_without_durable_work():
     result = reconcile_runner.reconcile(1, {}, "agent-run/299-123")
     assert result == {
         "status": "genuine-failure",
+        "exit_status": 1,
         "branch": "agent-run/299-123",
         "retry": True,
         "preserve": False,
@@ -187,6 +190,19 @@ def test_cli_emits_json():
         text=True,
     )
     assert json.loads(completed.stdout)["status"] == "external-shutdown"
+    assert json.loads(completed.stdout)["exit_status"] == 143
+
+
+def test_nonzero_exit_status_is_preserved_when_durable_work_is_reused():
+    result = reconcile_runner.reconcile(7, {"pr_records": []}, "agent-run/1-2")
+    assert result["exit_status"] == 7
+
+
+def test_dispatch_failure_has_distinct_terminal_classification():
+    result = reconcile_runner.reconcile(1, {}, "agent-run/1-2", dispatch_failed=True)
+    assert result["status"] == "dispatch-failure"
+    assert result["exit_status"] == 1
+    assert result["retry"] is True
 
 
 def test_cli_treats_empty_or_malformed_evidence_as_no_durable_work():
@@ -200,6 +216,7 @@ def test_cli_treats_empty_or_malformed_evidence_as_no_durable_work():
         )
         assert json.loads(completed.stdout) == {
             "status": "genuine-failure",
+            "exit_status": 1,
             "branch": "agent-run/1-2",
             "retry": True,
             "preserve": False,
@@ -214,6 +231,7 @@ def test_malformed_record_fields_are_no_durable_work():
             "agent-run/1-2",
         ) == {
             "status": "genuine-failure",
+            "exit_status": 1,
             "branch": "agent-run/1-2",
             "retry": True,
             "preserve": False,

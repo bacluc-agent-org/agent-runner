@@ -843,6 +843,7 @@ jobs:
           ISSUE_NUMBER: ${{ steps.target-issue.outputs.issue_number }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
+          DISPATCH_FAILED: ${{ steps.select-model.outcome != 'success' }}
           COORDINATOR_STARTED_AT: ${{ steps.coordinator.outputs.coordinator_started_at }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
@@ -905,9 +906,11 @@ jobs:
           PY
           )
           result=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \
-            --status "$COORDINATOR_STATUS" --evidence "$evidence" --fallback-branch "$fallback_branch")
+            --status "$COORDINATOR_STATUS" --evidence "$evidence" --fallback-branch "$fallback_branch" \
+            $([[ "$DISPATCH_FAILED" == true ]] && printf '%s' '--dispatch-failed'))
           {
             echo "status=$(jq -r .status <<<"$result")"
+            echo "exit_status=$(jq -r .exit_status <<<"$result")"
             echo "branch=$(jq -r .branch <<<"$result")"
             echo "preserve=$(jq -r .preserve <<<"$result")"
           } >> "$GITHUB_OUTPUT"
@@ -1020,6 +1023,7 @@ jobs:
           COORDINATOR_OUTCOME: ${{ steps.coordinator.outcome }}
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
           RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
+          RECONCILED_EXIT_STATUS: ${{ steps.reconcile.outputs.exit_status || steps.coordinator.outputs.coordinator_status || '1' }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
@@ -1039,9 +1043,10 @@ jobs:
             case "${RECONCILED_STATUS:-genuine-failure}" in
               completed) STATUS="✅ completed" ;;
               completed-with-warning) STATUS="⚠️ completed-with-warning (preserved durable work)" ;;
-              timeout) STATUS="⚠️ timeout (coordinator exit ${COORDINATOR_STATUS:-124})" ;;
-              external-shutdown) STATUS="⚠️ external shutdown (coordinator exit ${COORDINATOR_STATUS:-143})" ;;
-              *) STATUS="❌ failed (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
+              timeout) STATUS="⚠️ timeout (coordinator exit ${RECONCILED_EXIT_STATUS:-124})" ;;
+              external-shutdown) STATUS="⚠️ external shutdown (coordinator exit ${RECONCILED_EXIT_STATUS:-143})" ;;
+              dispatch-failure) STATUS="❌ dispatch failure (exit ${RECONCILED_EXIT_STATUS:-1})" ;;
+              *) STATUS="❌ failed (coordinator exit ${RECONCILED_EXIT_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
             esac
           fi
 

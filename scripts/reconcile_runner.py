@@ -62,7 +62,9 @@ def has_durable_evidence(evidence: Mapping[str, object]) -> bool:
     return bool(progress or _branches(evidence)[1:])
 
 
-def classify(exit_status: int, durable: bool) -> str:
+def classify(exit_status: int, durable: bool, dispatch_failed: bool = False) -> str:
+    if dispatch_failed:
+        return "dispatch-failure"
     if exit_status == 0:
         return "completed"
     if exit_status == 1 and durable:
@@ -74,17 +76,23 @@ def classify(exit_status: int, durable: bool) -> str:
     return "genuine-failure"
 
 
-def reconcile(exit_status: int, evidence: Mapping[str, object], fallback_branch: str) -> dict[str, object]:
+def reconcile(
+    exit_status: int,
+    evidence: Mapping[str, object],
+    fallback_branch: str,
+    dispatch_failed: bool = False,
+) -> dict[str, object]:
     scoped = dict(evidence)
     scoped["fallback_branch"] = fallback_branch
     durable = has_durable_evidence(scoped)
-    status = classify(exit_status, durable)
+    status = classify(exit_status, durable, dispatch_failed)
     candidates = _branches(scoped)[1:]
     branch = next(iter(candidates), None) or fallback_branch
     return {
         "status": status,
+        "exit_status": exit_status,
         "branch": branch,
-        "retry": status == "genuine-failure" and not durable,
+        "retry": status in {"genuine-failure", "dispatch-failure"} and not durable,
         "preserve": durable,
     }
 
@@ -94,6 +102,7 @@ def main() -> None:
     parser.add_argument("--status", type=int, required=True)
     parser.add_argument("--evidence", default="{}")
     parser.add_argument("--fallback-branch", required=True)
+    parser.add_argument("--dispatch-failed", action="store_true")
     args = parser.parse_args()
     try:
         evidence = json.loads(args.evidence or "{}")
@@ -101,7 +110,7 @@ def main() -> None:
         evidence = {}
     if not isinstance(evidence, Mapping):
         evidence = {}
-    print(json.dumps(reconcile(args.status, evidence, args.fallback_branch), sort_keys=True))
+    print(json.dumps(reconcile(args.status, evidence, args.fallback_branch, args.dispatch_failed), sort_keys=True))
 
 
 if __name__ == "__main__":

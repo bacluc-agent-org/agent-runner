@@ -1,6 +1,8 @@
 import json
 import os
+import re
 import subprocess
+import textwrap
 import time
 import types
 from datetime import datetime, timezone
@@ -18,6 +20,93 @@ CONFIG = {
         "openrouter": {"options": {"baseURL": "https://openrouter.ai/api/v1"}},
     }
 }
+
+def run_cache_update(
+    tmp_path, *, fatal_model, selected_model, provider_wide="false", reason="model_unavailable"
+):
+    workflow = Path(".github/workflows/opencode.yml").read_text()
+    step = workflow.split("- name: Update cache on coordinator failure", 1)[1].split(
+        "\n      - name:", 1
+    )[0]
+    script = textwrap.dedent(re.search(r"\n        run: \|\n((?:          .*\n|\n)+)", step).group(1))
+    cache_path = tmp_path / "cache.json"
+    cache_path.write_text(
+        json.dumps(
+            {
+                "opencode/crux-alpha-free": {"ok": True, "checked": "old"},
+                "opencode/other": {"ok": True, "checked": "old"},
+                "openrouter/example": {"ok": True, "checked": "old"},
+            }
+        )
+    )
+    fake_gh = tmp_path / "gh"
+    fake_gh.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "path = os.environ['CACHE_FIXTURE']\n"
+        "if sys.argv[1:3] == ['issue', 'view']:\n"
+        "    print(open(path).read())\n"
+        "elif sys.argv[1:3] == ['issue', 'edit']:\n"
+        "    with open(path, 'w') as cache:\n"
+        "        cache.write(sys.argv[sys.argv.index('--body') + 1])\n"
+    )
+    fake_gh.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-Eeuo", "pipefail", "-c", script],
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "CACHE_FIXTURE": str(cache_path),
+            "ISSUE_REPOSITORY": "example/cache",
+            "SELECTED_MODEL": selected_model,
+            "FATAL_MODEL": fatal_model,
+            "FATAL_PROVIDER_WIDE": provider_wide,
+            "FATAL_REASON": reason,
+            "FATAL_PROVIDER": "opencode",
+            "CACHE_ISSUE": "1",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(cache_path.read_text())
+
+
+@pytest.mark.parametrize("fatal_model", ["", "unknown"])
+def test_cache_update_falls_back_to_selected_model_when_fatal_model_is_missing(tmp_path, fatal_model):
+    cache = run_cache_update(
+        tmp_path, fatal_model=fatal_model, selected_model="opencode/crux-alpha-free"
+    )
+
+    assert cache["opencode/crux-alpha-free"]["ok"] is False
+    assert "unknown" not in cache
+    assert cache["opencode/other"] == {"ok": True, "checked": "old"}
+    assert cache["openrouter/example"] == {"ok": True, "checked": "old"}
+
+
+def test_cache_update_prefers_real_fatal_model(tmp_path):
+    cache = run_cache_update(
+        tmp_path,
+        fatal_model="openrouter/failed-model",
+        selected_model="opencode/crux-alpha-free",
+    )
+
+    assert cache["openrouter/failed-model"]["ok"] is False
+    assert cache["opencode/crux-alpha-free"] == {"ok": True, "checked": "old"}
+
+
+def test_cache_update_keeps_provider_wide_balance_invalidation(tmp_path):
+    cache = run_cache_update(
+        tmp_path,
+        fatal_model="unknown",
+        selected_model="opencode/crux-alpha-free",
+        provider_wide="true",
+        reason="balance",
+    )
+
+    assert cache["opencode/crux-alpha-free"]["ok"] is False
+    assert cache["opencode/other"]["ok"] is False
+    assert cache["openrouter/example"] == {"ok": True, "checked": "old"}
 
 
 @pytest.fixture(autouse=True)

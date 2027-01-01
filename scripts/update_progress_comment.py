@@ -76,18 +76,23 @@ def authenticated_login() -> str:
     return run_gh("api", "user", "--jq", ".login").strip()
 
 
-def find_comment(issue: str, repo: str) -> dict | None:
+def list_comments(issue: str, repo: str) -> list[dict]:
+    comments = json.loads(
+        run_gh("api", "--paginate", f"repos/{repo}/issues/{issue}/comments?per_page=100")
+    )
+    if comments and isinstance(comments[0], list):
+        comments = [comment for page in comments for comment in page]
+    return comments
+
+
+def find_comment(issue: str, repo: str, comments: list[dict] | None = None) -> dict | None:
     """The newest marker comment of the authenticated user, or None.
 
     gh merges the paginated pages into one array; older versions print one array per
     page, so flatten that shape too. A foreign marker comment is never ours to edit.
     """
     login = authenticated_login()
-    comments = json.loads(
-        run_gh("api", "--paginate", f"repos/{repo}/issues/{issue}/comments?per_page=100")
-    )
-    if comments and isinstance(comments[0], list):
-        comments = [comment for page in comments for comment in page]
+    comments = list_comments(issue, repo) if comments is None else comments
     return max(
         (
             comment
@@ -98,6 +103,28 @@ def find_comment(issue: str, repo: str) -> dict | None:
         key=lambda comment: (comment.get("created_at", ""), int(comment.get("id", 0))),
         default=None,
     )
+
+
+def seed_comment(repo: str, issue: str, body: str) -> dict:
+    """Create the initial canonical comment from the repository template."""
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".md", encoding="utf-8", newline="", delete=False
+    ) as handle:
+        handle.write(body)
+        path = handle.name
+    try:
+        return json.loads(
+            run_gh(
+                "api",
+                "-X",
+                "POST",
+                f"repos/{repo}/issues/{issue}/comments",
+                "-F",
+                f"body=@{path}",
+            )
+        )
+    finally:
+        os.unlink(path)
 
 
 def send_comment(repo: str, issue: str, body: str, comment_id: str) -> dict:
@@ -165,13 +192,28 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        comment = find_comment(args.issue, args.repo)
+        comments = list_comments(args.issue, args.repo)
+        comment = find_comment(args.issue, args.repo, comments)
         if comment is None:
-            print(
-                f"warning: no owned {MARKER} comment found; {args.mode} mode will not create one",
-                file=sys.stderr,
-            )
-            return 1
+            if args.mode != "ensure":
+                print(
+                    f"warning: no owned {MARKER} comment found; finish mode will not create one",
+                    file=sys.stderr,
+                )
+                return 1
+            if any(MARKER in (candidate.get("body") or "") for candidate in comments):
+                print(
+                    f"warning: an unowned {MARKER} comment exists; refusing to create a duplicate",
+                    file=sys.stderr,
+                )
+                return 1
+            if comments:
+                print(
+                    f"warning: issue already has comments but no owned {MARKER}; refusing to seed",
+                    file=sys.stderr,
+                )
+                return 1
+            comment = seed_comment(args.repo, args.issue, "\n".join(template))
         lines = (comment.get("body") or "").split("\n")
         upsert_row(
             lines, _row(args.run_url, args.model, args.run_summary, args.result, args.failure_reason)

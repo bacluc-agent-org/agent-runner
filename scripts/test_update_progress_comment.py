@@ -199,6 +199,28 @@ class TestFinish:
         ]
         assert "comment_id=333" in output.read_text()
 
+    def test_ensure_seeds_missing_canonical_comment_and_updates_it(self, fake_gh):
+        gh = fake_gh()
+
+        assert upc.main(_argv("--mode", "ensure")) == 0
+
+        assert [call[:4] for call in gh.mutating_calls] == [
+            ("api", "-X", "POST", f"repos/{REPO}/issues/287/comments"),
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/1"),
+        ]
+        assert len(gh.comments) == 1
+        assert gh.comments[0]["body"].startswith(f"{upc.MARKER}\n")
+        assert RUN_URL in gh.comments[0]["body"]
+        assert len(gh.written) == 2
+
+    def test_finish_never_seeds_missing_canonical_comment(self, fake_gh, capsys):
+        gh = fake_gh()
+
+        assert upc.main(_argv("--mode", "finish")) == 1
+
+        assert gh.mutating_calls == []
+        assert "finish mode will not create one" in capsys.readouterr().err
+
     def test_sets_open_pr_section_for_every_pr(self, fake_gh):
         gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
 

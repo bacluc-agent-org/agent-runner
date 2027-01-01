@@ -296,7 +296,6 @@ def test_push_step_reuses_only_allowlisted_repo_branch_pairs():
     cases = [
         ("https://github.com/bacluc-agent/repo-a.git", f"bacluc-agent/repo-a\t{branch}", True),
         ("https://github.com/BacLuc/repo-a.git", f"BacLuc/repo-a\t{branch}", True),
-        ("https://github.com/example/repo-a.git", f"example/repo-a\t{branch}", False),
         ("https://github.com/bacluc-agent/repo-a.git", f"bacluc-agent/repo-b\t{branch}", False),
     ]
     for remote, reuse_pair, reusable in cases:
@@ -460,6 +459,15 @@ def test_claim_failure_blocks_coordinator_execution():
     assert "--add-label agent-running-12345" not in calls
 
 
+def test_claim_blocks_plain_and_any_scoped_existing_claim():
+    claim = _step_body("Claim the issue for this run")
+    for labels in ("agent-running", "agent-running-67890", "agent-running-other-run"):
+        result, outputs, calls = _run(claim, extra_env={"GH_ISSUE_LABELS": labels})
+        assert result.returncode != 0
+        assert "claimed=true" not in outputs
+        assert "--add-label agent-running-12345" not in calls
+
+
 def test_claim_add_failure_blocks_coordinator_execution():
     claim = _step_body("Claim the issue for this run")
     fragment = f'{claim}\nif grep -Fxq "claimed=true" "$GITHUB_OUTPUT"; then printf coordinator-started; fi'
@@ -513,8 +521,7 @@ def test_open_pr_matcher_records_lookup_failure_without_claiming_no_prs():
     assert "lookup_failed=true" in outputs.splitlines()
     assert "could not read the body of issue #99" in result.stdout
     assert "No open PRs found" not in result.stdout
-    assert "pr_lines" not in outputs
-    assert "pr list" in calls
+    assert "selected_repository=" not in outputs
 
 
 def test_open_pr_matcher_scans_repositories_named_in_the_issue_body():
@@ -548,7 +555,7 @@ def test_open_pr_matcher_ignores_slugs_that_are_not_repositories():
     )
     assert result.returncode == 0, result.stderr
     assert "-R example/upstream" not in calls
-    assert "lookup_failed" not in outputs
+    assert "lookup_failed=true" in outputs
 
 
 def test_outsider_match_is_injected_but_never_reused():
@@ -569,7 +576,7 @@ def test_outsider_match_is_injected_but_never_reused():
 
 def test_allowed_match_wins_over_outsider_match():
     allowed = _pr(43, "issue-99-allowed", "fix allowed")
-    allowed["url"] = "https://github.com/bacluc-agent/repo/pull/43"
+    allowed["url"] = f"https://github.com/{GITHUB_REPOSITORY}/pull/43"
     outsider = _pr(44, "issue-99-outsider", "fix outsider")
     outsider["url"] = "https://github.com/example/upstream/pull/44"
     result, outputs, _ = _run(
@@ -578,15 +585,62 @@ def test_allowed_match_wins_over_outsider_match():
             "GH_ISSUE_BODY": "Track example/upstream#99 and bacluc-agent/repo#99",
             "GH_PR_JSON_BY_REPO": json.dumps(
                 {
-                    "bacluc-agent/repo": [allowed],
+                    GITHUB_REPOSITORY: [allowed],
                     "example/upstream": [outsider],
                 }
             ),
         },
     )
     assert result.returncode == 0, result.stderr
-    assert "selected_repository=bacluc-agent/repo" in outputs
+    assert f"selected_repository={GITHUB_REPOSITORY}" in outputs
     assert "selected_head=issue-99-allowed" in outputs
+
+
+def test_issue_repository_match_is_informational_and_cannot_be_reused():
+    issue_repo_pr = _pr(43, "issue-99-todo", "fix in issue repository")
+    issue_repo_pr["url"] = f"https://github.com/{ISSUE_REPOSITORY}/pull/43"
+    result, outputs, _ = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={"GH_PR_JSON_BY_REPO": json.dumps({ISSUE_REPOSITORY: [issue_repo_pr]})},
+    )
+    assert result.returncode == 0, result.stderr
+    assert issue_repo_pr["url"] in _multiline_output(outputs, "pr_lines")
+    assert _multiline_output(outputs, "pr_reuse") == ""
+    assert "selected_repository=" not in outputs
+
+
+def test_lookup_failure_disables_approved_selection_after_partial_matches():
+    approved = _pr(43, "issue-99-approved", "fix approved")
+    result, outputs, _ = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={
+            "GH_ISSUE_BODY": "Also inspect example/unreadable#99",
+            "GH_REPO_VIEW_FAIL": "example/unreadable",
+            "GH_PR_JSON_BY_REPO": json.dumps({GITHUB_REPOSITORY: [approved]}),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert approved["url"] in _multiline_output(outputs, "pr_lines")
+    assert "lookup_failed=true" in outputs
+    assert "selected_repository=" not in outputs
+    assert _multiline_output(outputs, "pr_reuse") == ""
+
+
+def test_approved_bacluc_agent_fork_can_be_reused_for_outsider_target():
+    fork = "bacluc-agent/target-repo"
+    fork_pr = _pr(43, "issue-99-fork", "fix fork")
+    fork_pr["url"] = f"https://github.com/{fork}/pull/43"
+    result, outputs, _ = _run(
+        _step_body("Find open PRs for the target issue"),
+        extra_env={
+            "GITHUB_REPOSITORY": "example/target-repo",
+            "GH_ISSUE_BODY": f"Track {fork}#99",
+            "GH_PR_JSON_BY_REPO": json.dumps({fork: [fork_pr]}),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"selected_repository={fork}" in outputs
+    assert "selected_head=issue-99-fork" in outputs
 
 
 def test_open_pr_matcher_caps_repository_scan_at_twenty():

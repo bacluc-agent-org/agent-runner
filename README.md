@@ -83,7 +83,6 @@ idea (issue in agent-todo)
 | Workflow                       | When it runs                                | What it does                                                                                                                                                                                            |
 | ------------------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ci.yml`                       | every push to `main` and every pull request | Quality gate: runs the completion check (formatting, workflow lint, tests). Nothing merges if this fails.                                                                                               |
-| `refine-issues.yml`            | every 4 hours at :07                        | Rewrites vague issues into `## Goal` + `## How to implement` and labels them `ready-for-implementation`.                                                                                                |
 | `kanban-manager.yml`           | hourly at minute 32                         | Dispatches ready issues from the configured Kanban project to the implementation workflow.                                                                                                              |
 | `standing-issue-manager.yml`   | hourly at minute 42                         | Dispatches ready standing issues from the configured project to the implementation workflow.                                                                                                            |
 | `opencode.yml`                 | called by the other workflows               | The core runner: checks model availability, selects a model, runs the coordinator agent, pushes the work, keeps one structured progress comment on the issue, and only short replies to human comments. |
@@ -103,10 +102,9 @@ idea (issue in agent-todo)
   Probing every model on every run would be slow and expensive; the cache makes
   it cheap.
 
-`opencode.yml` and `refine-issues.yml` prefer models outside the shared
-`scripts/model-deny-list.txt` and filter that list out of every automatic
-choice, even the last resort; the selected model is still validated before
-dispatching.
+`opencode.yml` prefers models outside the shared `scripts/model-deny-list.txt`
+and filters that list out of every automatic choice, even the last resort; the
+selected model is still validated before dispatching.
 
 ### Agents (the AI personas)
 

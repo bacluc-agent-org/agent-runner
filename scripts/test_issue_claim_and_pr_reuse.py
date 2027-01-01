@@ -698,21 +698,21 @@ def test_prompt_without_open_prs_keeps_the_previous_shape():
     assert result.stdout == "model: M \nTASK\n\nREPORTING-BLOCK"
 
 
-def test_prompt_warns_when_the_open_pr_lookup_failed():
+def test_prompt_does_not_delegate_open_pr_lookup_to_the_coordinator():
     result, _, _ = _run(
         _prompt_assembly_fragment(),
         extra_env={"MODEL": "M", "PROMPT": "TASK", "OPEN_PRS": "", "PR_LOOKUP_FAILED": "true"},
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.startswith("model: M \nWARNING: the open pull request lookup failed")
-    assert "Check for an existing pull request before opening one." in result.stdout
-    assert result.stdout.endswith("TASK\n\nREPORTING-BLOCK")
+    assert result.stdout == "model: M \nTASK\n\nREPORTING-BLOCK"
+    assert "Check for an existing pull request before opening one." not in result.stdout
 
 
 def test_claim_requires_successful_canonical_progress_step():
     workflow = OPENCODE_WORKFLOW.read_text()
     claim = _step_block("Claim the issue for this run")
     assert "steps.run-start-comment.outcome == 'success'" in claim
+    assert "steps.open_prs.outputs.lookup_failed != 'true'" in _step_block("Run coordinator")
     assert "continue-on-error: true" not in _step_block("Ensure progress comment")
 
 

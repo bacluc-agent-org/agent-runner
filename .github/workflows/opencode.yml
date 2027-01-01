@@ -693,7 +693,7 @@ jobs:
 
       - name: Run coordinator
         id: coordinator
-        if: env.AGENT != 'coordinator' || (steps.claim-issue.outcome == 'success' && steps.claim-issue.outputs.claimed == 'true')
+        if: env.AGENT != 'coordinator' || (steps.claim-issue.outcome == 'success' && steps.claim-issue.outputs.claimed == 'true' && steps.open_prs.outputs.lookup_failed != 'true')
         shell: bash
         env:
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
@@ -724,10 +724,6 @@ jobs:
               "$OPEN_PRS" \
               'Never open a duplicate pull request for the same item. only reuse a pull request whose URL is in the bacluc-agent/<repo-name> fork, and never push to an upstream pull request.')
             [[ -z "${PR_LOOKUP_WARNING:-}" ]] || pr_block+="WARNING: ${PR_LOOKUP_WARNING}"$'\n'
-          elif [[ "${PR_LOOKUP_FAILED:-false}" == true || -n "${PR_LOOKUP_WARNING:-}" ]]; then
-            pr_block=$(printf '%s\n%s\n' \
-              "WARNING: ${PR_LOOKUP_WARNING:-the open pull request lookup failed; check for an existing pull request before opening one.}" \
-              'Check for an existing pull request before opening one.')
           fi
           selected_block=""
           if [[ -n "${SELECTED_REPOSITORY:-}" ]]; then

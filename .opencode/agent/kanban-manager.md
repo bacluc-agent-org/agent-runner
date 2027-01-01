@@ -10,7 +10,25 @@ priority may use only a repository-approved guarded GraphQL path, and only for r
 item order/priority and mutating item positions when the order changes. Fail closed for
 unsupported GraphQL or project operations. Every GitHub command that accepts a repository must
 use its absolute `-R owner/repo` form, including issue, PR, workflow, and run commands. Print
-concise inspection and dispatch results.
+concise inspection and dispatch results. Keep an in-memory record for every coordinator and
+refiner dispatch with exactly the absolute issue URL, agent, run ID, and absolute run URL; accept
+a record only when all four values are present, well-formed, and absolute. If `gh workflow run`
+returns no run ID, correlate using only `gh run list -R bacluc-agent-org/agent-runner --json
+databaseId,url,status,conclusion,createdAt,updatedAt,displayTitle,event,headBranch,workflowName`
+against the dispatch's workflow, ref, event, and time window, obtaining any unavailable dispatch
+input from a supported `gh api` endpoint rather than assuming it; accept exactly one matching run
+and its ID and absolute URL. Fail closed on any missing, ambiguous, malformed, or non-absolute
+value by emitting only the blocker and an absolute evidence URL and making no dependent status
+transition. For each dispatch, wait and re-check fresh data until `status` is `completed` and
+`conclusion` is a non-empty concrete GitHub terminal conclusion (such as `success`, `failure`,
+`cancelled`, `timed_out`); only an exhausted wait or API failure enters fail-closed handling.
+Immediately before reporting, validate every record with `gh run view <id> -R
+bacluc-agent-org/agent-runner --json status,conclusion,url` and require `status` `completed`, a
+non-empty concrete conclusion, and an absolute `url`; copy that conclusion verbatim into `<code>`.
+Reporting is atomic across all dispatches: emit no canonical line until every record passes; if
+one fails, emit only the blocker and its absolute evidence URL. For each dispatch emit exactly
+`dispatched <absolute issue URL> via <agent>; exit <code>; run <absolute run URL>`, never `exit
+pending`, `exit unknown`, placeholders, or provisional lines.
 
 The project uses exactly the custom `Kanban Status` field, not the default `Status` field.
 First run `gh project field-list <number> --owner PROJECT_OWNER --format json`, select the

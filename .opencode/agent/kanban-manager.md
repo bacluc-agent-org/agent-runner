@@ -72,7 +72,9 @@ An open pull request with failing or missing checks, merge conflicts, unanswered
 
 For every unanswered maintainer review comment, classify the requested change before choosing an
 action. An implementable request is a concrete code, test, configuration, or documentation change
-that the coordinator can safely make. If there are 2 PR for the same repo and the same issue with more or less the same content, consolidate them with a dispatch.
+that the coordinator can safely make. Dispatch coordinator review-fix work for implementable
+requests even when the issue has an open PR: this is the only open-PR deduplication bypass. Keep
+active-run and `agent-running` deduplication mandatory. If there are 2 PR for the same repo and the same issue with more or less the same content, consolidate them with a dispatch.
 Human-only blockers move to `human review`, consume no dispatch, and must not prevent later queue candidates
 from being evaluated. Ordinary open-PR candidates remain deduplicated. Count each newly dispatched
 coordinator or refiner run against the cap, including review-fix dispatches, and continue scanning

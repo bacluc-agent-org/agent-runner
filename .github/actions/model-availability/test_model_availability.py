@@ -1852,26 +1852,10 @@ class TestWorkflowOpenRouterSelection:
             content = Path(path).read_text()
             mapfile = content.index("mapfile -t free_models")
             give_up = content.rindex("not dispatching.' >&2")
-            if path.endswith("opencode.yml"):
-                filtered = content.index('filtered_models="$(grep -Ev "$deny_re" "$available_models_file")"')
-                assert 'if ((grep_status > 1)); then' in content[filtered:give_up]
-                assert "exit 1" in content[filtered:give_up]
-                assert "${filtered_models%%$'\\n'*}" in content[filtered:give_up]
-            else:
-                filtered = min(
-                    index
-                    for index in (
-                        content.find(
-                            'grep -Ev -f scripts/model-deny-list.txt "$available_models_file"',
-                            mapfile,
-                        ),
-                        content.find(
-                            'grep -Ev -f "$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt" "$available_models_file"',
-                            mapfile,
-                        ),
-                    )
-                    if index >= 0
-                )
+            filtered = content.index('filtered_models="$(grep -Ev "$deny_re" "$available_models_file")"')
+            assert 'if ((grep_status > 1)); then' in content[filtered:give_up]
+            assert "exit 1" in content[filtered:give_up]
+            assert "${filtered_models%%$'\\n'*}" in content[filtered:give_up]
             assert mapfile < filtered < give_up
             assert 'head -n1 "$available_models_file"' not in content
             assert "last resort (deny-listed)" not in content

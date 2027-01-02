@@ -33,7 +33,9 @@ jobs:
         issue title: for each project item, use the canonical issue title from
         the issue repository as the exact title, copied without modification,
         and invoke
-        node --experimental-strip-types "$RUNNER_TEMP/agent-runner/scripts/standing_issue_discovery.ts" --title "<exact title>"
-        with that title.
+        Store the canonical title in one shell-safe exact_title value and invoke
+        node --experimental-strip-types "$RUNNER_TEMP/agent-runner/scripts/standing_issue_discovery.ts" --title "$exact_title"
+        with that one argument. Never interpolate the title into shell source or
+        evaluate it.
         Never invent a title or create an issue from project or issue content.
     secrets: inherit

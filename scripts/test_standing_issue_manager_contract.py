@@ -56,6 +56,33 @@ elif sys.argv[1:2] == ["issue"] and sys.argv[2:3] == ["create"]:
 
 
 class StandingIssueDiscoveryTest(unittest.TestCase):
+    def test_reuses_exact_title_as_one_argument_without_shell_side_effects(self):
+        title = """Quoted 'title' "$(touch {sentinel})" && echo unsafe"""
+        with tempfile.TemporaryDirectory() as directory:
+            sentinel = Path(directory) / "side-effect"
+            result, calls = run_helper(
+                title.replace("{sentinel}", str(sentinel)),
+                [
+                    {
+                        "number": 17,
+                        "title": title.replace("{sentinel}", str(sentinel)),
+                        "labels": [],
+                        "url": "u17",
+                    }
+                ],
+                create=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["issue"]["number"], 17)
+            self.assertFalse(sentinel.exists())
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][0:2], ["issue", "list"])
+            self.assertEqual(calls[0][7], f"{title.replace('{sentinel}', str(sentinel))} in:title")
+            self.assertNotIn("create", calls[0])
+            self.assertNotIn("project", calls[0])
+            self.assertNotIn("workflow", calls[0])
+
     def test_reuses_first_exact_match_and_uses_mandated_list_arguments(self):
         result, calls = run_helper(
             "Exact title",

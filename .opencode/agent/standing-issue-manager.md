@@ -39,9 +39,11 @@ any arguments:
 gh issue list -R "$ISSUE_REPOSITORY" --state open --search "<exact title> in:title" --json number,title,labels,url
 ```
 
-Use the executable helper `node --experimental-strip-types "$RUNNER_TEMP/agent-runner/scripts/standing_issue_discovery.ts"
---title "<exact title>"` for this lookup; it runs the command above, validates
-the complete result, and returns the first exact match. Pass `--create` only
+Store the canonical title in one shell-safe `exact_title` value and use the
+executable helper exactly as `node --experimental-strip-types "$RUNNER_TEMP/agent-runner/scripts/standing_issue_discovery.ts" --title "$exact_title"`
+for this lookup; it runs the command above, validates the complete result, and
+returns the first exact match. Never interpolate the title into shell source or
+evaluate it. Pass `--create` only
 when a different task prompt explicitly supplies that exact canonical title for
 creation. Do not perform discovery or creation with another command.
 

@@ -204,9 +204,9 @@ def test_model_discovery_status_handling_executes_all_command_and_tee_combinatio
         "fallback_model=fallback/model\n"
         "DISCOVERY_TIMEOUT=5\n"
         "discovery_prompt=prompt\n"
-        "discovery_output=/tmp/discovery.out\n"
+        "discovery_output=$RUNNER_TEMP/discovery.out\n"
         "stop_token=stop\n"
-        "available_models_file=/tmp/available-models.txt\n"
+        "available_models_file=$RUNNER_TEMP/available-models.txt\n"
         "printf '%s\\n' fallback/model discovered/model > \"$available_models_file\"\n"
         "deny_re='^$'\n"
     )
@@ -234,9 +234,9 @@ def test_model_discovery_accepts_exact_nested_available_model_id_only():
         "fallback_model=fallback/model\n"
         "DISCOVERY_TIMEOUT=5\n"
         "discovery_prompt=prompt\n"
-        "discovery_output=/tmp/discovery.out\n"
+        "discovery_output=$RUNNER_TEMP/discovery.out\n"
         "stop_token=stop\n"
-        "available_models_file=/tmp/available-models.txt\n"
+        "available_models_file=$RUNNER_TEMP/available-models.txt\n"
         "printf '%s\\n' fallback/model discovered/model openrouter/meta-llama/llama-3.3-70b-instruct > \"$available_models_file\"\n"
     )
     cases = (
